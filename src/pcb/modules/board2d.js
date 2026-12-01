@@ -210,8 +210,7 @@ function _makeLayerStyle(r, g, b, o) {
     return { h: hsv.h, s: hsv.s, v: hsv.v, o };
 }
 
-// HSV in the panel-slider units (H 0-359, S/V 0-100) plus alpha as a byte
-// (0-255). Stored normalised: h degrees, s/v/o in 0-1.
+// HSV degrees and percentages plus alpha as a byte; stored as h degrees and s/v/o in 0-1.
 /** @param {number} h @param {number} s @param {number} v @param {number} oByte */
 function _makeLayerStyleHSV(h, s, v, oByte) {
     return { h, s: s / 100, v: v / 100, o: oByte / 255 };

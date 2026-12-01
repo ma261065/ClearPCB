@@ -539,7 +539,6 @@ export function importSES(sesText, resolution = 1000) {
         } else {
             toMM = 1 / res;                 // mm
         }
-        console.log(`[SES] Resolution: ${unit} ${res} → toMM=${toMM}`);
     }
 
     /** @param {unknown} v */
@@ -566,7 +565,6 @@ export function importSES(sesText, resolution = 1000) {
                     scaleCorrection = 1;
                     while (rawWidth * toMM * scaleCorrection > 1) scaleCorrection /= 10;
                     toMM *= scaleCorrection;
-                    console.log(`[SES] Auto-corrected scale: width=${rawWidth} → ${(rawWidth * toMM).toFixed(4)}mm, toMM=${toMM}`);
                 }
             }
             break;
@@ -616,7 +614,6 @@ export function importSES(sesText, resolution = 1000) {
         }
     }
 
-    console.log(`[SES] Imported ${tracks.length} track segments, ${vias.length} vias`);
     return { tracks, vias };
 }
 

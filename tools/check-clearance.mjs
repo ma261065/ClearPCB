@@ -5,7 +5,7 @@ import { readFileSync } from 'fs';
 import { routingSummary } from './routing-summary.mjs';
 import { routeAll } from '../src/pcb/modules/autorouter-maze.js';
 
-const boardFile = process.argv[2] || 'test-board.json';
+const boardFile = process.argv[2] || 'tests/fixtures/autorouter-baseline.json';
 const trackWidth = parseFloat(process.argv[3] ?? '0.2');
 const clearance  = parseFloat(process.argv[4] ?? '0.1');
 const viaDiameter = parseFloat(process.argv[5] ?? '0.4');

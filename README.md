@@ -326,7 +326,7 @@ It checks the import directions between editors (`tools/check-imports.mjs`), tha
 no module or shared code uses an editor's private members (`tools/check-pcb-editor-access.mjs`,
 `tools/check-schematic-editor-access.mjs`, `tools/check-shared-editor-access.mjs`), checks that the tests, files and pages the
 docs name still exist (`tools/check-doc-references.mjs`), runs every `tests/unit/test-*.mjs` in its own
-process, then routes `test-board.json` and checks the result
+process, then routes `tests/fixtures/autorouter-baseline.json` and checks the result
 (`tools/check-clearance-full.mjs`). Routing must complete at least 74 of the 76
 connections (what the router achieves today) with no clearance violations; differing track and via counts are
 reported as soft warnings for review. See `tools/regression.mjs` for the exact hard

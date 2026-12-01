@@ -34,7 +34,7 @@ let handled = 0;
 const count = () => { handled++; };
 const app = Object.assign(Object.create(PCBApp.prototype), {
     currentTool: 'select', viewport,
-    _screenToWorld: () => world, _updateDebugTooltip: noop,
+    _screenToWorld: () => world,
     _scheduleDragUpdate: count, _handleTextDrag: count,
     _handleRefDrag: count, _handleFillDrag: count, _updateCursorCrosshair: noop,
 });

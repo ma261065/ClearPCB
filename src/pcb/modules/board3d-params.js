@@ -1,6 +1,6 @@
 /**
  * Board, copper and part dimensions for the 3D view, and the layer colours and
- * appearance settings (solder-mask tint, metal hues) its Appearance panel edits.
+ * appearance settings (solder-mask tint, metal hues) used by the board views.
  * Split from board3d.js; the viewer itself is board3d.js.
  */
 import { getBoard2DLayerStyles, setBoard2DLayerStyles } from './board2d.js';

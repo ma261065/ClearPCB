@@ -58,7 +58,7 @@ import { Via } from '../shapes/via.js';
 import { Pad } from '../shapes/pad.js';
 import '../pcb/modules/pad-selection.js';
 import { updateCopperCuts } from '../pcb/modules/copper-cuts.js';
-import { initDebugTooltip } from '../pcb/modules/debug-tooltip.js';
+import { cancelHoverUpdate } from '../pcb/modules/pcb-hover.js';
 import { bindPcbMouseEvents } from '../pcb/modules/mouse.js';
 import '../pcb/modules/layer-changes.js';
 import { ModifyFillCommand } from '../pcb/modules/copper-fill-commands.js';
@@ -274,7 +274,6 @@ export default class PCBApp {
         if (this._initialized) return;
 
         bindPcbControls(this);
-        initDebugTooltip(this);
         this._bindThemeToggle();
         loadAndApplyTheme();
         this.refreshPcbRibbon?.();
@@ -341,6 +340,8 @@ export default class PCBApp {
     }
 
     deactivate() {
+        cancelHoverUpdate(this);
+        hideNetTooltip(this);
         this.cancelAutoRoute?.();
         setInlineTextInputActive(activeTextInlineEdit(this)?.input, false);
         cancelPcbPosePreviews(this);
@@ -352,6 +353,8 @@ export default class PCBApp {
     }
 
     dispose() {
+        cancelHoverUpdate(this);
+        hideNetTooltip(this);
         disposeAutorouter(this);
         disposeFillRefresh(this, { terminal: true });
         disposeDrc(this);

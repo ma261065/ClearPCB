@@ -30,7 +30,7 @@ function _compactShapeStr(s) {
  * @typedef {{[key:string]: any, type?: string}} ComponentSymbolGraphic
  * Kept permissive: parser-specific pin label metadata is optional and validated before rendering.
  * @typedef {{[key:string]: any, number: string|number, name?: string, x: number, y: number, orientation?: ComponentSymbolPinOrientation|string}} ComponentSymbolPin
- * @typedef {{width?: number, height?: number, origin?: {x:number, y:number}, graphics: ComponentSymbolGraphic[], pins: ComponentSymbolPin[], properties?: ComponentProperties, symbol?: ComponentSymbol, kicadName?: string, kicadTextOffset?: number, _boundsIncludePins?: boolean, _easyedaRawShapes?: string[], _kicadRaw?: unknown, _source?: string, _extends?: string}} ComponentSymbol
+ * @typedef {{width?: number, height?: number, origin?: {x:number, y:number}, graphics: ComponentSymbolGraphic[], pins: ComponentSymbolPin[], properties?: ComponentProperties, symbol?: ComponentSymbol, kicadName?: string, kicadTextOffset?: number, _boundsIncludePins?: boolean, _source?: string, _extends?: string}} ComponentSymbol
  * @typedef {{
  *   name: string,
  *   symbol?: ComponentSymbol,
@@ -68,7 +68,6 @@ function _compactShapeStr(s) {
  *   lcscPartNumber?: string,
  *   kicadName?: string,
  *   _source?: string,
- *   _kicadRaw?: *,
  *   _easyedaResolved?: boolean,
  *   _easyedaParserVersion?: string,
  *   [key: string]: *

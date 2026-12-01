@@ -263,7 +263,7 @@ Transient schematic state is owned where it is used rather than on `SchematicApp
   highlights. Cursor snapping lives in `wire-snap.js`; drag snap guides live in
   `wire-drag-snap.js`; merge, split and connection reconciliation lives in
   `wire-reconcile.js`; wire label and net-name rules live in `wire-labels.js`.
-- `components.js` owns component tooltip and placement preview state.
+- `components.js` owns component placement preview state.
 - `ribbon.js`, `mouse.js`, `tool-ghost.js`, `label-attachment.js` and
   `schematic-view.js` own ribbon handlers, right-click pan tracking, tool
   ghosts, label guides and refined segment-selection overlays respectively.

@@ -839,9 +839,10 @@ three finite `{ x, y }` points within the source bounds; coordinates may be
 fractional. The limit is 2,000 rings and 50,000 points in total. Rings use even-odd
 fill, independent of winding, so nested rings preserve holes and islands.
 `rectangles` and `contours` are mutually exclusive. The same optional invert/flip
-flags apply to either representation. ImageTracerJS and VTracer fitted curves are flattened
+flags apply to either representation. ImageTracerJS fitted curves are flattened
 with a maximum 0.125-source-pixel chord deviation and stored as contours; no library
-objects, SVG markup, or original image bytes are persisted. ClearPCB versions
+objects, SVG markup, or original image bytes are persisted. Existing contour artwork
+remains compatible regardless of the tracing engine that created it. ClearPCB versions
 without contour-image support cannot load these traced image records.
 
 Halftone images store `{ width, height, circles }`, with 1..2048 source dimensions

@@ -321,14 +321,12 @@ export class ComponentLibrary {
         }
         
         // Step 1: Get LCSC metadata
-        console.log(`Fetching LCSC metadata for ${lcscId}...`);
         const metadata = await this.lcscFetcher.fetchComponentMetadata(lcscId);
         
         if (!metadata) {
             throw new Error(`Component ${lcscId} not found on LCSC`);
         }
         
-        console.log('LCSC metadata:', metadata);
         
         // Step 2: Try to use EasyEDA symbol if available
         let symbol = null;
@@ -338,7 +336,6 @@ export class ComponentLibrary {
             if (easyedaSymbol) {
                 symbol = easyedaSymbol;
                 symbol._source = 'EasyEDA';
-                console.log('EasyEDA symbol found:', symbol);
             }
         }
 
@@ -346,7 +343,6 @@ export class ComponentLibrary {
         
         // Step 3: Fall back to generic symbol if no KiCad match
         if (!symbol) {
-            console.log('Using generic symbol');
             symbol = this._createGenericSymbol(metadata);
         }
         
@@ -651,8 +647,7 @@ export class ComponentLibrary {
             origin,
             graphics,
             pins,
-            _boundsIncludePins: true,
-            _easyedaRawShapes: Array.isArray(dataStr.shape) ? [...dataStr.shape] : []
+            _boundsIncludePins: true
         };
     }
 

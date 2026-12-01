@@ -159,17 +159,6 @@ export function importSES(app) {
                 return;
             }
             app.cancelAutoRoute();
-            if (result.tracks.length) {
-                const track = result.tracks[0];
-                console.log(`[SES] First track: net=${track.net} layer=${track.layer} pts=${track.points.length}`, track.points);
-                for (const [, placement] of app.placements) {
-                    for (const [number, position] of placement.pads) {
-                        console.log(`[SES] Pad ${placement.reference}-${number} at (${position.x.toFixed(2)}, ${position.y.toFixed(2)})`);
-                        break;
-                    }
-                    break;
-                }
-            }
             renderRouteResult(app, { tracks: result.tracks, vias: result.vias || [], failed: [] });
             app.setStatus(`Imported ${result.tracks.length} track(s), ${result.vias?.length || 0} via(s) from SES`);
         };

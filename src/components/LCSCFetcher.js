@@ -443,7 +443,6 @@ export class LCSCFetcher {
         // EasyEDA stores 3D models in OBJ format at modules.easyeda.com
         if (uuid3d) {
             const targetUrl = `https://modules.easyeda.com/3dmodel/${uuid3d}`;
-            console.log('Fetching EasyEDA 3D model from:', targetUrl);
 
             for (const proxy of this._getProxyOrder(false)) {
                 const result = await this._fetchProxyText(proxy, targetUrl);
@@ -458,14 +457,12 @@ export class LCSCFetcher {
 
                 const objText = result.text;
                 if (objText && objText.includes('v ')) {
-                    console.log('Successfully fetched OBJ file, size:', objText.length);
                     // Supplier models are wildly over-tessellated (a TSSOP ships
                     // ~38k triangles, ~1.4 MB). Decimate once on entry: a 0.03 mm
                     // cluster grid keeps fine surface detail (e.g. the embossed
                     // part marking stays crisp) yet shrinks the stored model ~90%,
                     // which flows straight through to the saved .cpcb document.
                     const simplified = simplifyObjModel(objText, { gridMm: MODEL_SIMPLIFY_GRID_MM });
-                    console.log('Simplified OBJ size:', simplified.length, `(${(simplified.length / objText.length * 100).toFixed(0)}% of original)`);
                     return simplified;
                 }
             }
@@ -578,7 +575,6 @@ export class LCSCFetcher {
      */
     async search(query) {
         const normalizedQuery = this._normalizeQuery(query);
-        console.log('EasyEDA search for:', normalizedQuery);
 
         try {
             const easyedaResults = await this._searchEasyEDA(normalizedQuery);
@@ -657,14 +653,11 @@ export class LCSCFetcher {
 
         const model3dUuid = this._extractModel3DUuidFromShapes(dataStr.shape || []);
         if (!model3dUuid) {
-            console.log('No 3D model UUID found in SVGNODE');
             return;
         }
 
-        console.log('Fetching 3D model for uuid:', model3dUuid);
         const model3dData = await this._fetchEasyEDA3DModel(model3dUuid);
         if (model3dData) {
-            console.log('Successfully fetched 3D model data (OBJ format)');
             exact.model3dObj = model3dData;
         }
     }

@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
-import { installVTracerEnvironment } from './helpers/vtracer-environment.mjs';
 import { fakeElement, installFakeDom } from './helpers/fake-dom.mjs';
 import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
-
-const vtraceEnvironment = installVTracerEnvironment({ failures: 1 });
 
 const document = installFakeDom();
 function element(tagName = 'div') {
@@ -39,7 +36,6 @@ function canvas() {
 const fields = new Map(Object.entries({ layer: 'top-silk', width: '30', resolution: '64', net: '',
     conversion: 'pixels', traceResolution: 'source', threshold: '128', thresholdValue: '', simplify: '1', simplifyValue: '',
     despeckle: '0', despeckleValue: '', invert: '', mirror: '', flipVertical: '', preserveCorners: '', file: '',
-    smooth: '1', smoothValue: '', speckle: '0', speckleValue: '',
     dotSize: '0.8',
 }).map(([name, value]) => [name, Object.assign(element(), { value })]));
 fields.get('preserveCorners').checked = true;
@@ -55,9 +51,6 @@ const controls = [element(), element(), element()].map(control => Object.assign(
 }));
 const sharedControls = [element()];
 const halftoneControls = [Object.assign(element(), { getAttribute() { return 'halftone'; } })];
-const vtraceControls = [element(), element()].map(control => Object.assign(control, {
-    getAttribute() { return 'vtrace'; },
-}));
 const pixelControls = [element()];
 const lookups = new Map([
     ['form', form], ['.app-modal-title', element()], ['[data-preview="original"]', canvas()],
@@ -66,7 +59,7 @@ const lookups = new Map([
 ]);
 const dialog = Object.assign(element(), { closed: false,
     querySelector(selector) { return lookups.get(selector); },
-    querySelectorAll(selector) { return selector === '[data-pixel-control]' ? pixelControls : [...sharedControls, ...controls, ...vtraceControls, ...halftoneControls]; },
+    querySelectorAll(selector) { return selector === '[data-pixel-control]' ? pixelControls : [...sharedControls, ...controls, ...halftoneControls]; },
     showModal() {}, close() { this.closed = true; },
 });
 const resizeListeners = new Set();
@@ -106,8 +99,8 @@ const previewArea = lookups.get('.picture-previews');
 await originalPreview.emit('pointerenter', { pointerType: 'mouse' });
 assert.equal(fullPreview.hidden, true, 'No enlarged preview before loading an image');
 await previewArea.emit('pointerleave');
-assert.ok(dialog.innerHTML.includes('ImageTracerJS (trial)'));
-assert.ok(dialog.innerHTML.includes('VTracer (trial)'));
+assert.ok(dialog.innerHTML.includes('>Image Tracer</option>'));
+assert.ok(!dialog.innerHTML.includes('VTracer'));
 assert.ok(dialog.innerHTML.includes('Halftone dots'));
 assert.ok(dialog.innerHTML.includes('Dot size (mm)'));
 assert.ok(!dialog.innerHTML.includes('Dots (long edge)'));
@@ -157,7 +150,7 @@ await loading;
 assert.equal(error.textContent, '');
 assert.equal(accept.disabled, false);
 assert.ok(controls.every(control => !control.hidden));
-assert.ok(vtraceControls.every(control => control.hidden));
+assert.ok(sharedControls.every(control => !control.hidden));
 assert.ok(pixelControls.every(control => control.hidden));
 assert.match(summary.textContent, /1302 x 527 px/);
 fields.get('traceResolution').value = '512';
@@ -187,30 +180,13 @@ assert.match(summary.textContent, /Rectangles:/, 'Older trace results do not rep
 assert.equal(artworkPreview.dataset.previewState, 'ready');
 assert.equal(artworkPreview.tabIndex, 0, 'Valid artwork restores magnifier keyboard access');
 assert.ok(pixelControls.every(control => !control.hidden));
-fields.get('conversion').value = 'vtrace';
-await form.emit('input', { target: fields.get('conversion') });
-assert.match(error.textContent, /VTracer download failed \(503\)/);
-assert.equal(accept.disabled, true);
-await form.emit('input', { target: fields.get('conversion') });
-assert.equal(vtraceEnvironment.loads, 2, 'Failed WASM initialization can be retried');
-assert.equal(error.textContent, '');
-assert.ok(vtraceControls.every(control => !control.hidden));
-assert.ok(controls.every(control => control.hidden), 'ImageTracer controls are hidden for VTracer');
-assert.ok(sharedControls.every(control => !control.hidden));
-assert.equal(accept.disabled, false);
-assert.match(summary.textContent, /1302 x 527 px.*Contours:.*Points:/);
-const staleVTrace = form.emit('input', { target: fields.get('smooth') });
-fields.get('conversion').value = 'pixels';
-await form.emit('input', { target: fields.get('conversion') });
-await staleVTrace;
-assert.match(summary.textContent, /Rectangles:/);
 fields.get('conversion').value = 'halftone';
 await form.emit('input', { target: fields.get('conversion') });
 assert.equal(error.textContent, '');
 assert.equal(accept.disabled, false);
 assert.equal(fields.get('threshold').disabled, true);
 assert.ok(halftoneControls.every(control => !control.hidden));
-assert.ok([...controls, ...vtraceControls].every(control => control.hidden));
+assert.ok(controls.every(control => control.hidden));
 assert.match(summary.textContent, /Dots:.*\/ 20000/);
 assert.ok(!summary.textContent.includes('Points:'), 'Halftones have no polygon point budget');
 const halftoneSummary = summary.textContent;
@@ -233,7 +209,7 @@ await form.emit('input', { target: fields.get('conversion') });
 await staleHalftone;
 assert.match(summary.textContent, /Rectangles:/);
 assert.equal(fields.get('threshold').disabled, false);
-fields.get('conversion').value = 'vtrace';
+fields.get('conversion').value = 'trace';
 empty = true;
 await form.emit('input', { target: fields.get('conversion') });
 assert.equal(accept.disabled, true);

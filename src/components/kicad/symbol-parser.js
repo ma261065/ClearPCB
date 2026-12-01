@@ -21,9 +21,6 @@ import { SYMBOL_LIBRARY_MARKER } from './constants.js';
      * @returns {ComponentDefinition|null} ClearPCB symbol definition
      */
 export function _parseSymbolFromLibrary(fetcher, content, symbolName) {
-    console.log(`Parsing library for symbol: ${symbolName}`);
-    console.log(`Content starts with: ${content.substring(0, 100)}`);
-
     // Parse S-expression
     const sexp = fetcher._parseSExp(content);
 
@@ -32,14 +29,12 @@ export function _parseSymbolFromLibrary(fetcher, content, symbolName) {
         return null;
     }
 
-    console.log(`Parsed S-exp type: ${sexp[0]}`);
-
     if (sexp[0] !== SYMBOL_LIBRARY_MARKER) {
         console.error('Invalid KiCad symbol library format, got:', sexp[0]);
         return null;
     }
 
-    // Collect all symbol names for debugging
+    // Collect available symbols for the not-found warning.
     const symbolNames = [];
     for (const item of sexp) {
         if (Array.isArray(item) && item[0] === 'symbol') {
@@ -51,8 +46,6 @@ export function _parseSymbolFromLibrary(fetcher, content, symbolName) {
             }
         }
     }
-    console.log('Available symbols in library:', symbolNames.slice(0, 20));
-
     // Find the symbol - try multiple matching strategies
     const searchName = symbolName.toUpperCase();
 
@@ -71,7 +64,6 @@ export function _parseSymbolFromLibrary(fetcher, content, symbolName) {
 
             // Exact match
             if (upperName === searchName) {
-                console.log('Found exact match:', cleanName);
                 const symbol = fetcher._convertKiCadSymbol(item);
                 if (!symbol) continue;
                 symbol.kicadName = cleanName;
@@ -80,7 +72,6 @@ export function _parseSymbolFromLibrary(fetcher, content, symbolName) {
 
             // Match without library prefix (e.g., "Timer:NE555" matches "NE555")
             if (upperName.endsWith(':' + searchName)) {
-                console.log('Found prefixed match:', cleanName);
                 const symbol = fetcher._convertKiCadSymbol(item);
                 if (!symbol) continue;
                 symbol.kicadName = cleanName;
@@ -89,7 +80,6 @@ export function _parseSymbolFromLibrary(fetcher, content, symbolName) {
 
             // Partial match (e.g., "NE555" matches "NE555P")
             if (upperName.startsWith(searchName) || upperName.includes(searchName)) {
-                console.log('Found partial match:', cleanName);
                 const symbol = fetcher._convertKiCadSymbol(item);
                 if (!symbol) continue;
                 symbol.kicadName = cleanName;
@@ -148,17 +138,8 @@ export function _buildSymbolFromUnits(fetcher, sexp, baseName) {
     });
 
     if (unitSymbols.length === 0) {
-        console.log('KiCad unit symbols not found for', cleanBase);
-        const nearby = sexp
-            .filter(item => Array.isArray(item) && item[0] === 'symbol' && typeof item[1] === 'string')
-            .map(item => item[1].replace(/^"|"$/g, ''))
-            .filter(name => name.includes(cleanBase))
-            .slice(0, 20);
-        console.log('KiCad symbols containing base name:', cleanBase, nearby);
         return null;
     }
-
-    console.log('KiCad unit symbols found for', cleanBase, unitSymbols.map(u => (typeof u[1] === 'string' ? u[1].replace(/^"|"$/g, '') : u[1])));
 
     /** @type {ComponentSymbol & {graphics: ComponentSymbolGraphic[], pins: ComponentSymbolPin[], properties: ComponentProperties}} */
     const symbol = {
@@ -362,8 +343,6 @@ export function _convertKiCadSymbol(fetcher, symbolSexp) {
     // If no graphics/pins were found (and not an extends symbol),
     // attempt to rebuild from nested units
     if (symbol.pins.length === 0 && symbol.graphics.length === 0 && !symbol._extends) {
-        const nestedCount = symbolSexp.filter(item => Array.isArray(item) && item[0] === 'symbol').length;
-        console.log('KiCad nested unit count for symbol', name, nestedCount);
         const rebuilt = fetcher._buildSymbolFromNestedUnits(symbolSexp);
         if (rebuilt) {
             return rebuilt;
@@ -559,7 +538,6 @@ export async function _resolveExtends(fetcher, result, library, depth = 0) {
 
     // Strip library prefix if present (e.g., "Timer:NE555" → "NE555")
     const baseName = (extendsName.includes(':') ? extendsName.split(':').pop() : extendsName) || '';
-    console.log(`KiCadFetcher: Resolving extends ${result.name} → ${baseName}`);
 
     // Try to fetch the base symbol from the same library's symdir
     const directSymDir = `${library}.kicad_symdir`;

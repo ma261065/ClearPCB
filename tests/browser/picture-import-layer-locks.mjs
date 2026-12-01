@@ -67,6 +67,15 @@ export const scenarios = [{
         await page.waitForFunction(() => !document.querySelector('#pcb-picture-import .app-modal-ok').disabled);
         assert.equal(await artwork.getAttribute('data-preview-state'), 'ready',
             'Choosing a valid layer restores the artwork preview');
+        const conversion = page.locator('#pcb-picture-import select[name="conversion"]');
+        assert.deepEqual(await conversion.locator('option').evaluateAll(options => options.map(option => option.value)),
+            ['pixels', 'trace', 'halftone']);
+        await conversion.selectOption('trace');
+        await page.waitForFunction(() => document.querySelector('#pcb-picture-import .picture-summary').textContent.includes('Contours:'));
+        assert.equal(await page.locator('#pcb-picture-import .app-modal-ok').isDisabled(), false);
+        assert.equal(await page.locator('#pcb-picture-import input[name="simplify"]').isVisible(), true);
+        await conversion.selectOption('pixels');
+        await page.waitForFunction(() => document.querySelector('#pcb-picture-import .picture-summary').textContent.includes('Rectangles:'));
         const available = await select.evaluate(control => ({
             color: getComputedStyle(control).color,
             optionColor: getComputedStyle(control.selectedOptions[0]).color,

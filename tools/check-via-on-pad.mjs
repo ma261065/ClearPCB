@@ -3,7 +3,7 @@
 import { readFileSync } from 'fs';
 import { routeAll } from '../src/pcb/modules/autorouter-maze.js';
 
-const file = process.argv[2] || 'test-board.json';
+const file = process.argv[2] || 'tests/fixtures/autorouter-baseline.json';
 const tw = parseFloat(process.argv[3] ?? '0.2');
 const cl = parseFloat(process.argv[4] ?? '0.1');
 const vd = parseFloat(process.argv[5] ?? '0.4');

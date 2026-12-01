@@ -39,7 +39,7 @@ import { isCulled } from './schematic-view.js';
 import { findInlineEditableHit, isUnmodifiedPrimaryDoublePress } from '../../shared/ui/inline-edit-activation.js';
 import { getBoxSelectBounds, updateBoxSelectElement } from '../../shared/ui/box-selection.js';
 import { confirmPaste, updatePastePreview } from './clipboard.js';
-import { findComponentAt, getPlacingComponent, isComponentCodeTooltipPinned, pinComponentCodeTooltip, placeComponent, updateComponentPreview } from './components.js';
+import { findComponentAt, getPlacingComponent, placeComponent, updateComponentPreview } from './components.js';
 import { captureShapeState } from './selection.js';
 import { getShapeSegmentFocus, setShapeNodeFocus, setShapeSegmentFocus } from './shape-focus.js';
 import { isSchematicLocked } from '../../shapes/lock-owner.js';
@@ -291,37 +291,6 @@ function findSchematicInlineEditableHit(app, point, eventTarget) {
     );
 }
 
-/**
- * @param {SchematicEditor} app
- * @param {Point} worldPos
- * @param {Point} screenPos
- */
-function handleComponentTooltipContextMenu(app, worldPos, screenPos) {
-    if (app.showComponentDebugTooltip === false) return;
-    const hitComponent = findComponentAt(app, worldPos);
-    if (hitComponent) pinComponentCodeTooltip(app, hitComponent, screenPos);
-    else app.updateComponentCodeTooltip(null, null, { forceHide: true });
-}
-
-/**
- * @param {SchematicEditor} app
- * @param {Point} worldPos
- * @param {Point} screenPos
- */
-function handleComponentTooltipMouseMove(app, worldPos, screenPos) {
-    const canShow = app.showComponentDebugTooltip !== false
-        && !getSchematicDrag(app) && !app.viewport.isPanning
-        && !getPlacingComponent(app) && !isComponentCodeTooltipPinned(app);
-    if (canShow) {
-        const hit = findComponentAt(app, worldPos);
-        app.updateComponentCodeTooltip(hit, screenPos);
-        return;
-    }
-    if (!isComponentCodeTooltipPinned(app)) {
-        app.updateComponentCodeTooltip(null, screenPos);
-    }
-}
-
 // ─── Context menu helpers ──────────────────────────────────────────
 
 /**
@@ -447,8 +416,7 @@ function handleSelectContextMenu(app, worldPos, clientX, clientY) {
 
 /**
  * Show the component context menu ("Show 3D") when the right-click lands on a
- * placed component that carries a 3D OBJ model. Returns false otherwise so the
- * caller falls through to the debug-tooltip behaviour.
+ * placed component that carries a 3D OBJ model.
  * @param {SchematicEditor} app
  * @param {Point} worldPos
  * @param {number} clientX
@@ -732,8 +700,6 @@ export const idleState = {
 
     /** @param {SchematicEditor} app */
     mousemove(app, event, { screenPos, worldPos, snapped }) {
-        handleComponentTooltipMouseMove(app, worldPos, screenPos);
-
         // Try to promote pending anchor drag
         if (getPendingAnchorDrag(app) && !getSchematicDrag(app)) {
             if (promotePendingAnchorDragSession(app, screenPos)) return;
@@ -822,10 +788,7 @@ export const idleState = {
 
     /** @param {SchematicEditor} app */
     rightclick(app, event, { screenPos, worldPos }) {
-        if (handleSelectContextMenu(app, worldPos, event.clientX, event.clientY)) {
-            return;
-        }
-        handleComponentTooltipContextMenu(app, worldPos, screenPos);
+        handleSelectContextMenu(app, worldPos, event.clientX, event.clientY);
     }
 };
 
@@ -859,8 +822,6 @@ export const toolActiveState = {
 
     /** @param {SchematicEditor} app */
     mousemove(app, event, { screenPos, worldPos, snapped }) {
-        handleComponentTooltipMouseMove(app, worldPos, screenPos);
-
         // Placement previews
         if (isPastingClipboard(app)) updatePastePreview(app, snapped);
         if (getPlacingComponent(app)) {
@@ -879,7 +840,6 @@ export const toolActiveState = {
 
     /** @param {SchematicEditor} app */
     rightclick(app, event, { screenPos, worldPos }) {
-        handleComponentTooltipContextMenu(app, worldPos, screenPos);
         app.setToolCursor(app.currentTool, app.viewport.svg);
     }
 };
@@ -900,8 +860,6 @@ export const drawingState = {
 
     /** @param {SchematicEditor} app */
     mousemove(app, event, { screenPos, worldPos, snapped }) {
-        handleComponentTooltipMouseMove(app, worldPos, screenPos);
-
         if (isPastingClipboard(app)) updatePastePreview(app, snapped);
         if (getPlacingComponent(app)) {
             const placement = resolvePlacingComponentSnap(app, snapped);

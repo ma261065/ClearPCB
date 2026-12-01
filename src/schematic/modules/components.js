@@ -7,8 +7,7 @@ import { directPinJunctions } from './direct-pin-junction.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../components/Component.js').ComponentDefinition} ComponentDefinition */
 /** @typedef {{x: number, y: number}} Point */
-/** @typedef {{forceHide?: boolean}} TooltipOptions */
-/** @typedef {{previewHidden: boolean, codeTooltip: HTMLDivElement|null, codeTooltipActiveId: string|null, codeTooltipPinned: boolean, codeTooltipPosition: Point|null}} ComponentUiState */
+/** @typedef {{previewHidden: boolean}} ComponentUiState */
 
 /** @type {WeakMap<SchematicEditor, ComponentUiState>} */
 const componentState = new WeakMap();
@@ -35,35 +34,10 @@ function setPlacingComponent(app, definition) {
 function stateFor(app) {
     let state = componentState.get(app);
     if (!state) {
-        state = {
-            previewHidden: false,
-            codeTooltip: null,
-            codeTooltipActiveId: null,
-            codeTooltipPinned: false,
-            codeTooltipPosition: null,
-        };
+        state = { previewHidden: false };
         componentState.set(app, state);
     }
     return state;
-}
-
-/** @param {SchematicEditor} app */
-export function initializeComponentCodeTooltip(app) {
-    const state = stateFor(app);
-    const tooltip = document.createElement('div');
-    tooltip.className = 'component-code-tooltip';
-    tooltip.innerHTML = `
-            <div class="component-code-tooltip-title">Component code</div>
-            <button class="component-code-tooltip-close" title="Close">×</button>
-            <textarea class="component-code-tooltip-text" readonly></textarea>
-        `;
-    document.body.appendChild(tooltip);
-    state.codeTooltip = tooltip;
-    tooltip.addEventListener('click', (e) => {
-        if (e.target instanceof Element && e.target.classList.contains('component-code-tooltip-close')) {
-            updateComponentCodeTooltip(app, null, null, { forceHide: true });
-        }
-    });
 }
 
 /**
@@ -81,76 +55,6 @@ export function findComponentAt(app, point) {
         }
     }
     return null;
-}
-
-/** @param {SchematicEditor} app */
-export function isComponentCodeTooltipPinned(app) {
-    return stateFor(app).codeTooltipPinned;
-}
-
-/**
- * @param {SchematicEditor} app
- * @param {Component|null} component
- * @param {Point|null} screenPos
- * @param {TooltipOptions} [options]
- */
-export function updateComponentCodeTooltip(app, component, screenPos, options = {}) {
-    const state = stateFor(app);
-    const tooltip = state.codeTooltip;
-    if (!tooltip) return;
-
-    if (!app.showComponentDebugTooltip && !options.forceHide) {
-        tooltip.style.display = 'none';
-        state.codeTooltipActiveId = null;
-        state.codeTooltipPinned = false;
-        state.codeTooltipPosition = null;
-        return;
-    }
-
-    const easyedaRaw = component?.definition?.symbol?._easyedaRawShapes;
-    const kicadRaw = component?.definition?._kicadRaw || component?.definition?.symbol?._kicadRaw;
-    const hasEasyeda = Array.isArray(easyedaRaw) && easyedaRaw.length > 0;
-    const hasKicad = typeof kicadRaw === 'string' && kicadRaw.trim().length > 0;
-    if (options.forceHide || !component || (!hasEasyeda && !hasKicad)) {
-        tooltip.style.display = 'none';
-        state.codeTooltipActiveId = null;
-        state.codeTooltipPinned = false;
-        state.codeTooltipPosition = null;
-        return;
-    }
-
-    const textEl = /** @type {HTMLTextAreaElement|null} */ (tooltip.querySelector('.component-code-tooltip-text'));
-    if (textEl && state.codeTooltipActiveId !== component.id) {
-        textEl.value = hasEasyeda ? easyedaRaw.join('\n') : kicadRaw;
-        state.codeTooltipActiveId = component.id;
-    }
-
-    const pad = 12;
-    const position = state.codeTooltipPinned && state.codeTooltipPosition
-        ? state.codeTooltipPosition
-        : /** Callers pass a screen position whenever a component tooltip is shown. @type {Point} */ (screenPos);
-    const maxX = window.innerWidth - tooltip.offsetWidth - pad;
-    const maxY = window.innerHeight - tooltip.offsetHeight - pad;
-    const left = Math.min(position.x + pad, Math.max(pad, maxX));
-    const top = Math.min(position.y + pad, Math.max(pad, maxY));
-
-    tooltip.style.left = `${left}px`;
-    tooltip.style.top = `${top}px`;
-    tooltip.style.display = 'block';
-}
-
-/**
- * Pins the component tooltip at a fixed position.
- * @param {SchematicEditor} app
- * @param {Component|null} component - The component to pin the tooltip for.
- * @param {Point|null} screenPos - The screen position {x, y} to pin at.
- */
-export function pinComponentCodeTooltip(app, component, screenPos) {
-    if (!component || !screenPos) return;
-    const state = stateFor(app);
-    state.codeTooltipPinned = true;
-    state.codeTooltipPosition = { ...screenPos };
-    updateComponentCodeTooltip(app, component, screenPos);
 }
 
 /**
@@ -219,7 +123,6 @@ export function onComponentDefinitionSelected(app, definition) {
 
     app.viewport.svg.style.cursor = 'crosshair';
 
-    console.log('Placing component:', definition.name);
 }
 
 /**
@@ -302,7 +205,6 @@ export async function placeComponent(app, worldPos) {
     const command = new AddComponentCommand(app, component);
     app.history.execute(command);
 
-    console.log('Placed component:', component.reference, 'at', worldPos.x, worldPos.y);
 
     // Show value dialog for passive components (R, C, L)
     if (needsValueDialog(definition)) {

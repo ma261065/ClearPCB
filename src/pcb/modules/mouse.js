@@ -27,7 +27,8 @@ import { hasBoxSelection, pointInBoxSelection } from './box-select.js';
 import { hitTestPcbSelectionAnchor } from './selection-anchors.js';
 import { activeTextInlineEdit, startTextInlineEdit, endTextInlineEdit } from './text-inline-edit.js';
 import { hitTestText } from './pcb-text-render.js';
-import { toggleDebugTooltipPin, updateDebugTooltip } from './debug-tooltip.js';
+import { cancelHoverUpdate } from './pcb-hover.js';
+import { hideNetTooltip } from './net-tooltip.js';
 import { updateCursorForTool } from './tool-lifecycle.js';
 import { PCB_PLACEMENT_TOOLS, followPcbTool, hoverPcbTool, pressPcbTool } from './pcb-tools.js';
 import { dispatchPcbPointerMove, releasePcbPointerGestures } from './pcb-interaction-routing.js';
@@ -92,6 +93,10 @@ export function bindPcbMouseEvents(app) {
     const svg = app.viewport.svg;
     if (!svg) return;
     svg.addEventListener('mousedown', e => onMouseDown(app, e));
+    svg.addEventListener('mouseleave', () => {
+        cancelHoverUpdate(app);
+        hideNetTooltip(app);
+    });
     window.addEventListener('mousemove', e => {
         // A translated HTML wrapper leaves part of the fixed viewport uncovered.
         // Continue a pan there (and outside the canvas) without dispatching twice.
@@ -207,7 +212,6 @@ function onMouseDown(app, e) {
         if (getTrackDraw(app)) state.trackRight = screenPoint(e);
         if (getFillDraw(app)) state.fillRight = screenPoint(e);
         if (getShapeDraw(app)) state.shapeRight = screenPoint(e);
-        if (toggleDebugTooltipPin(app)) return;
     }
     const isPanButton = e.button === 1 || e.button === 2;
     const isPanTool = app.currentTool === 'pan' && e.button === 0;
@@ -246,7 +250,6 @@ function onMouseMove(app, e) {
         hoverPcbTool(app, e);
     }
     viewport.trackMouse(e);
-    updateDebugTooltip(app, e);
 }
 
 /** @param {PcbEditor} app @param {MouseEvent} e */

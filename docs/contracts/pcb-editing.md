@@ -122,7 +122,8 @@ adapter, so locked placements never enter drag state
 (`test-pcb-select-press`).
 Select-tool hover coalescing and overlap/cursor feedback live in
 `pcb/modules/pcb-hover.js`; the select tool's hover calls that scheduler, while
-component and text hover drawing remains with each entity's owner module.
+component and text hover drawing remains with each entity's owner module. Leaving the
+canvas or deactivating the PCB editor cancels pending hover and net-tooltip work.
 
 Layer visibility and lock changes are handled in `pcb/modules/layer-changes.js`, which
 registers handlers with `pcb/modules/layers.js`; the layer panel and render-pref

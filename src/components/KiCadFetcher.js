@@ -143,7 +143,7 @@ export class KiCadFetcher {
 
 
     /**
-     * Cache fetched KiCad library content and emit a debug log.
+     * Cache fetched KiCad library content.
      * @param {string} cacheKey
      * @param {string} library
      * @param {string} content
@@ -184,7 +184,6 @@ export class KiCadFetcher {
      * @param {object} options
     * @param {(content: unknown) => boolean} [options.validator]
      * @param {string} [options.errorContext='KiCad fetch error']
-     * @param {string} [options.logPrefix]
      * @returns {Promise<string|null>}
      */
     _fetchFirstValidContentFromUrls(targetUrls, options = {}) {

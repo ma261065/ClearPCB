@@ -70,7 +70,7 @@ and `'pathfinder'`.
 
 `RouteInput` is built by `pcb/modules/route-input.js` through
 `buildRouteInput(app)`. `pcb/modules/autorouter-actions.js` is the editor-facing
-routing session owner that consumes fresh inputs or stored test-board inputs.
+routing session owner that consumes fresh board inputs.
 
 ```js
 {

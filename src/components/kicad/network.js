@@ -74,7 +74,6 @@ export async function _fetchStaticIndex(fetcher) {
         if (!response.ok) return null;
         const doc = await response.json();
         if (isValidStaticIndex(doc)) {
-            console.log(`KiCadFetcher: Using published index for KiCad ${doc.tag}`);
             return doc;
         }
         console.warn('KiCadFetcher: Published KiCad index is invalid; loading from GitLab.');
@@ -109,7 +108,6 @@ export async function _fetchLatestRelease(fetcher) {
         const latest = Array.isArray(data) ? latestStableTag(data.map(t => t?.name)) : null;
         if (latest) {
             storageManager.set(KICAD_LATEST_TAG_CACHE_KEY, latest, CONTENT_CACHE_TTL_MS);
-            console.log(`KiCad latest release tag: ${latest}`);
             return latest;
         }
     } catch (err) {
@@ -119,7 +117,7 @@ export async function _fetchLatestRelease(fetcher) {
     // If API failed, try expired cache before hardcoded fallback
     const expired = storageManager.getRaw(KICAD_LATEST_TAG_CACHE_KEY);
     if (typeof expired?.data === 'string' && expired.data.length > 0) {
-        console.log(`KiCad using expired cached tag: ${expired.data}`);
+        console.warn(`KiCad using expired cached tag: ${expired.data}`);
         return expired.data;
     }
 
@@ -130,14 +128,13 @@ export async function _fetchLatestRelease(fetcher) {
 
     /**
  * @param {import('../KiCadFetcher.js').KiCadFetcher} fetcher
-     * Cache fetched KiCad library content and emit a debug log.
+     * Cache fetched KiCad library content.
      * @param {string} cacheKey
      * @param {string} library
      * @param {string} content
      */
 export function _cacheLibraryContent(fetcher, cacheKey, library, content) {
     fetcher._setContentCache(cacheKey, content);
-    console.log(`Cached KiCad library: ${library}`);
 }
 
 
@@ -176,15 +173,10 @@ export async function _readValidatedResponseText(fetcher, response, validator) {
      * @param {object} options
     * @param {(content: unknown) => boolean} [options.validator]
      * @param {string} [options.errorContext='KiCad fetch error']
-     * @param {string} [options.logPrefix]
      * @returns {Promise<string|null>}
      */
-export async function _fetchFirstValidContentFromUrls(fetcher, targetUrls, { validator = () => true, errorContext = 'KiCad fetch error', logPrefix } = {}) {
+export async function _fetchFirstValidContentFromUrls(fetcher, targetUrls, { validator = () => true, errorContext = 'KiCad fetch error' } = {}) {
     for (const targetUrl of targetUrls) {
-        if (logPrefix) {
-            console.log(logPrefix);
-        }
-
         const response = await fetcher._fetchFirstOkResponse(targetUrl, errorContext);
         if (!response) {
             continue;

@@ -1065,7 +1065,6 @@ export class FileManager {
             }
             localStorage.setItem(this.autoSavePrefix + 'index', JSON.stringify(index));
             this._lastAutoSave = snapshot;
-            console.log('Auto-saved to localStorage');
             // Keep the file handle (if any) persisted in its recents record so
             // a post-reload recovery can "Save" back to the original file.
             if (this.fileHandle && this.fileName) {

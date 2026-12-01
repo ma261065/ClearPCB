@@ -220,18 +220,6 @@ export function createSchematicRibbonDescription(app) {
                             { kind: 'button', attrs: { 'data-mcp-session': true }, title: 'Connect an AI through MCP', content: '🔌 AI Mode' },
                         ],
                     },
-                    {
-                        title: 'Debug',
-                        items: [
-                            B('ribbonClearComponentCache', '🧹 Clear Cache', 'Clear component caches', { className: 'ribbon-danger', run: () => app.clearComponentCaches() }),
-                            { kind: 'checkbox', id: 'ribbonToggleComponentTooltip', label: 'Component tooltip',
-                                checked: () => app.showComponentDebugTooltip !== false,
-                                onChange: /** @param {boolean} checked */ (checked) => {
-                                    app.showComponentDebugTooltip = checked;
-                                    if (!checked) app.updateComponentCodeTooltip(null, null, { forceHide: true });
-                                } },
-                        ],
-                    },
                 ],
             },
             {

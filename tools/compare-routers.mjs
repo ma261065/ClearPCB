@@ -4,7 +4,7 @@ import { readFileSync } from 'fs';
 import { routeAll } from '../src/pcb/modules/autorouter-maze.js';
 import { routeAllPathfinder } from '../src/pcb/modules/autorouter-pathfinder.js';
 
-const boardFile = process.argv[2] || 'test-board.json';
+const boardFile = process.argv[2] || 'tests/fixtures/autorouter-baseline.json';
 
 function load() {
     return JSON.parse(readFileSync(boardFile, 'utf8'));

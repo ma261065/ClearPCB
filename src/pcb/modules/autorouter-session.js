@@ -25,7 +25,7 @@ import { viaDimensionError } from '../../core/PcbDesignSettings.js';
  *
  * @typedef {object} AutorouterCapabilities
  * @property {() => AutorouterBoardState} readBoard
- * @property {() => AutorouterRouteInput} takeRouteInput Consume a test input or build a fresh board input.
+ * @property {() => AutorouterRouteInput} takeRouteInput Build a fresh board input.
  * @property {() => string} getRouterMode
  * @property {(result: AutorouterResult) => void} adoptResult Publish one undoable route replacement.
  * @property {() => void} reconcileRatsnest Restore the authored board's connectivity.

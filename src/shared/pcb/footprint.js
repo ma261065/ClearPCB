@@ -129,17 +129,6 @@ function generateFromShapes(shapes, bbox, source) {
 
     const isEasyEDA = source === 'EasyEDA' || source === 'LCSC';
 
-    // Debug: log all shape prefixes for EasyEDA components
-    if (isEasyEDA && typeof console !== 'undefined') {
-        /** @type {Record<string, number>} */
-        const prefixes = {};
-        for (const s of shapes) {
-            const p = typeof s === 'string' ? s.split('~')[0] : typeof s;
-            prefixes[p] = (prefixes[p] || 0) + 1;
-        }
-        console.log('[PCB footprint] EasyEDA shape types:', prefixes, '| total:', shapes.length);
-    }
-
     /**
      * Extract M/L endpoint coordinates from an SVG path for bounds calculation.
      * Ignores arc parameters and flags which aren't spatial coordinates.
@@ -597,13 +586,6 @@ function generateFromShapes(shapes, bbox, source) {
             continue;
         }
 
-        // Log unrecognized shapes for debugging
-        if (isEasyEDA && shape.length > 0) {
-            const prefix = shape.split('~')[0];
-            if (prefix !== 'SVGNODE' && prefix !== 'TEXT') {
-                console.log('[PCB footprint] Unhandled EasyEDA shape:', prefix, '| layer:', shape.split('~').slice(0, 6).join('~'));
-            }
-        }
     }
 
     // ── Also parse HOLE shapes ────────────────────────────────
