@@ -8,7 +8,10 @@ import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
 installFakeDom();
 globalThis.requestAnimationFrame = () => 0;
 const { startTrackDraw, updateTrackDraw, addTrackWaypoint } = await import('../../src/pcb/modules/track-draw.js');
-const { resolveTrackDrawSnap } = await import('../../src/pcb/modules/track-snap.js');
+const { resolveTrackDrawSnap, resolveGridMagnetSnap } = await import('../../src/pcb/modules/track-snap.js');
+const { CopperFill } = await import('../../src/shapes/copper-fill.js');
+const { setComputedFill } = await import('../../src/pcb/modules/computed-fill-cache.js');
+const { _axisAlignment } = await import('../../src/pcb/modules/track-draw.js');
 const { applyNetToCopperSelection } = await import('../../src/pcb/modules/track-properties.js');
 const { Via } = await import('../../src/shapes/via.js');
 
@@ -27,6 +30,42 @@ const board = () => {
     setTrackToolLayer(app, 'top-copper');
     return app;
 };
+
+for (const layer of ['top-copper', 'bottom-copper']) {
+    for (const net of ['', 'GND']) {
+        const app = board();
+        setTrackToolLayer(app, layer);
+        const fill = new CopperFill({ layer, net });
+        setComputedFill(fill, [{ outer: [
+            { x: -30, y: -30 }, { x: 30, y: -30 },
+            { x: 30, y: 30 }, { x: -30, y: 30 },
+        ], holes: [] }]);
+        app.boardShapes.push(fill);
+        const lastPt = { x: 0, y: 0 };
+        for (const [kind, pointAtDistance] of [
+            ['h', distance => ({ x: 10, y: distance })],
+            ['v', distance => ({ x: distance, y: 10 })],
+            ['d', distance => ({ x: 10, y: 10 + distance * Math.SQRT2 })],
+        ]) {
+            for (const pixels of [7.9, 8.1]) {
+                const point = pointAtDistance(pixels / app.viewport.scale);
+                const expected = resolveGridMagnetSnap(app, point, lastPt);
+                const snap = resolveTrackDrawSnap(app, point, { lastPt, net });
+                assert.deepEqual({ x: snap.x, y: snap.y, snapType: snap.snapType }, expected,
+                    `${layer}, net=${net}: pour coverage preserves the ${kind} magnet at ${pixels}px`);
+                assert.equal(_axisAlignment(lastPt, snap), pixels < 8 ? kind : null,
+                    'H/V/45 indication matches the screen-pixel snap threshold');
+                assert.deepEqual(snap.copperShapes, [fill], 'Pour contact context is retained');
+                assert.equal(snap.copperContact, false, 'Background pour does not finish the track');
+            }
+        }
+        app.viewport.gridVisible = true;
+        app.viewport.gridSize = 1;
+        const gridSnap = resolveTrackDrawSnap(app, { x: 10.03, y: 5.04 }, { net });
+        assert.deepEqual({ x: gridSnap.x, y: gridSnap.y }, { x: 10, y: 5 },
+            'Background pour also preserves displayed-grid snapping');
+    }
+}
 
 for (const startKind of ['shape', 'via']) {
     for (const endKind of ['shape', 'via']) {

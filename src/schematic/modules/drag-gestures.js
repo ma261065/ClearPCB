@@ -19,6 +19,7 @@ import { captureStickyNetLabels } from './sticky-wires.js';
 import { hasSchematicTextEdit } from './text-edit.js';
 import { DRAG_THRESHOLD_PX, getDidSchematicDrag, resolveState, STATE_TABLE } from './draw-states.js';
 import { isWireItem as isWireShape, isNoConnectItem as isNoConnectShape, isComponentItem as isComponentShape } from '../../core/schematic-items.js';
+import { DirectPinJunction } from './direct-pin-junction.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicItem} SchematicItem */
 /** @typedef {SchematicItem} ShapeModel */
@@ -73,7 +74,7 @@ export function getMoveDragSnappedTarget(app) {
  * @returns {SchematicItem[]}
  */
 export function movableSelection(app) {
-    return app.selection.getSelection().filter(item => !isSchematicLocked(item));
+    return app.selection.getSelection().filter(item => !(item instanceof DirectPinJunction) && !isSchematicLocked(item));
 }
 
 /**

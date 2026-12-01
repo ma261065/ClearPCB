@@ -18,6 +18,8 @@ import { getSchematicTextEdit, insertTextEditSymbol } from './text-edit.js';
 import { textSymbolPickerField } from '../../shared/ui/text-symbol-autoreplace.js';
 import { isComponentItem, isNetItem, isPolylineItem, isTextItem, isWireItem, isWireOrNetItem, isCircleItem } from '../../core/schematic-items.js';
 import { applySchematicItemState } from '../../core/schematic-state.js';
+import { DirectPinJunction, renameDirectPinJunction } from './direct-pin-junction.js';
+import { validateWireNetEdit } from './net-validation.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicItem} SchematicItem */
 /** @typedef {import('../../components/Component.js').Component} Component */
@@ -168,6 +170,7 @@ function wireNetNames(app) {
     return [...new Set((app.shapes || [])
         .filter(isWireOrNetItem)
         .map((shape) => String(shape.net || '').trim())
+        .concat((app.document?.directPinNets || []).map(entry => entry.net))
         .filter(Boolean))]
         .sort((a, b) => a.localeCompare(b));
 }
@@ -579,6 +582,12 @@ function describeFields(app, selection, context) {
                 app.updatePropertiesPanel(selection);
                 return;
             }
+            const validation = validateWireNetEdit(app, singleWire, net);
+            if (!validation.ok) {
+                app.alert(`Cannot rename this wire: it is labeled "${validation.conflictWith}".`, { title: 'Net Conflict' });
+                app.updatePropertiesPanel(selection);
+                return;
+            }
             applyProperty('net', net);
         }, { isCurrent: isCurrentSelection, readOnly: allLocked });
     };
@@ -758,6 +767,14 @@ export function describePropertiesPanel(app, selection) {
     if (selection.length === 0) {
         return renderNewShapeProperties(app, app.currentTool, isCurrentSelection)
             || { title: headerLabel(selection), summary: summaryText(selection), fields: [], actions: [] };
+    }
+    if (selection.length === 1 && selection[0] instanceof DirectPinJunction) {
+        const junction = selection[0];
+        /** @type {PropertyField[]} */
+        const fields = [];
+        appendWireNetField(app, fields, 'prop_net', junction.net,
+            net => renameDirectPinJunction(app, junction, net), { isCurrent: isCurrentSelection });
+        return { title: 'Wire', summary: summaryText(selection), fields, actions: [] };
     }
     /** @param {string} key @param {unknown} value */
     const applyProperty = (key, value) => {

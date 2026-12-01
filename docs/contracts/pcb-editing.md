@@ -632,11 +632,17 @@ the selected-pad field binding without storing default pads on `PCBApp`.
 The Design ribbon and New Track/Via property editors share the same commit path.
 `track-draw.js` owns Track tool layer/net defaults and the New Track panel;
 the cursor's snapping is `track-snap.js`, and the ratlines and net guide line are
-`ratsnest.js`. It finishes drawn tracks through `track-commit.js`, which builds the exact history
+`ratsnest.js`. Background pour coverage preserves grid and H/V/45 magnets on both
+copper layers; pour contact context is resolved at the snapped endpoint. Pads,
+vias and authored copper remain connection targets.
+It finishes drawn tracks through `track-commit.js`, which builds the exact history
 command(s) for drawn track runs and layer-change vias. Shared physical copper
 connection discovery for drawn tracks, drags and ratlines lives in
 `track-connections.js`, so the draw owner commits without reaching back through
 `PCBApp` private members.
+New layer-transition vias reserve clearance in foreign-net pours just like new
+tracks; cached pour coverage is not a new short. Existing via contacts and direct
+contacts with foreign pads, tracks or authored copper still undergo Net validation.
 The PCB save toast lives in `save-toast.js` and the top-level SVG definition cache in
 `svg-defs.js`; copper cut and removal-hatch callers use those owner APIs directly instead of private
 editor callbacks.

@@ -17,6 +17,7 @@ import { isSchematicLocked } from '../../shapes/lock-owner.js';
 import { isSchematicDrawingActive } from './drawing.js';
 import { isComponentItem, isNetItem, isTextItem } from '../../core/schematic-items.js';
 import { dismissAnchorContextMenu } from './context-menu.js';
+import { DirectPinJunction } from './direct-pin-junction.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicItem} SchematicItem */
 /** @typedef {import('../../components/Component.js').Component} Component */
@@ -369,7 +370,7 @@ export function bindKeyboardShortcuts(app) {
                     if (sel.length > 0) {
                         if (!canRunSchematicSelectionAction(app)) break;
                         // Locked objects stay put; the rest of the selection moves.
-                        const movable = sel.filter(item => !isSchematicLocked(item));
+                        const movable = sel.filter(item => !(item instanceof DirectPinJunction) && !isSchematicLocked(item));
                         if (!movable.length) break;
                         const cmd = new MoveShapesCommand(app, movable, dx, dy);
                         app.history.execute(cmd);

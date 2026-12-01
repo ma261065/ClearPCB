@@ -103,6 +103,11 @@ onNode.x = 60;
 renderConnectionDots(app);
 assert.equal(group.children.length, 1, 'No Connect mid-segment shows a connection dot');
 assert.equal(Number(group.children[0].getAttribute('cx')), 60);
+app.selection = { isSelected: () => false, isHovered: item => item === wire };
+renderConnectionDots(app);
+assert.equal(group.children[0].getAttribute('fill'), 'var(--sch-selection, #3399ff)',
+    'A No Connect dot on a wire segment follows that wire on hover');
+delete app.selection;
 
 onNode.y = 50 + SCHEMATIC_CONNECTION_TOLERANCE / 2;
 renderConnectionDots(app);
@@ -166,5 +171,17 @@ assert.equal(centreDot.classList.contains('direct-pin-junction-dot'), true);
 const endpointDot = unifiedGroup.children.find(dot => Number(dot.getAttribute('cx')) === 0);
 assert.equal(endpointDot.classList.contains('pin-connection-dot'), true);
 assert.equal(endpointDot.classList.contains('junction-dot'), false);
+
+unifiedApp.selection = {
+    isSelected: () => false,
+    isHovered: item => item === unifiedWire,
+};
+renderConnectionDots(unifiedApp);
+assert.ok(unifiedGroup.children.every(dot => dot.getAttribute('fill') === 'var(--sch-selection, #3399ff)'
+    && dot.getAttribute('opacity') === '0.35'), 'Wire junction and pin dots follow wire hover');
+unifiedApp.selection.isSelected = item => item === unifiedWire;
+renderConnectionDots(unifiedApp);
+assert.ok(unifiedGroup.children.every(dot => dot.getAttribute('fill') === '#e94560'
+    && dot.getAttribute('opacity') === null), 'Selection takes precedence over hover');
 
 console.log('PASS unified schematic connection-dot overlay, contacts, deduplication and cleanup');

@@ -175,6 +175,9 @@ bounds. The copy carries no `data-fp-ref` identity and never recolours or replac
 the authored reference group, so selecting and editing reference text remains an
 independent interaction.
 
+Track hover and selection highlight bonded pads at their resolved world positions
+and component rotations. Net hover draws each physical pad highlight once.
+
 Dragging PCB text shows the shared full-canvas crosshair with its vertical line at
 the rendered text's horizontal centre and its horizontal line at the text baseline.
 This applies to footprint reference text and free text, including rotation and
@@ -296,12 +299,13 @@ In the editable PCB viewport, settled copper clips also reuse their one-screen
 overscan during panning. Only approaching its edge recentres the outer rectangle;
 zoom and viewport shrinkage keep it screen-sized to avoid oversized GPU rasters.
 Ordinary pans do not mutate copper clip paths or recalculate cutout geometry.
-The editable PCB viewport translates its world-space layer groups during a pan
-instead of changing the SVG viewBox on every move, avoiding full descendant
-layout. Logical bounds, pointer mapping, rulers, tool previews and culling still
+The editable PCB viewport translates an HTML wrapper around its world-space SVG
+during a pan instead of changing the SVG viewBox on every move, avoiding full
+descendant layout. Logical bounds, pointer mapping, rulers, tool previews and culling still
 follow the current view. Release commits the viewBox and removes the temporary
-translation; zoom or resize during a gesture rebases it. Other viewports retain
-their existing viewBox pan behavior.
+translation and compositor promotion hint, so hidden file loads or recovery do
+not leave idle artwork in that promoted layer. Zoom or resize during a gesture
+rebases it. Other viewports retain their existing viewBox pan behavior.
 Viewport culling also hides off-screen track runs, individual net labels and
 standalone via artwork, including boards without component placements. Their
 conservative world bounds are cached when rendered, with a quarter-viewport

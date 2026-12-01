@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import { clickWorld, openPcb, screenPoint, viewportSettled, waitForPage } from './helpers/editor-helpers.mjs';
 
-// Speed checks on a large board: pointer moves, Properties panel rebuilds, pour refresh
-// and picture import. Each measures the main thread's CPU time with Chrome's own metrics,
+// Speed checks on a large board: pointer moves, Properties panel rebuilds, pour refresh,
+// cross-layer track joining and picture import. Each measures the main thread's CPU time with Chrome's own metrics,
 // so harness round trips, frame waits and time the thread spends descheduled do not
 // count: a machine busy running the whole suite in parallel, or CPU_THROTTLE, does not
-// change the measurement. Each fails past a budget about five times what CI and a typical
-// local machine take. They catch regressions of several times, such as an accidentally
+// change the measurement. Each fails past a generous CPU-time budget.
+// They catch regressions of several times, such as an accidentally
 // quadratic walk, not noise. Repeatable measurements keep the fastest of three runs.
 // Every run prints its measurements, so CI logs show the trend.
 
 /** Budgets in milliseconds of main-thread CPU time. */
 const BUDGET = {
     hoverMove: 200, dragMove: 75, panelRebuild: 100,
-    pourRefresh: 1000, picturePreview: 1500, picturePlace: 2000,
+    pourRefresh: 1000, picturePreview: 1500, picturePlace: 2000, trackJoin: 1500,
 };
 /** Budget in milliseconds of wall time to load the board, at normal speed. */
 const LOAD_BUDGET = 2000;
@@ -115,6 +115,41 @@ const choosePictureFile = page => page.evaluate(async () => {
 });
 
 export const scenarios = [
+    {
+        name: 'speed: cross-layer track join across poured copper',
+        async run(page, url) {
+            await openPcb(page, url);
+            await loadLargeBoard(page);
+            const mainThreadMs = await mainThreadMeter(page);
+            await page.evaluate(async () => {
+                const app = window.bootstrap.pcbApp;
+                const { Track } = await import('/src/shapes/track.js');
+                const { renderTrack } = await import('/src/pcb/modules/track-render.js');
+                const { setTrackToolLayer, setTrackToolNet, startTrackDraw } = await import('/src/pcb/modules/track-draw.js');
+                const source = new Track({ net: 'GND', layer: 'top-copper',
+                    points: [{ x: 2, y: -2 }, { x: 2, y: -3 }] });
+                const target = new Track({ net: 'GND', layer: 'bottom-copper',
+                    points: [{ x: 2, y: -4 }, { x: 2, y: -5 }] });
+                app.tracks.push(source, target);
+                for (const track of [source, target]) renderTrack(track, id => app.getLayerGroup(id));
+                setTrackToolLayer(app, 'top-copper');
+                setTrackToolNet(app, 'GND');
+                startTrackDraw(app, { x: 2, y: -3 });
+            });
+            const join = await mainThreadMs(() => page.evaluate(async () => {
+                const { addTrackWaypoint } = await import('/src/pcb/modules/track-draw.js');
+                addTrackWaypoint(window.bootstrap.pcbApp, { x: 2, y: -4 });
+            }));
+            const result = await page.evaluate(async () => {
+                const { getTrackDraw } = await import('/src/pcb/modules/track-draw.js');
+                const app = window.bootstrap.pcbApp;
+                return { active: !!getTrackDraw(app),
+                    via: app.vias.some(v => v.x === 2 && v.y === -4 && v.net === 'GND') };
+            });
+            assert.deepEqual(result, { active: false, via: true }, 'The timed action commits the cross-layer join');
+            check('cross-layer track join', join, BUDGET.trackJoin);
+        },
+    },
     {
         name: 'speed: pointer moves, panels, pours and pictures on a large board',
         async run(page, url) {

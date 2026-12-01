@@ -384,12 +384,13 @@ function _netForPad(app, componentId, pinNumber) {
 function _drawSinglePadHighlight(app, componentId, pinNumber, cls, opacity) {
     const pl = app.placements?.get(componentId);
     if (!pl) return;
-    const off = pl.padOffsets?.find((p) => String(p.number) === String(pinNumber));
+    const off = pl.padOffsets?.find((p) => String(p.padId) === String(pinNumber))
+        || pl.padOffsets?.find((p) => String(p.number) === String(pinNumber));
     const padId = off?.padId ?? pinNumber;
     const pos = pl.pads?.get(padId)
         || [...(pl.pads?.entries?.() || [])].find(([id]) => String(id) === String(padId))?.[1];
     if (!pos) return;
-    const layers = off?.layer === 'bottom-copper'
+    const layers = off?.layer === 'bottom' || off?.layer === 'bottom-copper'
         ? ['bottom-copper']
         : off?.layer === 'both'
             ? ['top-copper', 'bottom-copper']
@@ -507,7 +508,7 @@ export function drawTrackHalo(app, track, cls = HALO_CLASS, opacity = HALO_OPACI
         poly.setAttribute('pointer-events', 'none');
         parent.appendChild(poly);
     }
-    _drawPadHighlights(app, track, cls, opacity);
+    if (cls !== HOVER_CLASS) _drawPadHighlights(app, track, cls, opacity);
     // Draw draggable node handles only for the SELECTION halo (not hover),
     // so the user can see the vertices they can grab.
 }
@@ -558,49 +559,7 @@ export function drawSegmentHalo(app, track, edgeId, cls = HALO_CLASS, opacity = 
 function _drawPadHighlights(app, track, cls, opacity) {
     if (!track.padConnections?.size || !app.placements) return;
     for (const conn of track.padConnections.values()) {
-        const pl = app.placements.get(conn.componentId);
-        if (!pl) continue;
-        const off = pl.padOffsets?.find((p) => p.number === conn.pinNumber);
-        const pos = pl.pads?.get(conn.pinNumber);
-        if (!pos) continue;
-        // Render on whichever copper layer(s) the pad lives on; default
-        // to top if the layer info is missing.
-        const layers = off?.layer === 'bottom-copper'
-            ? ['bottom-copper']
-            : off?.layer === 'both'
-                ? ['top-copper', 'bottom-copper']
-                : ['top-copper'];
-        const w = off?.width || 1.2;
-        const h = off?.height || 1.2;
-        const shape = off?.shape || 'rect';
-        for (const layerId of layers) {
-            const parent = app.getLayerGroup(layerId);
-            if (!parent) continue;
-            let el;
-            if (shape === 'ellipse') {
-                el = document.createElementNS(NS, 'circle');
-                el.setAttribute('cx', String(pos.x));
-                el.setAttribute('cy', String(pos.y));
-                el.setAttribute('r', String(Math.max(w, h) / 2));
-            } else {
-                el = document.createElementNS(NS, 'rect');
-                el.setAttribute('x', String(pos.x - w / 2));
-                el.setAttribute('y', String(pos.y - h / 2));
-                el.setAttribute('width', String(w));
-                el.setAttribute('height', String(h));
-                if (shape === 'oval') {
-                    const r = Math.min(w, h) / 2;
-                    el.setAttribute('rx', String(r));
-                    el.setAttribute('ry', String(r));
-                }
-            }
-            el.setAttribute('class', cls);
-            el.setAttribute('fill', HALO_COLOR);
-            el.setAttribute('fill-opacity', String(opacity));
-            el.setAttribute('stroke', 'none');
-            el.setAttribute('pointer-events', 'none');
-            parent.appendChild(el);
-        }
+        _drawSinglePadHighlight(app, conn.componentId, conn.pinNumber, cls, opacity);
     }
 }
 

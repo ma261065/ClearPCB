@@ -119,6 +119,13 @@ A NetLabel attached directly to a component pin shows the same green dot at the
 pin. It is likewise presentation-only and follows the label's derived geometric
 connection.
 
+PCB track net tooltips show the angle of the nearest visible segment before
+the net name, for example `45° - Net0001` or `-45° - Net0001`. Angles are counterclockwise from
+horizontal in board coordinates, normalized to −90–90° independently of drawing
+direction: rising diagonals show 45°, falling diagonals −45°, and verticals 90°.
+Angles are rounded to one decimal place when needed. Curved tracks use the
+local rendered centreline segment. Other copper tooltips retain just the net name.
+
 The flat 2D board viewer pans and zooms a cached transparent board image, leaving
 its background fixed. Dragging with either the left or right mouse button pans
 the view; the right button does not open a browser context menu.

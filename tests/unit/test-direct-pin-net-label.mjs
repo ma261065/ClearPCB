@@ -7,6 +7,8 @@ import { extractNetlist, SCHEMATIC_CONNECTION_TOLERANCE } from '../../src/core/n
 import { collectDirectPinLabelContacts } from '../../src/core/component-pin-connectivity.js';
 import { BuiltInComponents } from '../../src/components/BuiltInComponents.js';
 import { defaultPcbStackup } from '../../src/core/project-format.js';
+import { validateNetNameAtPoint, validateWireNetEdit } from '../../src/schematic/modules/net-validation.js';
+import { refreshWireConnections } from '../../src/schematic/modules/wire-reconcile.js';
 
 const definition = BuiltInComponents.find(component => component.name === 'Resistor');
 const pinsFor = (state, name) => extractNetlist(state).find(entry => entry.net === name)?.pins;
@@ -91,6 +93,52 @@ for (const attachment of ['component', 'label']) {
     copy.schematicDocument.shapes.length = 0;
     assert.equal(copy.getNetlist().some(net => net.net === 'Gnd'), false,
         'Removing the label restores the default pin net');
+}
+
+{
+    const first = new Component(definition, { id: 'joined-a', x: 0, y: 0, reference: 'R1' });
+    const second = new Component(definition, { id: 'joined-b', x: 0, y: 0, reference: 'R2' });
+    const point = first.getPinPosition('2');
+    const pin = second.getPinPosition('1');
+    second.x += point.x - pin.x;
+    second.y += point.y - pin.y;
+    const remote = new Component(definition, { id: 'remote', x: 100, y: 0, reference: 'R3' });
+    const remotePin = remote.getPinPosition('1');
+    const attached = new Wire({ net: 'OLD', points: [point, { x: point.x, y: point.y + 10 }] });
+    attached.pinConnections.set([...attached.nodes.keys()][0], { componentId: first.id, pinNumber: '2' });
+    const unrelated = new Wire({ net: 'OLD', points: [remotePin, { x: remotePin.x, y: remotePin.y + 10 }] });
+    unrelated.pinConnections.set([...unrelated.nodes.keys()][0], { componentId: remote.id, pinNumber: '1' });
+    const state = { components: [first, second, remote], shapes: [attached, unrelated],
+        directPinNets: [{ pins: [{ componentId: first.id, pinNumber: '2' },
+            { componentId: second.id, pinNumber: '1' }], net: 'NEW' }] };
+    assert.deepEqual(pinsFor(state, 'NEW').map(pin => pin.componentId).sort(), ['joined-a', 'joined-b']);
+    assert.deepEqual(pinsFor(state, 'OLD'), [{ componentId: 'remote', pinNumber: '1' }],
+        'Renaming a direct contact must not rename another wire just because it had the same old name');
+    const app = { components: state.components, shapes: state.shapes,
+        document: { directPinNets: state.directPinNets }, updatePropertiesPanel() {} };
+    assert.equal(validateNetNameAtPoint(app, point, 'NEW').ok, true);
+    assert.equal(validateNetNameAtPoint(app, point, 'LABEL').ok, false,
+        'A different label cannot be placed on a named direct contact');
+    assert.equal(validateNetNameAtPoint(app, { x: point.x, y: point.y + 10 }, 'LABEL').ok, false,
+        'A different label cannot be placed at the far end of an attached wire');
+    refreshWireConnections(app, attached);
+    assert.equal(attached.net, 'NEW', 'A wire attached to a named contact inherits its name');
+    assert.equal(unrelated.net, 'OLD');
+    const label = new Net({ x: point.x, y: point.y + 10, net: 'LABEL' });
+    state.shapes.push(label);
+    assert.equal(validateWireNetEdit(app, attached, 'LABEL').ok, true);
+    assert.equal(validateWireNetEdit(app, attached, 'OTHER').ok, false,
+        'Editing the attached wire cannot conflict with a far-end label');
+    assert.throws(() => extractNetlist(state), /Conflicting Net labels/,
+        'A conflicting label at the far end of an attached wire is rejected');
+    state.shapes.pop();
+    state.shapes.push(new Net({ ...point, net: 'LABEL' }));
+    assert.throws(() => extractNetlist(state), /Conflicting Net labels/,
+        'A conflicting label directly on the contact is rejected');
+    state.shapes.pop();
+    state.shapes.push(new Net({ ...point, net: 'new' }));
+    assert.deepEqual(pinsFor(state, 'new').map(pin => pin.componentId).sort(), ['joined-a', 'joined-b'],
+        'Label validation and netlist extraction agree when names differ only by case');
 }
 
 console.log('PASS direct pin NetLabels, pose/mirror/tolerance, shared names, wired labels, model isolation and PCB round trip');

@@ -25,7 +25,7 @@ export class Viewport {
         this.panWrapper = null;
         if (wrapperPan) {
             this.panWrapper = document.createElement('div');
-            this.panWrapper.style.cssText = 'position:absolute;inset:0;will-change:transform;transform:translate3d(0,0,0);clip-path:inset(-25%);';
+            this.panWrapper.style.cssText = 'position:absolute;inset:0;transform:none;clip-path:inset(-25%);';
             this.panWrapper.dataset.pcbPanWrapper = '';
             container.appendChild(this.panWrapper);
         }
@@ -310,7 +310,8 @@ export class Viewport {
                 this.panWrapper.style.transform = `translate3d(${(rendered.x - vb.x) * this.scale}px, ${(rendered.y - vb.y) * this.scale}px, 0)`;
                 return;
             }
-            this.panWrapper.style.transform = 'translate3d(0,0,0)';
+            this.panWrapper.style.transform = this.isPanning ? 'translate3d(0,0,0)' : 'none';
+            if (!this.isPanning) this.panWrapper.style.willChange = '';
             this._panRenderViewBox = this.isPanning ? { ...vb } : null;
         }
         this.svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.width} ${vb.height}`);
@@ -642,7 +643,12 @@ export class Viewport {
         this.isPanning = true;
         this.panStart = { x: clientX, y: clientY };
         this.panStartViewBox = { ...this.viewBox };
-        if (this.panWrapper && !this._panRenderViewBox) this._panRenderViewBox = { ...this.viewBox };
+        if (this.panWrapper && !this._panRenderViewBox) {
+            // Promote only during the gesture; idle promotion can retain stale SVG rasters.
+            this.panWrapper.style.willChange = 'transform';
+            this.panWrapper.style.transform = 'translate3d(0,0,0)';
+            this._panRenderViewBox = { ...this.viewBox };
+        }
         this.svg.style.cursor = 'grabbing';
         if (this.onPanStart) this.onPanStart();
     }

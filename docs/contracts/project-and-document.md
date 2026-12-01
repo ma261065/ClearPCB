@@ -63,6 +63,12 @@ Successful Open and Open Recent clean up only the opened file's recovery
 snapshot; Import preserves other recovery entries. Unrelated project backups
 are never purged as a side effect of adopting another document.
 
+Restored file handles can leave Edge's write-permission query pending indefinitely.
+Save bounds this query to five seconds, releases the operation guard on timeout,
+and offers Save As through the file-access dialog. No write starts, and dirty state
+and recovery data are retained. The subsequent user permission prompt is not timed
+out. Recent-handle persistence failures are logged separately from document saves.
+
 Browser idle time is not an edit-completion signal. Registered views may report
 `isSectionEditing()`; `ProjectDocument.canSerialize()` uses that neutral readiness
 contract without inspecting editor fields. Pending PCB and schematic edits block project
@@ -122,6 +128,11 @@ wire-node geometry. Queries do not rewrite authored wires or labels, and
 conflicting direct labels surface an explicit error rather than picking a net.
 Direct labels survive headless save/load and feed the same PCB pad-net and
 dropdown sources as wired labels.
+Explicitly named coincident pin contacts are stored in the optional
+`schematic.directPinNets` array as `{ pins: [{ componentId, pinNumber }], net }`.
+Only still-coincident contacts are saved; separating the pins removes the
+name, and undo restores it. A named contact and its attached wire feed the same
+netlist and PCB synchronization. Conflicting Net labels are rejected.
 Component editing captures direct-label pin contacts before movement, retaining
 those links only for the gesture or undo command. Labels and their field texts
 follow posed pins before wires update; cancellation restores their before

@@ -6,9 +6,10 @@ import {
     SCHEMATIC_CONNECTION_TOLERANCE,
 } from '../../core/component-pin-connectivity.js';
 import { WIRE_COLOR } from '../../shapes/wire.js';
+import { directPinJunctions, updateDirectPinJunctions } from './direct-pin-junction.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {{x:number,y:number}} Point */
-/** @typedef {{point:Point,classes:Set<string>}} ConnectionDot */
+/** @typedef {{point:Point,classes:Set<string>,wires:Set<import('../../shapes/wire.js').Wire>}} ConnectionDot */
 
 const NS = 'http://www.w3.org/2000/svg';
 const states = new WeakMap();
@@ -42,6 +43,7 @@ function connectionDotGroup(app) {
  */
 export function clearConnectionDots(app) {
     states.get(app)?.replaceChildren();
+    updateDirectPinJunctions(app, []);
 }
 
 /**
@@ -49,15 +51,17 @@ export function clearConnectionDots(app) {
  * @param {ConnectionDot[]} dots
  * @param {Point} point
  * @param {string} sourceClass
+ * @param {import('../../shapes/wire.js').Wire} [wire]
  */
-function addConnectionDot(dots, point, sourceClass) {
+function addConnectionDot(dots, point, sourceClass, wire) {
     const existing = dots.find(dot => Math.hypot(dot.point.x - point.x,
         dot.point.y - point.y) < SCHEMATIC_CONNECTION_TOLERANCE);
     if (existing) {
         existing.classes.add(sourceClass);
+        if (wire) existing.wires.add(wire);
         return;
     }
-    dots.push({ point, classes: new Set([sourceClass]) });
+    dots.push({ point, classes: new Set([sourceClass]), wires: new Set(wire ? [wire] : []) });
 }
 
 /**
@@ -76,30 +80,46 @@ export function renderConnectionDots(app) {
     for (const shape of app.shapes) {
         if (shape.type !== 'wire' || shape.visible === false) continue;
         for (const [nodeId, point] of shape.nodes) {
-            if (shape.degree(nodeId) >= 3) addConnectionDot(dots, point, 'junction-dot');
+            if (shape.degree(nodeId) >= 3) addConnectionDot(dots, point, 'junction-dot', shape);
         }
         for (const nodeId of shape.pinConnections?.keys() || []) {
             const point = shape.nodes.get(nodeId);
-            if (point) addConnectionDot(dots, point, 'pin-connection-dot');
+            if (point) addConnectionDot(dots, point, 'pin-connection-dot', shape);
         }
     }
-    for (const contact of collectCoincidentComponentPins(app.components)
-        .filter(contact => contact.pins.filter(({ pin }) => !pin.hidden).length >= 2)) {
-        addConnectionDot(dots, contact.point, 'direct-pin-junction-dot');
+    const groups = collectCoincidentComponentPins(app.components)
+        .filter(contact => contact.pins.filter(({ pin }) => !pin.hidden).length >= 2);
+    updateDirectPinJunctions(app, groups);
+    const junctions = directPinJunctions(app);
+    for (const contact of groups) {
+        const junction = junctions.find(item => Math.hypot(item.point.x - contact.point.x,
+            item.point.y - contact.point.y) < SCHEMATIC_CONNECTION_TOLERANCE);
+        addConnectionDot(dots, contact.point, 'direct-pin-junction-dot', junction);
     }
     for (const contact of [
         ...collectDirectPinLabelContacts(app.components, app.shapes),
         ...collectDirectPinNoConnectContacts(app.components, app.shapes),
-        ...collectDirectWireNoConnectContacts(app.shapes),
     ]) {
         addConnectionDot(dots, contact.point, 'direct-pin-junction-dot');
     }
-    for (const { point, classes } of dots) {
+    for (const contact of collectDirectWireNoConnectContacts(app.shapes)) {
+        addConnectionDot(dots, contact.point, 'direct-pin-junction-dot');
+        for (const shape of app.shapes) {
+            if (shape.type === 'wire' && shape.visible !== false
+                && (shape.closestEdge(contact.point)?.distance ?? Infinity) < SCHEMATIC_CONNECTION_TOLERANCE) {
+                addConnectionDot(dots, contact.point, 'direct-pin-junction-dot', shape);
+            }
+        }
+    }
+    for (const { point, classes, wires } of dots) {
         const dot = document.createElementNS(NS, 'circle');
         dot.setAttribute('cx', String(point.x));
         dot.setAttribute('cy', String(point.y));
         dot.setAttribute('r', String(radius));
-        dot.setAttribute('fill', WIRE_COLOR);
+        const selected = [...wires].some(wire => app.selection?.isSelected(wire));
+        const hovered = !selected && [...wires].some(wire => app.selection?.isHovered(wire));
+        dot.setAttribute('fill', selected ? '#e94560' : hovered ? 'var(--sch-selection, #3399ff)' : WIRE_COLOR);
+        if (hovered) dot.setAttribute('opacity', '0.35');
         dot.setAttribute('stroke', 'none');
         dot.setAttribute('pointer-events', 'none');
         dot.setAttribute('class', ['schematic-connection-dot', ...classes].join(' '));

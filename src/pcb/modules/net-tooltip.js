@@ -1,3 +1,6 @@
+import { distanceToSegment } from '../../core/geometry.js';
+import { resolveTrackSegments } from '../../shared/pcb/board-geometry.js';
+import { isLayerVisible } from './layers.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 const netTooltipStates = new WeakMap();
 
@@ -48,11 +51,11 @@ export function hideNetTooltip(app) {
 }
 
 /**
- * Show/hide a small tooltip with the net name of the hovered element.
+ * Show/hide a small tooltip with the net name and hovered track segment angle.
  * Appears for any hovered pad/track/via after a short delay.
  * @param {PcbEditor} app
  * @param {MouseEvent} e
- * @param {{type:string, track?:any, via?:any}|null} hovered
+ * @param {import('./copper-halos.js').PublicCopperHoverHit|null} hovered
  */
 export function updateNetTooltip(app, e, hovered) {
     const s = state(app);
@@ -67,6 +70,22 @@ export function updateNetTooltip(app, e, hovered) {
     if (s.timer) clearTimeout(s.timer);
     s.timer = setTimeout(() => {
         s.timer = 0;
+        let text = net;
+        if (hovered.type === 'track' && 'track' in hovered) {
+            const point = app.screenToWorld(e);
+            let closest = Infinity;
+            for (const { start, end, layer } of resolveTrackSegments(hovered.track)) {
+                if (!isLayerVisible(layer) || start.x === end.x && start.y === end.y) continue;
+                const distance = distanceToSegment(point, start, end);
+                if (distance >= closest) continue;
+                closest = distance;
+                // Board coordinates are Y-down; normalize an undirected line in Y-up.
+                const angle = (Math.atan2(start.y - end.y, end.x - start.x) * 180 / Math.PI + 180) % 180;
+                let degrees = Number(angle.toFixed(1)) % 180;
+                if (degrees > 90) degrees -= 180;
+                text = `${degrees}\u00b0 - ${net}`;
+            }
+        }
         if (!s.tooltip) {
             const el = document.createElement('div');
             el.style.cssText = 'position:fixed;z-index:10000;pointer-events:none;'
@@ -77,7 +96,7 @@ export function updateNetTooltip(app, e, hovered) {
             s.tooltip = el;
         }
         const el = s.tooltip;
-        el.textContent = net;
+        el.textContent = text;
         el.style.display = 'block';
         const pad = 14;
         const maxX = window.innerWidth - el.offsetWidth - pad;

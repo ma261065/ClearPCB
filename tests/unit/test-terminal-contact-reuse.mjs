@@ -23,7 +23,7 @@ function element(tag = 'g') {
 const document = installFakeDom();
 document.createElementNS = (_namespace, tag) => element(tag);
 const { reconcileRatsnest } = await import('../../src/pcb/modules/ratsnest.js');
-const { collectBondedCopper } = await import('../../src/pcb/modules/track-connections.js');
+const { collectBondedCopper, copperBoardWith } = await import('../../src/pcb/modules/track-connections.js');
 const { adoptFillResults } = await import('../../src/pcb/modules/fill-refresh.js');
 
 const rectangle = (x, y, width, height) => [
@@ -235,6 +235,11 @@ function countSnapshots(run) {
         assert.ok(bonded.shapes.has(fill));
         assert.ok(bonded.padKeys.has('null|same-id'));
     }).snapshots, 0, 'Bonded traversal reuses the preceding ratsnest terminal pass');
+    assert.equal(countSnapshots(() => {
+        const prospective = copperBoardWith(app, { tracks: [...app.tracks] });
+        const bonded = collectBondedCopper(prospective, { via: app.vias[0] }, { includeShapes: true });
+        assert.ok(bonded.shapes.has(fill));
+    }).snapshots, 0, 'Prospective connection boards reuse the source editor terminal pass');
     assert.deepEqual(app.pcbDocument.captureGeometry(), saved);
     assert.deepEqual(app.pcbDocument.serialize(), serialized);
     assert.equal(getComputedFill(fill)[0], region);

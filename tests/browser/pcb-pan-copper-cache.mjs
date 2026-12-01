@@ -93,7 +93,7 @@ export const scenarios = [{
         assert.notEqual(result.viewBox, start.viewBox, 'Real right-button dragging pans the editable board');
         assert.equal(result.mutations, 0, 'Ordinary pan must not rewrite copper clip definitions');
         assert.ok(result.reused && result.holes, 'Both original hole clips remain attached');
-        assert.equal(result.transform, 'translate3d(0px, 0px, 0px)', 'Release resets the wrapper');
+        assert.equal(result.transform, 'none', 'Release removes the compositing transform');
         console.log(`  PCB pan: ${result.mutations} copper-definition mutations over 30 pointer steps`);
         await page.evaluate(() => {
             const app = window.bootstrap.pcbApp;

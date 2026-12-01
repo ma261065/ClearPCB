@@ -3,6 +3,7 @@ import { AddComponentCommand, TransformComponentCommand } from './commands.js';
 import { needsValueDialog, showValueDialog } from './value-dialog.js';
 import { componentPreviewElement } from './schematic-view.js';
 import { getSchematicInteraction, setSchematicInteraction } from './schematic-interactions.js';
+import { directPinJunctions } from './direct-pin-junction.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../components/Component.js').ComponentDefinition} ComponentDefinition */
 /** @typedef {{x: number, y: number}} Point */
@@ -158,7 +159,7 @@ export function pinComponentCodeTooltip(app, component, screenPos) {
  * @param {SchematicEditor} app
  */
 export function updateSelectableItems(app) {
-    const items = [...app.components, ...app.shapes];
+    const items = [...app.components, ...app.shapes, ...directPinJunctions(app)];
     app.selection.setShapes(items);
 }
 

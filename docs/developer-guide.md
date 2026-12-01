@@ -188,10 +188,12 @@ in `pcb-editor-api.js` (or `schematic-editor-api.js`). See State Ownership in
 
 ### PCB panning
 
-The PCB editor moves a compositor-promoted HTML wrapper around the live
-SVG during a pan, leaving the SVG viewBox and descendants unchanged. On release it
-commits the final viewBox and resets the wrapper. Rulers and crosshairs remain in
-fixed screen-space overlays. The SVG can paint into a bounded 25% guard band
+The PCB editor promotes an HTML wrapper for each pan gesture and moves it around
+the live SVG, leaving the SVG viewBox and descendants unchanged. On release it
+commits the final viewBox and removes the wrapper's transform and promotion hint.
+Idle artwork does not retain that promoted layer, including after hidden file
+loads and autosave recovery. Rulers and crosshairs remain in fixed screen-space
+overlays. The SVG can paint into a bounded 25% guard band
 outside its own viewport; only the fixed editor container clips the visible
 scene. Visibility scans and grid coverage refresh run when movement exhausts
 20% of the retained view, or on release, rather than on every frame.
@@ -228,7 +230,8 @@ adjacent nets do not disagree between hover and selection at high zoom.
   `node tools/browser-test.mjs <name filter>`; `HEADED=1` shows the browser and
   `CPU_THROTTLE=4` slows the page like a CI runner. `speed-checks.mjs` loads a large
   board and checks main-thread CPU time for hover and drag moves, Properties panel
-  rebuilds, pour refresh and picture import against budgets at the top of the file.
+  rebuilds, cross-layer track joining, pour refresh and picture import against
+  budgets at the top of the file.
   CPU time does not grow when the machine is busy or the page is throttled, so only
   the wall-time load budget scales with `CPU_THROTTLE`; raise a budget only with the
   reason in the commit. Pages run offline (only the

@@ -42,11 +42,15 @@ for (const wrapperPan of [false, true]) {
         assert.equal(viewport.contentLayer.getAttribute('transform'), null);
     }
     viewport.endPan();
-    if (wrapperPan) assert.equal(viewport.panWrapper.style.transform, 'translate3d(0,0,0)', 'Release resets the wrapper');
+    if (wrapperPan) {
+        assert.equal(viewport.panWrapper.style.transform, 'none', 'Release removes the compositing transform');
+        assert.equal(viewport.panWrapper.style.willChange, '', 'Idle artwork does not retain a promoted raster');
+    }
     assert.equal(viewport._panRenderViewBox, null);
     const box = viewport.viewBox;
     assert.equal(viewport.svg.getAttribute('viewBox'), `${box.x} ${box.y} ${box.width} ${box.height}`);
     viewport.startPan(100, 100);
+    if (wrapperPan) assert.equal(viewport.panWrapper.style.willChange, 'transform', 'A new pan promotes its wrapper');
     viewport.updatePan(140, 100);
     const beforeRestart = viewport.panWrapper?.style.transform;
     viewport.startPan(140, 100);
@@ -55,6 +59,6 @@ for (const wrapperPan of [false, true]) {
         'Pressing a second pan button must not reset the rendered origin or jump the artwork');
     viewport.updatePan(180, 100);
     viewport.endPan();
-    if (wrapperPan) assert.equal(viewport.panWrapper.style.transform, 'translate3d(0,0,0)', 'Repeated gestures do not accumulate transforms');
+    if (wrapperPan) assert.equal(viewport.panWrapper.style.transform, 'none', 'Repeated gestures do not accumulate transforms');
 }
 console.log('PASS translated PCB panning, coordinate mapping, zoom rebase, release and unchanged default viewport');

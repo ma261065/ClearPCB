@@ -279,7 +279,7 @@ export function buildDrawnTrackCommands(app, newTracks, newVias = [], destinatio
     }
     const bonded = collectNodeConnections(copperBoardWith(app, {
         tracks: [...(app.tracks || []), ...drawn], vias: [...(app.vias || []), ...vias],
-    }), new Map(drawn.map(track => [track, new Set(track.nodes.keys())])));
+    }), new Map(drawn.map(track => [track, new Set(track.nodes.keys())])), { newVias: new Set(vias) });
     const shapes = new Set([...bonded.shapes, ...destinationShapes]);
     const nets = _bondedNets(bonded, shapes);
     if (nets.size > 1) {

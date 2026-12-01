@@ -92,19 +92,19 @@ export function collectBondedCopper(app, seed, { includeShapes = false, newTrack
 /**
  * @param {CopperContact[]} contacts
  * @param {Set<number>} roots
- * @param {Set<any>|null} [newTracks]
+ * @param {Set<any>|null} [newCopper] Newly added tracks or vias that reserve pour clearance.
  * @param {(first: any, second: any) => boolean} [touches] Dynamic contact comparator accepts heterogeneous contact records.
  */
-export function expandCopperContactRoots(contacts, roots, newTracks = null, touches = copperContactsTouch) {
+export function expandCopperContactRoots(contacts, roots, newCopper = null, touches = copperContactsTouch) {
     const neighbours = new Map();
     for (const [first, second] of spatialPairs(contacts, contact => contact.resolved.bounds, 1e-7)) {
         if (first.root === second.root
             || (first.layer !== 'all' && second.layer !== 'all' && first.layer !== second.layer)) continue;
         const fill = first.shape?.type === 'fill' ? first.shape
             : second.shape?.type === 'fill' ? second.shape : null;
-        const track = first.track || second.track;
-        // Repouring cuts clearance around new foreign-net Tracks instead of bonding them.
-        if (fill?.net && newTracks?.has(track) && fill.net !== track.net) continue;
+        const copper = first.track || second.track || first.via || second.via;
+        // Repouring clears around new foreign-net copper instead of bonding it.
+        if (fill?.net && newCopper?.has(copper) && fill.net !== copper.net) continue;
         for (const [from, to] of [[first, second], [second, first]]) {
             if (!neighbours.has(from.root)) neighbours.set(from.root, []);
             neighbours.get(from.root).push([from, to]);
@@ -249,7 +249,7 @@ export function collectNodeConnections(app, placedNodes, { previousTracks, newVi
         const terminals = contacts.filter(contact => !contact.track).map(contact => ({
             ...contact, root: find(contact.index),
         }));
-        expandCopperContactRoots(terminals, roots);
+        expandCopperContactRoots(terminals, roots, newVias);
     }
     return bondedCopperFromClusters(clusters.filter((_, index) => roots.has(find(index))));
 }
@@ -302,9 +302,12 @@ const terminalContactPasses = new WeakMap();
  * @returns {CopperBoard}
  */
 export function copperBoardWith(app, changes) {
-    return { tracks: app.tracks, vias: app.vias, pads: app.pads, texts: app.texts, boardShapes: app.boardShapes,
+    const board = { tracks: app.tracks, vias: app.vias, pads: app.pads, texts: app.texts, boardShapes: app.boardShapes,
         copperFills: app.copperFills, placements: app.placements, netlist: app.netlist, pcbDocument: app.pcbDocument,
         ...changes };
+    const previous = terminalContactPasses.get(app);
+    if (previous) terminalContactPasses.set(board, previous);
+    return board;
 }
 
 /** @param {PcbEditor} app */
@@ -342,7 +345,7 @@ export function _clusterCopperContacts(app, clusters) {
                 .map(copperSegmentShape);
         }
         for (const geometry of geometries) contacts.push({
-            index, geometry, track: cluster.track, shape: cluster.shape,
+            index, geometry, track: cluster.track, via: cluster.via, shape: cluster.shape,
             resolved: terminal ? terminal.resolved
                 : geometry.copperSegment ? copperSegmentContact(geometry.copperSegment)
                 : resolveTrackContactGeometry(geometry),

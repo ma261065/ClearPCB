@@ -103,6 +103,13 @@ undo-restored or compatibility data remains editable.
    electrical connectivity.
 4. Derived `Text` children mirror parent display fields and are recreated or
    re-linked during load.
+5. Refreshing wire connections preserves imported and explicitly assigned names
+   on wires that were not bonded to a Net label. Detaching a bonded label may
+   release its name when no matching label remains on the connected network.
+6. A named direct pin-to-pin contact stores its net separately in
+   `schematic.directPinNets`. Its dot exposes the Wire Net control; renaming an
+   attached wire or the dot keeps their names synchronized. A direct-contact
+   name is removed on separation and restored by undo.
 
 ## Conflict rules
 

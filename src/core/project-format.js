@@ -12,7 +12,7 @@ const record = (value) => value !== null && typeof value === 'object' && !Array.
 const fields = (...names) => new Set(names);
 
 const ENVELOPE_FIELDS = fields('version', 'type', 'created', 'schematic', 'pcb');
-const SCHEMATIC_FIELDS = fields('settings', 'shapes', 'components', 'defs');
+const SCHEMATIC_FIELDS = fields('settings', 'shapes', 'components', 'defs', 'directPinNets');
 const GRID_FIELDS = fields('gridSize', 'gridStyle', 'units', 'gridVisible', 'snapToGrid');
 const SCHEMATIC_SETTINGS_FIELDS = new Set([...GRID_FIELDS,
     'paperSize', 'paperOrientation', 'titleBlock', 'titleBlockInfo', 'titleBlockData']);
@@ -197,6 +197,28 @@ function validateSchematic(schematic) {
     if (!Array.isArray(schematic.components)) invalid('schematic.components', 'Schematic components must be an array.', schematic.components);
     schematic.shapes.forEach(validateSchematicItem);
     schematic.components.forEach(validateComponent);
+    if (schematic.directPinNets !== undefined) {
+        if (!Array.isArray(schematic.directPinNets)) invalid('schematic.directPinNets', 'Direct pin nets must be an array.', schematic.directPinNets);
+        const ids = new Set(schematic.components.map(component => component.id));
+        for (const [index, entry] of schematic.directPinNets.entries()) {
+            const path = `schematic.directPinNets[${index}]`;
+            requireRecord(entry, path);
+            rejectUnknownFields(entry, fields('pins', 'net'), path);
+            if (typeof entry.net !== 'string' || !entry.net.trim()) invalid(`${path}.net`, 'Net name must not be empty.', entry.net);
+            if (!Array.isArray(entry.pins) || entry.pins.length < 2) invalid(`${path}.pins`, 'A direct net needs at least two pins.', entry.pins);
+            const keys = new Set();
+            for (const [pinIndex, pin] of entry.pins.entries()) {
+                const pinPath = `${path}.pins[${pinIndex}]`;
+                requireRecord(pin, pinPath);
+                rejectUnknownFields(pin, fields('componentId', 'pinNumber'), pinPath);
+                if (typeof pin.componentId !== 'string' || !ids.has(pin.componentId)
+                    || typeof pin.pinNumber !== 'string' || !pin.pinNumber) invalid(pinPath, 'Invalid direct net pin.', pin);
+                const key = JSON.stringify([pin.componentId, pin.pinNumber]);
+                if (keys.has(key)) invalid(pinPath, 'Duplicate direct net pin.', pin);
+                keys.add(key);
+            }
+        }
+    }
     schematic.components.forEach((component, index) => {
         const definitionName = typeof component.dn === 'string' ? component.dn : '';
         if (component.pkg !== undefined && Object.prototype.hasOwnProperty.call(schematic.defs || {}, definitionName)) {

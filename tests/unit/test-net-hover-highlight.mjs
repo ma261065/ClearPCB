@@ -5,9 +5,10 @@ import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
 
 installFakeDom();
 
-const { setHoverHighlight } = await import('../../src/pcb/modules/copper-halos.js');
+const { setHoverHighlight, drawTrackHalo, drawSegmentHalo, removeHalosByClass } = await import('../../src/pcb/modules/copper-halos.js');
 const { getBoardShapeElement, shapeHoverColor, shapeSelectionColor } = await import('../../src/pcb/modules/board-shape-render.js');
 const { setPcbSelection } = await import('../../src/pcb/modules/selection-registry.js');
+const { Track } = await import('../../src/shapes/track.js');
 const groups = new Map([
     ['vias', fakeElement('g')],
     ['selection-overlay', fakeElement('g')],
@@ -82,5 +83,55 @@ assert.equal(groups.get('vias').querySelectorAll('.pcb-track-hover').length, 1,
     'hovering a copper shape highlights the unselected vias on its net');
 assert.equal(getNetHoveredShapeIds(app).has(copperShape.id), true,
     'hovering a copper shape highlights same-net copper shapes');
+
+{
+    const layers = new Map([
+        ['top-copper', fakeElement('g')],
+        ['bottom-copper', fakeElement('g')],
+        ['selection-overlay', fakeElement('g')],
+    ]);
+    const track = new Track({
+        points: [{ x: 17.272, y: -7.62 }, { x: 14.365, y: -11.929 }],
+        net: '+5V',
+        padConnections: { n1: { componentId: 'VR1', pinNumber: '3' } },
+    });
+    const rotated = { ...pcbEditorStubs(), tracks: [track], vias: [], pads: [], boardShapes: [], netlist: [],
+        placements: new Map([['VR1', {
+            rotation: 90,
+            padOffsets: [{ padId: '3', number: '3', layer: 'top', width: 2.5, height: 1.1, shape: 'rect' }],
+            pads: new Map([['3', { x: 14.365, y: -11.929 }]]),
+        }]]),
+        existingLayerGroups: () => layers,
+        getLayerGroup: id => layers.get(id) || null,
+    };
+    setHoverHighlight(rotated, { type: 'track', track });
+    let highlights = layers.get('top-copper').querySelectorAll('rect.pcb-track-hover');
+    assert.equal(highlights.length, 1, 'A bonded pad receives one net-hover highlight');
+    assert.equal(highlights[0].getAttribute('transform'), 'rotate(90 14.365 -11.929)',
+        'The hover highlight follows the component rotation');
+
+    setHoverHighlight(rotated, null);
+    drawTrackHalo(rotated, track);
+    highlights = layers.get('top-copper').querySelectorAll('rect.pcb-track-selection');
+    assert.equal(highlights.length, 1);
+    assert.equal(highlights[0].getAttribute('transform'), 'rotate(90 14.365 -11.929)',
+        'Track selection highlights use the same rotated pad geometry');
+    removeHalosByClass(rotated, 'pcb-track-selection');
+    drawSegmentHalo(rotated, track, 'e0');
+    highlights = layers.get('top-copper').querySelectorAll('rect.pcb-track-selection');
+    assert.equal(highlights[0].getAttribute('transform'), 'rotate(90 14.365 -11.929)',
+        'Segment selection highlights use the same rotated pad geometry');
+
+    removeHalosByClass(rotated, 'pcb-track-selection');
+    track.padConnections.get('n1').pinNumber = '3#2';
+    const placement = rotated.placements.get('VR1');
+    placement.padOffsets.push({ padId: '3#2', number: '3', layer: 'bottom', width: 3, height: 1, shape: 'rect' });
+    placement.pads.set('3#2', { x: 8, y: 9 });
+    drawTrackHalo(rotated, track);
+    highlights = layers.get('bottom-copper').querySelectorAll('rect.pcb-track-selection');
+    assert.equal(highlights.length, 1, 'A duplicate physical pad is highlighted on its copper layer');
+    assert.equal(highlights[0].getAttribute('transform'), 'rotate(90 8 9)');
+    assert.equal(highlights[0].getAttribute('width'), '3');
+}
 
 console.log('PASS: net hover remains active while an object is selected');

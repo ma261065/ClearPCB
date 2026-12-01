@@ -281,6 +281,7 @@ export function clearDocument(app) {
     clearAllShapes(app);
     clearAllComponents(app);
     clearConnectionDots(app);
+    app.document.directPinNets = [];
     resetWireLabelCounter();
     resetNetNameCounter();
     app.viewport.resetView();
@@ -339,7 +340,8 @@ export async function saveFile(app) {
         updateTitle(app);
         showSaveToast(app, 'Saved');
         console.log('Saved:', result.fileName);
-    } else if (result.errorName === 'NotAllowedError' || result.errorName === 'SecurityError') {
+    } else if (result.errorName === 'NotAllowedError' || result.errorName === 'SecurityError'
+        || result.errorName === 'TimeoutError') {
         const retry = await app.confirm(
             'The browser could not write to the current file. Your changes are still open and unsaved. Choose Save As to grant access to a file again, or save a new copy in another folder.',
             { title: 'File Access Required', okText: 'Save As', cancelText: 'Cancel' });

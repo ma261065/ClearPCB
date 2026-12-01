@@ -47,6 +47,55 @@ const sceneVertices = () => {
 
 export const scenarios = [
     {
+        name: 'save-recovers-from-stalled-restored-handle-permission',
+        async run(page, url) {
+            await openPcb(page, url);
+            await page.evaluate(() => {
+                const fm = window.bootstrap.project.fileManager;
+                fm.setFileName('restored.cpcb');
+                fm.setDirty(true);
+                fm.autoSaveToStorage(window.bootstrap.project.serialize());
+                fm.fileHandle = {
+                    name: 'restored.cpcb',
+                    queryPermission: () => new Promise(() => {}),
+                    requestPermission: async () => { throw new Error('Stalled query requested permission'); },
+                    createWritable: async () => { throw new Error('Stalled handle started a write'); },
+                };
+                fm._recordRecent = async () => {};
+                window.showSaveFilePicker = async () => ({
+                    name: 'copy.cpcb',
+                    createWritable: async () => ({
+                        write: async blob => { window.__savedProjectBlob = blob; },
+                        close: async () => { window.__savedProjectClosed = true; },
+                    }),
+                });
+                window.showOpenFilePicker = async () => [];
+            });
+            await page.locator('#ribbonPCB [data-tab="pcb-file"]').click();
+            await page.locator('#pcbRibbonSave').click();
+            const dialog = page.locator('.app-modal-overlay');
+            await dialog.filter({ hasText: 'File Access Required' }).waitFor();
+            assert.equal(await page.evaluate(() => window.bootstrap.project.fileManager.saving), false);
+            await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+            assert.equal(await page.evaluate(() => window.bootstrap.project.fileManager.isDirty), true);
+            assert.ok(await page.evaluate(() => localStorage.getItem('clearpcb_autosave_restored.cpcb')),
+                'Cancelling recovery preserves the autosave copy');
+            await page.keyboard.press('Control+s');
+            await dialog.filter({ hasText: 'File Access Required' }).waitFor();
+            await dialog.getByRole('button', { name: 'Save As', exact: true }).click();
+            await page.waitForFunction(() => window.__savedProjectClosed
+                && !window.bootstrap.project.fileManager.saving);
+            const saved = await page.evaluate(async () => {
+                const { readProjectFile } = await import('/src/core/FileManager.js');
+                const data = await readProjectFile(window.__savedProjectBlob);
+                const fm = window.bootstrap.project.fileManager;
+                return { name: fm.fileName, dirty: fm.isDirty, type: data.type };
+            });
+            assert.deepEqual(saved, { name: 'copy.cpcb', dirty: false, type: 'clearpcb-project' },
+                'Menu and Ctrl+S timeouts allow a fresh Save As that writes a readable project');
+        },
+    },
+    {
         name: 'app-loads-and-switches-modes',
         async run(page, url) {
             await openPcb(page, url);

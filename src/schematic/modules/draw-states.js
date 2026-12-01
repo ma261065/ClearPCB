@@ -54,6 +54,7 @@ import { getSchematicInteraction, setSchematicInteraction } from './schematic-in
 import { applyWireSegmentLabelMovement, applyWireSegmentNodeMovement, beginBoxSelectSession, beginSelectionMove, canQueueMidpointAnchorDrag, collectMovingComponentIds, collectWireSegmentDragGuides, draggedTextForCrosshair, getDragTJunctionWireSet, getMoveDragSnappedTarget, getReusablePoint, handleDragEnd, mergeAnchorTJunctionGuides, movableSelection, promotePendingAnchorDragSession, propagateMovedWireJunctions, propagateWireSegmentLinkedMovement, queuePendingAnchorDrag, resolveMoveDragTarget, syncAnchorDragLinkedNodes, tryBeginWireSegmentDrag } from './drag-gestures.js';
 import { resolveDraggingComponentSnap, resolveNetLabelDragSnap, resolvePlacingComponentSnap } from './component-snap.js';
 import { isComponentItem, isNetItem, isTextItem, isWireItem, isPolylineItem, isGraphItem as isGraphShape } from '../../core/schematic-items.js';
+import { DirectPinJunction, directPinJunctionAt } from './direct-pin-junction.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../core/Viewport.js').Viewport} Viewport */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicItem} SchematicItem */
@@ -596,7 +597,7 @@ export const idleState = {
             return;
         }
         if (isAdditiveSelectionModifier(event)) {
-            const hit = app.selection.hitTest(worldPos);
+            const hit = directPinJunctionAt(app, worldPos) || app.selection.hitTest(worldPos);
             if (hit) {
                 app.selection.toggle(hit);
                 app.renderShapes();
@@ -604,6 +605,15 @@ export const idleState = {
                 event.preventDefault();
                 return;
             }
+        }
+
+        const junction = directPinJunctionAt(app, worldPos);
+        if (junction) {
+            app.selection.select(junction, false);
+            app.renderShapes();
+            setSkipClickSelection(app, true);
+            event.preventDefault();
+            return;
         }
 
         // Anchor drag on selected shapes
@@ -643,6 +653,13 @@ export const idleState = {
         let hitShape = app.selection.hitTest(worldPos);
 
         if (hitShape) {
+            if (hitShape instanceof DirectPinJunction) {
+                app.selection.select(hitShape, false);
+                app.renderShapes();
+                setSkipClickSelection(app, true);
+                event.preventDefault();
+                return;
+            }
             const wasSelected = app.selection.isSelected(hitShape);
             const segmentTolerance = SNAP_SCREEN_PX / app.viewport.scale;
             const hitSegmentEdgeId = isPolylineItem(hitShape)
