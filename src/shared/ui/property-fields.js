@@ -29,6 +29,11 @@ import { bindSettledChange } from './settled-input.js';
 
 export const MIXED_LABEL = 'Mixed';
 
+/** @param {string} label @param {number} count */
+export function selectionPropertyTitle(label, count) {
+    return count > 1 ? `${label} (${count} selected)` : label;
+}
+
 /**
  * @typedef {{value: string, label: string, disabled?: boolean, title?: string,
  *   dataset?: Record<string, string>}} PropertyOption
@@ -506,36 +511,61 @@ export function renderPropertyFields(container, fields, { placeholder = '', onDi
     return new Map([...rows].map(([key, row]) => [key, row.control]));
 }
 
-/** @type {WeakMap<HTMLElement, HTMLElement[]>} */
+/** @typedef {{button: HTMLButtonElement, action: PropertyAction}} RenderedAction */
+/** @typedef {{section: HTMLElement, title: string, actions: RenderedAction[]}} RenderedActionGroup */
+/** @typedef {{groups: RenderedActionGroup[], onDisabledClick?: DisabledPropertyClick}} RenderedActions */
+/** @type {WeakMap<HTMLElement, RenderedActions>} */
 const renderedActions = new WeakMap();
 
 /**
- * Show action groups (titled button groups, e.g. Transform) in `container`, replacing
- * the groups shown there before; the container's other children are left alone.
+ * Show action groups (titled button groups, e.g. Transform) in `container`,
+ * retaining compatible buttons across panel refreshes.
  * @param {HTMLElement} container
  * @param {PropertyActionGroup[]} groups
  * @param {{onDisabledClick?: DisabledPropertyClick}} [options]
  */
 export function renderPropertyActions(container, groups = [], { onDisabledClick } = {}) {
-    for (const old of renderedActions.get(container) || []) old.parentNode?.removeChild(old);
-    const shown = groups.map(group => {
+    const previous = renderedActions.get(container);
+    if (previous && previous.groups.length === groups.length && groups.every((group, i) => {
+        const old = previous.groups[i];
+        return old.section.parentNode === container && old.title === group.title
+            && old.actions.length === group.actions.length && group.actions.every((action, j) =>
+                old.actions[j].action.id === action.id && !!old.actions[j].action.disabled === !!action.disabled);
+    })) {
+        previous.onDisabledClick = onDisabledClick;
+        groups.forEach((group, i) => group.actions.forEach((action, j) => {
+            const old = previous.groups[i].actions[j];
+            old.action = action;
+            old.button.textContent = action.label;
+            old.button.title = action.title || '';
+        }));
+        return;
+    }
+    for (const old of previous?.groups || []) old.section.parentNode?.removeChild(old.section);
+    /** @type {RenderedActions} */
+    const state = { groups: [], onDisabledClick };
+    state.groups = groups.map(group => {
         const section = element('div', 'ribbon-group prop-action-group');
         section.dataset.group = group.title;
         const title = element('div', 'ribbon-group-title');
         title.textContent = group.title;
         const items = element('div', 'ribbon-group-items prop-actions');
+        /** @type {RenderedAction[]} */
+        const actions = [];
         for (const action of group.actions) {
             const button = element('button', 'prop-action');
+            const rendered = { button, action };
+            actions.push(rendered);
             button.type = 'button';
             button.id = action.id;
             button.textContent = action.label;
             if (action.title) button.title = action.title;
             button.disabled = !!action.disabled;
-            button.addEventListener('click', () => { if (!action.disabled) action.run(); });
+            button.addEventListener('click', () => { if (!rendered.action.disabled) rendered.action.run(); });
             if (action.disabled) {
                 const wrapper = element('span', 'prop-action-disabled');
                 wrapper.addEventListener('pointerdown', event => {
-                    if (event.button === 0) onDisabledClick?.({ x: event.clientX, y: event.clientY });
+                    if (event.button === 0) state.onDisabledClick?.({ x: event.clientX, y: event.clientY });
                 });
                 wrapper.appendChild(button);
                 items.appendChild(wrapper);
@@ -543,9 +573,9 @@ export function renderPropertyActions(container, groups = [], { onDisabledClick 
         }
         section.append(title, items);
         container.appendChild(section);
-        return section;
+        return { section, title: group.title, actions };
     });
-    renderedActions.set(container, shown);
+    renderedActions.set(container, state);
 }
 
 /** A field description by key, for panels' tests and hosts. */

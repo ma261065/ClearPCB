@@ -1,4 +1,5 @@
 import { propertyRank, sortByPropertyOrder } from '../../shared/ui/property-order.js';
+import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { ModifyPropertyCommand, ModifyShapeCommand, BatchCommand } from './commands.js';
 import { BULGE_EPS } from '../../shapes/arc-edge.js';
 import { bulgeRatio } from '../../core/geometry.js';
@@ -149,18 +150,15 @@ function headerLabel(selection) {
     const first = types[0];
     if (types.every(t => t === first)) {
         if (first === 'Component') {
+            if (selection.length > 1) return selectionPropertyTitle('Component', selection.length);
             const names = new Set(selection.filter(isComponentItem).map(s => s.name).filter(Boolean));
             if (names.size === 1) return `Component - ${[...names][0].toUpperCase()}`;
             return 'Component';
         }
-        return displayNames[first] || first.charAt(0).toUpperCase() + first.slice(1);
+        return selectionPropertyTitle(displayNames[first] || first.charAt(0).toUpperCase() + first.slice(1), selection.length);
     }
-    return 'Multiple';
+    return selectionPropertyTitle('Mixed', selection.length);
 }
-
-/** @param {SchematicItem[]} selection */
-const summaryText = selection => selection.length === 0 ? 'None selected'
-    : selection.length === 1 ? '1 selected' : `${selection.length} selected`;
 
 /**
  * Collect existing electrical net names for editable wire suggestions.
@@ -707,13 +705,15 @@ function _bindActionButtons(app, selection, isCurrent, allLocked, applyProperty)
             items = schematicSegmentActions(app, selectedShape, edgeId || null);
         }
         items.forEach((item, index) => finalActions.push(action(
-            /^Delete (shape|line|arc|Wire)$/.test(item.text) ? 'ribbonDelete' : `propShapeAction${index}`, item.text, item.text,
+            /^Delete (line|arc|rectangle|polygon|Wire)$/.test(item.text) ? 'ribbonDelete' : `propShapeAction${index}`,
+            /^Delete (line|arc|rectangle|polygon|Wire)$/.test(item.text) ? '🗑 Delete' : item.text, item.text,
             () => { if (canRun()) item.onClick(); }, allLocked)));
     }
     const selectedComponent = selection.length === 1 && isComponentItem(selection[0]) ? selection[0] : null;
     if (selectedShape && isTextItem(selectedShape)) {
         for (const item of schematicTextActions(app, selectedShape)) {
-            finalActions.push(action(item.text.startsWith('Detach') ? 'propDetachText' : 'ribbonDelete', item.text, item.text,
+            finalActions.push(action(item.text.startsWith('Detach') ? 'propDetachText' : 'ribbonDelete',
+                item.text.startsWith('Delete') ? '🗑 Delete' : item.text, item.text,
                 () => {
                     if (!isCurrent() || isSchematicLocked(selectedShape)) return;
                     item.onClick();
@@ -766,7 +766,7 @@ export function describePropertiesPanel(app, selection) {
     state.isCurrent = isCurrentSelection;
     if (selection.length === 0) {
         return renderNewShapeProperties(app, app.currentTool, isCurrentSelection)
-            || { title: headerLabel(selection), summary: summaryText(selection), fields: [], actions: [] };
+            || { title: headerLabel(selection), summary: 'None selected', fields: [], actions: [] };
     }
     if (selection.length === 1 && selection[0] instanceof DirectPinJunction) {
         const junction = selection[0];
@@ -774,7 +774,7 @@ export function describePropertiesPanel(app, selection) {
         const fields = [];
         appendWireNetField(app, fields, 'prop_net', junction.net,
             net => renameDirectPinJunction(app, junction, net), { isCurrent: isCurrentSelection });
-        return { title: 'Wire', summary: summaryText(selection), fields, actions: [] };
+        return { title: 'Wire', fields, actions: [] };
     }
     /** @param {string} key @param {unknown} value */
     const applyProperty = (key, value) => {
@@ -792,7 +792,6 @@ export function describePropertiesPanel(app, selection) {
     };
     return {
         title,
-        summary: summaryText(selection),
         fields: describeFields(app, selection, descriptorContext),
         actions: _bindActionButtons(app, selection, isCurrentSelection, allLocked, applyProperty),
     };

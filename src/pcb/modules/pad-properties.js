@@ -8,6 +8,8 @@
  * ModifyPadCommand (per pad) when the field's run settles.
  */
 import { noteEditSettled } from './refresh-state.js';
+import { pcbSelectionDeleteActions } from './editor-actions.js';
+import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { pcbToolBlockNotice } from './tool-lifecycle.js';
 import { refreshBoxSelectionHighlights } from './box-select.js';
 import { isLayerLocked, isLayerVisible, pcbLayerOption } from './layers.js';
@@ -119,7 +121,8 @@ export function showPadEditor(app, pad, tool) {
             ...(showRotation ? [number('rotation', 'pcbPropPadRotation', 'Rotation (°)', { step: 1,
                 normalize: value => ((value % 360) + 360) % 360 })] : []),
         ];
-        return /** @type {PropertyPanel} */ ({ title: pad ? 'Pad' : 'New Pad', fields, actions: notice?.actions });
+        return /** @type {PropertyPanel} */ ({ title: pad ? selectionPropertyTitle('Pad', pads.length) : 'New Pad', fields,
+            actions: pad ? pcbSelectionDeleteActions(app, lockEntries) : notice?.actions });
     };
     const refresh = () => { if (!disposed) app.refreshPropertyPanel(describe()); };
 

@@ -13,6 +13,7 @@ import { pcbLayerOption, isLayerVisible } from './layers.js';
 import { boardShapeLocked, lockedProperty } from './object-locks.js';
 import { pictureRefreshHold, schedulePictureCopperRefresh } from './picture-refresh.js';
 import { setPropertyEditor } from './property-editors.js';
+import { pcbSelectionDeleteActions } from './editor-actions.js';
 import { AddTextCommand, EditTextCommand, beginTextPropertyPreview, finishTextPropertyPreview } from './text-commands.js';
 import { startTextInlineEdit } from './text-inline-edit.js';
 import { isEditorActive } from './pcb-editor-api.js';
@@ -180,6 +181,7 @@ export function showTextProperties(app, text, textEdit = () => null, insertInlin
         const readOnly = lock.readOnly;
         return {
             title: 'Text',
+            actions: pcbSelectionDeleteActions(app, lockEntries),
             fields: [
                 lock.field,
                 ...(isEditingThis() ? /** @type {PropertyField[]} */ ([textSymbolPickerField({

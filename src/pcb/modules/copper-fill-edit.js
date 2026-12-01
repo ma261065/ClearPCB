@@ -374,6 +374,7 @@ export function showFillContextMenu(app, fill, clientX, clientY, point) {
     setBoardShapeNodeFocus(app, node != null ? { shapeId: fill.id, index: node } : null);
     setBoardShapeSegmentFocus(app, segment != null ? { shapeId: fill.id, segment } : null);
     const items = fillContextActions(app, fill, node ?? null, segment);
+    if (node != null) items.push(...fillContextActions(app, fill).filter(item => item.text === 'Delete copper fill'));
     showFillProperties(app, fill);
     renderPcbSelectionAnchors(app);
     return showPathContextMenu('pcbBoardShapeContextMenu', items, clientX, clientY);

@@ -108,7 +108,8 @@ function fixture(shape) {
     bindRibbon(app);
     commandAddShapeInternal(app, shape);
     app.selection.select(shape);
-    assert.ok(app.ui.propertiesPanel.textContent.includes('1 selected'), 'Properties starts with the selected shape');
+    assert.notEqual(app.ui.propertiesPanel.querySelector('.ribbon-group-title').textContent, 'Properties',
+        'Properties starts with the selected shape');
     assert.equal(app.activeRibbonTab, 'properties');
     app.selectionNotifications.length = 0;
     return app;
@@ -121,7 +122,7 @@ function expectDeletionNotification(app, selection = []) {
     assert.equal(app.selectionNotifications[0].segment, null);
     assert.equal(app.selectionNotifications[0].node, null);
     if (selection.length) {
-        assert.ok(app.ui.propertiesPanel.textContent.includes('1 selected'),
+        assert.notEqual(app.ui.propertiesPanel.querySelector('.ribbon-group-title').textContent, 'Properties',
             'A surviving segment-deletion fragment remains selected in Properties');
         assert.equal(document.querySelector('.ribbon-tab.active').dataset.tab, 'properties');
     } else {

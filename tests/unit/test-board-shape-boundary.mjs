@@ -144,6 +144,8 @@ const { updateSelectionInteraction, finishSelectionInteraction, placeFloatingSel
     for (const [kind, label] of [['arc', 'Arc'], ['line', 'Line']]) {
         showBoardShapeContextMenu(app, shape, 0, 0, { x: 3, y: 0 });
         assert.equal(contextMenu.children[0].textContent, `Convert to ${label}`);
+        assert.equal(contextMenu.children.at(-1).textContent, `Delete ${shape.kind}`,
+            'The whole-object Delete action is last');
         contextMenu.children[0].click();
         if (kind === 'arc') {
             assert.equal(getSelectionInteraction(app)?.mode, 'floating-anchor');

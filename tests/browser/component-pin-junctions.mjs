@@ -50,6 +50,11 @@ export const scenarios = [{
             { componentId: 'pin-join-first', pinNumber: '2' },
             { componentId: 'pin-join-second', pinNumber: '1' },
         ]);
+        await clickWorld(page, 'schematic', setup.target.x, setup.target.y, { button: 'right' });
+        const junctionDelete = page.locator('#schematicContextMenu').getByText('Delete wire', { exact: true });
+        assert.equal(await junctionDelete.getAttribute('aria-disabled'), 'true',
+            'a derived direct-pin junction cannot be deleted as a wire');
+        await page.keyboard.press('Escape');
 
         await page.evaluate(id => {
             const app = window.bootstrap.schematicApp;

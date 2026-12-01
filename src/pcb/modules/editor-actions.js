@@ -19,6 +19,7 @@ import { cancelPcbPaste, isPcbPasteActive } from './pcb-paste.js';
 import { endComponentDrag, getComponentDrag, showComponentPopup } from './component-selection.js';
 import { endRefDrag, getRefDrag, selectRefText } from './ref-text-selection.js';
 import { showSaveToast } from './save-toast.js';
+import { isPcbObjectLocked } from './object-locks.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('./selection-registry.js').PcbSelectionEntry} SelectionEntry */
 
@@ -49,6 +50,30 @@ export function runPcbDeleteAction(app) {
         return true;
     }
     return deleted;
+}
+
+/**
+ * @param {PcbEditor} app
+ * @param {import('./selection-registry.js').PcbSelectionValue[]} entries
+ * @returns {import('../../shared/ui/property-fields.js').PropertyActionGroup[]}
+ */
+export function pcbSelectionDeleteActions(app, entries) {
+    if (!entries.length) return [];
+    const canDelete = entries.some(({ kind, object }) =>
+        !(kind === 'shape' && object.layer === 'board-outline') && !isPcbObjectLocked(app, kind, object));
+    const isCurrent = () => {
+        const selected = getPcbSelectionEntries(app);
+        return selected.length === entries.length && entries.every(entry =>
+            selected.some(current => current.kind === entry.kind && current.object === entry.object));
+    };
+    return [{ title: 'Actions', actions: [{
+        id: 'pcbPropDelete', label: '🗑 Delete', title: 'Delete (Del)', disabled: !canDelete,
+        run: () => {
+            if (!isEditorActive(app) || !isCurrent()) return;
+            flushSettledChanges();
+            if (isCurrent()) runPcbDeleteAction(app);
+        },
+    }] }];
 }
 
 /**

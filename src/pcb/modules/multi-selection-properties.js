@@ -11,13 +11,15 @@ import { REF_DEFAULT_SIZE, REF_DEFAULT_STROKE } from '../../shared/pcb/footprint
 import { PICTURE_LAYERS } from '../../shared/pcb/picture-raster.js';
 import { measureText as measureStrokeText } from '../../shared/pcb/stroke-font.js';
 import { sortByPropertyOrder } from '../../shared/ui/property-order.js';
-import { renderPropertyFields } from '../../shared/ui/property-fields.js';
+import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { applyShapeSnapshot, captureBoardShapeState } from '../../core/pcb-board-shapes.js';
 import { refreshBoxSelectionHighlights } from './box-select.js';
+import { pcbSelectionDeleteActions } from './editor-actions.js';
+import { shapeKindLabel } from './board-shapes.js';
 import { ModifyFillCommand } from './copper-fill-commands.js';
 import { canEditFill } from './copper-fill-edit.js';
 import { PCB_LAYERS, isLayerLocked, pcbLayerOption, showLockedLayerBubble } from './layers.js';
-import { isPcbObjectLocked, objectLockCommand, showPropertyLayerLock } from './object-locks.js';
+import { isPcbObjectLocked, objectLockCommand } from './object-locks.js';
 import { ModifyPadCommand } from './pad-commands.js';
 import { isRefTextLocked } from './ref-text-selection.js';
 import { ModifyBoardShapeCommand } from './shape-commands.js';
@@ -357,7 +359,14 @@ export function showMultiSelectionProperties(app, entries) {
     const items = app.propertiesItems();
     if (!items) return;
     const hasShapes = entries.some(entry => entry.kind === 'shape');
-    app.setPropertiesTitle(`${entries.length} Selected`);
+    /** @type {Record<string, string>} */
+    const names = { component: 'Component', reftext: 'Reference', track: 'Track', via: 'Via',
+        pad: 'Pad', fill: 'Copper Fill', text: 'Text' };
+    const labels = entries.map(({ kind, object }) => kind === 'shape'
+        ? object.layer === 'board-outline' ? 'Board Outline' : shapeKindLabel(object.kind)
+        : names[kind] || 'Object');
+    const label = labels.every(value => value === labels[0]) ? labels[0] || 'Properties' : 'Mixed';
+    app.setPropertiesTitle(selectionPropertyTitle(label, entries.length));
     const capabilitySets = entries.map(entry => multiPropertyCapabilities(app, entry));
     let keys = Object.keys(capabilitySets[0] || {});
     for (const capabilities of capabilitySets.slice(1)) {
@@ -454,8 +463,8 @@ export function showMultiSelectionProperties(app, entries) {
         }
         fields.push(field);
     }
-    renderPropertyFields(items, fields, { placeholder: 'No shared editable properties',
-        onDisabledClick: anchor => showPropertyLayerLock(app, anchor) });
+    app.refreshPropertyPanel({ title: label, fields, placeholder: 'No shared editable properties',
+        actions: pcbSelectionDeleteActions(app, entries) });
     app.showPropertiesTab();
     app.syncClipboardButtons();
 }

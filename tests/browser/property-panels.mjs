@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { openPcb, stepSpinnerOneRun, waitForPage } from './helpers/editor-helpers.mjs';
+import { openPcb, openSchematic, stepSpinnerOneRun, waitForPage } from './helpers/editor-helpers.mjs';
 
 // Properties panels are descriptions rendered by shared/ui/property-fields.js. These
 // scenarios drive real panels: rows, mixed/locked states, live preview and settled commit.
@@ -69,7 +69,7 @@ export const scenarios = [
 
             await clickAt(page, 25, -10);
             await page.keyboard.press('Control+a');
-            assert.match(await title(page), /^\d+ Selected$/, 'Select All shows the multi-selection panel');
+            assert.match(await title(page), /^(?:Mixed|[A-Za-z ]+) \(\d+ selected\)$/, 'Select All shows the multi-selection panel');
             assert.equal((await rows(page))[0], 'locked', 'whose shared Locked row comes first');
             assert.equal(await page.locator('#pcbPropIntersection_locked').isChecked(), false);
         },
@@ -250,3 +250,113 @@ export const scenarios = [
         },
     },
 ];
+
+scenarios.push({
+    name: 'schematic multi-selection properties titles name the selection',
+    async run(page, url) {
+        await openSchematic(page, url);
+        await page.evaluate(async () => {
+            const app = window.bootstrap.schematicApp;
+            const { createRect } = await import('/src/shapes/polyline.js');
+            const { Circle } = await import('/src/shapes/circle.js');
+            const rects = [0, 20].map(x => createRect({ x, y: 0, width: 10, height: 5 }));
+            const circle = new Circle({ x: 40, y: 0, radius: 5 });
+            app.shapes.push(...rects, circle);
+            app.updateSelectableItems();
+            app.selection.selectMultiple(rects);
+            window.__selectionTitleShapes = { rects, circle };
+        });
+        const heading = page.locator('#propertiesPanel .schematic-property-group .ribbon-group-title');
+        const summary = page.locator('#propertiesPanel .prop-summary');
+        assert.equal(await heading.textContent(), 'Rectangle (2 selected)');
+        assert.equal(await summary.count(), 0, 'selected objects do not repeat the count before the fields');
+        await page.locator('#prop_lineWidth').fill('0.5');
+        await page.locator('#prop_lineWidth').press('Enter');
+        assert.deepEqual(await page.evaluate(() => window.__selectionTitleShapes.rects.map(shape => shape.lineWidth)), [0.5, 0.5],
+            'shared properties remain editable');
+        await page.evaluate(() => {
+            const { rects, circle } = window.__selectionTitleShapes;
+            window.bootstrap.schematicApp.selection.selectMultiple([rects[0], circle]);
+        });
+        assert.equal(await heading.textContent(), 'Mixed (2 selected)');
+        assert.equal(await summary.count(), 0, 'mixed selections do not repeat the count');
+        assert.equal(await page.locator('#prop_lineWidth').count(), 1, 'mixed selections keep shared properties');
+        await page.evaluate(() => {
+            const { rects, circle } = window.__selectionTitleShapes;
+            window.bootstrap.schematicApp.selection.selectMultiple([...rects, circle]);
+        });
+        assert.equal(await heading.textContent(), 'Mixed (3 selected)');
+        await page.evaluate(() => {
+            window.bootstrap.schematicApp.selection.select(window.__selectionTitleShapes.circle);
+        });
+        assert.equal(await heading.textContent(), 'Circle', 'single selection title is unchanged');
+        assert.equal(await summary.count(), 0, 'single selections do not show a count row');
+        await page.evaluate(() => window.bootstrap.schematicApp.selection.clearSelection());
+        assert.equal(await summary.textContent(), 'None selected', 'empty selection feedback is preserved');
+    },
+});
+
+scenarios.push({
+    name: 'pcb multi-selection properties titles name the selection',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.evaluate(async () => {
+            const app = window.bootstrap.pcbApp;
+            const [{ Track }, { Via }, { Pad }, trackCommands, { AddPadCommand },
+                { AddBoardShapeCommand }, { setPcbSelection }, { showPcbSelectionProperties }] = await Promise.all([
+                import('/src/shapes/track.js'), import('/src/shapes/via.js'), import('/src/shapes/pad.js'),
+                import('/src/pcb/modules/track-commands.js'), import('/src/pcb/modules/pad-commands.js'),
+                import('/src/pcb/modules/shape-commands.js'), import('/src/pcb/modules/selection-registry.js'),
+                import('/src/pcb/modules/selection-interaction.js'),
+            ]);
+            const tracks = [0, 5].map(y => new Track({ net: 'N1', layer: 'top-copper',
+                points: [{ x: 5, y }, { x: 15, y }] }));
+            const vias = [20, 25].map(x => new Via({ x, y: -5, net: 'N1' }));
+            const pads = [30, 35].map(x => new Pad({ x, y: -5, net: 'N1', size: 1.5, drill: 0.5 }));
+            const rect = id => ({ id, kind: 'rect', layer: 'top-silk', lineWidth: 0.2, filled: false,
+                points: [{ x: 0, y: 0 }, { x: 4, y: 0 }, { x: 4, y: 3 }, { x: 0, y: 3 }] });
+            const rectangles = [rect('title-rect-1'), rect('title-rect-2')];
+            const circle = { id: 'title-circle', kind: 'circle', layer: 'top-silk', x: 10, y: -10,
+                radius: 2, lineWidth: 0.2, filled: false };
+            for (const track of tracks) app.history.execute(new trackCommands.AddTrackCommand(app, track));
+            for (const via of vias) app.history.execute(new trackCommands.AddViaCommand(app, via));
+            for (const pad of pads) app.history.execute(new AddPadCommand(app, pad));
+            for (const shape of [...rectangles, circle]) app.history.execute(new AddBoardShapeCommand(app, shape));
+            window.__pcbTitleObjects = { tracks, vias, pads, rectangles, circle };
+            window.__selectPcbTitleObjects = entries => {
+                setPcbSelection(app, entries);
+                showPcbSelectionProperties(app);
+            };
+        });
+        const select = entries => page.evaluate(entries => {
+            const objects = window.__pcbTitleObjects;
+            window.__selectPcbTitleObjects(entries.map(([kind, collection, index]) => ({
+                kind, object: index === null ? objects[collection] : objects[collection][index],
+            })));
+        }, entries);
+        for (const [kind, collection, expected] of [
+            ['track', 'tracks', 'Track'], ['via', 'vias', 'Via'], ['pad', 'pads', 'Pad'],
+            ['shape', 'rectangles', 'Rectangle'],
+        ]) {
+            await select([[kind, collection, 0], [kind, collection, 1]]);
+            assert.equal(await title(page), `${expected} (2 selected)`);
+        }
+        await select([['shape', 'rectangles', 0], ['shape', 'circle', null]]);
+        assert.equal(await title(page), 'Mixed (2 selected)', 'different board shape kinds are mixed');
+        await select([['track', 'tracks', 0], ['via', 'vias', 0]]);
+        assert.equal(await title(page), 'Mixed (2 selected)');
+        assert.equal(await page.locator('#pcbPropMultiNet').count(), 1, 'mixed selections keep shared properties');
+        await select([['track', 'tracks', 0], ['track', 'tracks', 1], ['via', 'vias', 0]]);
+        assert.equal(await title(page), 'Mixed (3 selected)');
+        await select([['pad', 'pads', 0], ['pad', 'pads', 1]]);
+        await page.locator('#pcbPropPadSize').fill('2');
+        await page.locator('#pcbPropPadSize').press('Enter');
+        assert.deepEqual(await page.evaluate(() => window.__pcbTitleObjects.pads.map(pad => pad.size)), [2, 2],
+            'specialized batch edits still apply');
+        await page.evaluate(() => { window.__pcbTitleObjects.pads[0].locked = true; });
+        await select([['pad', 'pads', 0], ['pad', 'pads', 1]]);
+        assert.equal(await title(page), 'Pad (2 selected)', 'locked selections use the same label');
+        await select([['track', 'tracks', 0]]);
+        assert.equal(await title(page), 'Track', 'single selection title is unchanged');
+    },
+});

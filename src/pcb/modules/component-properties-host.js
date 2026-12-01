@@ -5,6 +5,7 @@ import { ComponentProperties } from './component-properties.js';
 import { getPropertyEditor, setPropertyEditor } from './property-editors.js';
 import { isEditorActive } from './pcb-editor-api.js';
 import { isPcbSelected } from './selection-registry.js';
+import { pcbSelectionDeleteActions } from './editor-actions.js';
 import { CompoundCommand, MovePlacementCommand, RotatePlacementCommand, SetPlacementLockedCommand, SetPlacementSideCommand, SetPlacementRefVisibleCommand,
     finishPlacementPreview, previewPlacementPose } from './track-commands.js';
 import { finishSelectionInteraction } from './selection-interaction.js';
@@ -25,6 +26,7 @@ export function getComponentProperties(app) {
         isSelected: /** @param {string} kind @param {string} id */ (kind, id) => isPcbSelected(app, kind, id),
         openPanel: (panel, owner) => app.openPropertyPanel(panel, owner),
         refreshPanel: panel => app.refreshPropertyPanel(panel),
+        deleteActions: (kind, id) => pcbSelectionDeleteActions(app, [{ kind, object: id }]),
         layerLabel: /** @param {string} layer */ (layer) => app.layerLabel(layer),
         bindStrokeText: (model, spec) => bindStrokeTextProps(app, model, spec),
         gridStep: () => app.viewport?.gridSize || 0,

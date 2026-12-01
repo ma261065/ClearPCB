@@ -58,6 +58,7 @@ function fixture() {
         isSelected: (kind, id) => selected && id === 'part',
         openPanel: panel => available ? propertyHost.openPropertyPanel(panel) : false,
         refreshPanel: panel => propertyHost.refreshPropertyPanel(panel),
+        deleteActions: () => [],
         layerLabel: layer => layer,
         rotate: (id, before, after) => {
             actions.push(['rotate', id, before, after]);

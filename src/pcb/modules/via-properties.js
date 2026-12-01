@@ -3,12 +3,14 @@
  * previews that commit as one undoable edit.
  */
 import { noteEditSettled } from './refresh-state.js';
+import { pcbSelectionDeleteActions } from './editor-actions.js';
 import { renderVia } from './track-render.js';
 import { collectBondedCopper } from './track-connections.js';
 import { CompoundCommand, ModifyTrackCommand, ModifyViaCommand, ModifyViasCommand, canonicalVia, beginViaPropertyPreview, finishViaPropertyPreview } from './track-commands.js';
 import { isViaLocked, isViaVisible } from './layers.js';
 import { lockedProperty } from './object-locks.js';
 import { showAlert } from '../../shared/ui/modal.js';
+import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { getPcbSelection } from './selection-registry.js';
 import { setPropertyEditor } from './property-editors.js';
 import { isEditorActive } from './pcb-editor-api.js';
@@ -262,9 +264,10 @@ export function showViaProperties(app, via) {
         const lock = lockedProperty(app, lockEntries);
         const readOnly = lock.readOnly;
         return {
-            title: 'Via',
-            actions: [{ title: 'Actions', actions: [{ id: 'pcbViaDelete', label: 'Delete via', title: 'Delete via',
-                disabled: !editable(), run: () => { if (editable() && binding.prepare()) deleteSelectedTrack(app); } }] }],
+            title: selectionPropertyTitle('Via', vias.length),
+            actions: vias.length > 1 ? pcbSelectionDeleteActions(app, lockEntries)
+                : [{ title: 'Actions', actions: [{ id: 'pcbViaDelete', label: '🗑 Delete', title: 'Delete via',
+                    disabled: !editable(), run: () => { if (editable() && binding.prepare()) deleteSelectedTrack(app); } }] }],
             fields: /** @type {PropertyField[]} */ ([
                 lock.field,
                 { key: 'net', id: 'pcbPropViaNet', type: 'net', label: 'Net',

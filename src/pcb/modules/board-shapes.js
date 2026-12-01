@@ -1286,6 +1286,9 @@ export function showBoardShapeContextMenu(app, shape, clientX, clientY, worldPos
     setBoardShapeSegmentFocus(app, segmentIndex != null ? { shapeId: shape.id, segment: segmentIndex } : null);
     const items = boardShapeContextActions(app, shape, typeof vertexIndex === 'number' ? vertexIndex : null,
         typeof segmentIndex === 'number' ? segmentIndex : null, true);
+    if (node && shape.layer !== 'board-outline') {
+        items.push(...boardShapeContextActions(app, shape).filter(item => item.text.startsWith('Delete ')));
+    }
     showBoardShapeProperties(app, shape);
     renderBoardShape(app, shape);
     renderBoardShapeHandles(app, shape);

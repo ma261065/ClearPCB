@@ -6,6 +6,7 @@
  */
 
 import { pcbToolBlockNotice } from './tool-lifecycle.js';
+import { pcbSelectionDeleteActions } from './editor-actions.js';
 import { bulgePointFromRatio } from '../../core/geometry.js';
 import { displayRotationDegrees, formatNumberInputValue } from '../../core/number-inputs.js';
 import { canRoundPathNode } from '../../shapes/path-geometry.js';
@@ -21,6 +22,7 @@ import { pictureRefreshHold } from './picture-refresh.js';
 import { rotatedImagePoints } from './rotation-handle.js';
 import { BULGE_EPS } from '../../shapes/arc-edge.js';
 import { boardBoundary } from '../../shared/pcb/board-outline.js';
+import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { getPropertyEditor } from './property-editors.js';
 import { normalizeShapeCopperMode, isMaskLayer, rectCornerRadius, polygonCornerRadius, boardShapeNodeCornerRadius, circleFilledRadius, boardShapeSegmentBulge, shapeOutline, boardShapeLineWidthMinimum, normalizedBoardShapeLineWidth, boardShapeSegmentWidth } from '../../shared/pcb/board-shape-geometry.js';
 import { copperPathReplacementCommands, selectReplacementTracks } from './track-shape-conversion.js';
@@ -299,6 +301,7 @@ export function showImageProperties(app, shape) {
         const readOnly = lock.readOnly;
         return {
             title: 'Image',
+            actions: pcbSelectionDeleteActions(app, lockEntries),
             fields: [
                 { ...lock.field, commit: value => { /** @type {PropertyField & {commit: (value: unknown) => void}} */ (lock.field).commit(value); refresh(); } },
                 { key: 'layer', id: 'pcbPropImageLayer', type: 'select', label: 'Layer', value: shape.layer, disabled: readOnly,
@@ -417,7 +420,8 @@ export function showBoardShapeProperties(app, shape) {
         ? nodeFocus.index
         : null;
     const panelTitle = () => {
-        const mixedKind = initialTargets.some((target) => target.kind !== initialTargets[0].kind);
+        const labels = initialTargets.map(target => target.layer === 'board-outline' ? 'Board Outline' : shapeKindLabel(target.kind));
+        const mixedKind = labels.some(label => label !== labels[0]);
         const segmentLabel = shape.kind === 'arc' || boardShapeSegmentBulge(shape, selectedSegment) ? 'Arc' : 'Line';
         const standalone = shape.kind === 'arc' || (shape.kind === 'line' && shape.points.length === 2);
         return outlineTarget
@@ -426,7 +430,7 @@ export function showBoardShapeProperties(app, shape) {
                 : 'Board Outline'
         : selectedNode != null ? `${shapeKindLabel(shape.kind)} Node`
             : selectedSegment != null ? `${segmentLabel}${standalone ? '' : ' Segment'}`
-                : mixedKind ? 'Mixed' : shapeKindLabel(initialTargets[0].kind);
+                : selectionPropertyTitle(mixedKind ? 'Mixed' : labels[0], initialTargets.length);
     };
     const diameterMinimum = () => Number(Math.max(...propertyTargets().map(
         (target) => boardShapeLineWidthMinimum(target) + 0.1,
@@ -810,9 +814,11 @@ export function showBoardShapeProperties(app, shape) {
         }
         for (const field of fields) if (field.key !== 'locked' && field.type !== 'readout') field.disabled ||= readOnly;
         const node = getBoardShapeNodeFocus(app), segment = getBoardShapeSegmentFocus(app);
-        return { title: panelTitle(), fields, actions: pathPropertyActions(targets.length === 1 ? boardShapeContextActions(app, shape,
+        return { title: panelTitle(), fields, actions: targets.length > 1 || (shape.kind === 'circle' && !outlineTarget)
+            ? pcbSelectionDeleteActions(app,
+            propertyOriginals.map(object => ({ kind: 'shape', object }))) : pathPropertyActions(boardShapeContextActions(app, shape,
             node?.shapeId === shape.id ? node.index : null,
-            segment?.shapeId === shape.id ? segment.segment : shape.kind === 'arc' ? 0 : null) : [], 'pcbShapeAction',
+            segment?.shapeId === shape.id ? segment.segment : shape.kind === 'arc' ? 0 : null), 'pcbShapeAction',
             () => {
                 if (!binding || binding.disposed || boardShapeLocked(shape)) return false;
                 binding.commit();

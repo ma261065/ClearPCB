@@ -60,15 +60,24 @@ When only components are selected, both editors show:
 “Tip: SPACE to rotate, X for horizontal flip, Y for vertical flip”.
 The hint clears or changes when selection changes to other object types.
 
-Object actions offered by a context menu must also be available in Properties
-for the same object or focused node/segment, with the same eligibility and lock
-restrictions. The two surfaces reuse action builders and command handlers.
+Object actions offered by a context menu are also available in Properties for
+the same object or focused node/segment, with the same eligibility and lock
+restrictions, except for whole-object Delete in a focused-node menu.
+The two surfaces reuse action builders and command handlers.
 This includes splitting nodes/junctions, disconnecting wire pins, converting
 segments, deleting a part or the whole object, detaching text and viewing a
 component's 3D model. Properties conversions commit the new segment geometry
 without picking up its bulge handle; context-menu conversions retain their
 existing floating-handle interaction. Split actions retain their drag workflow
 from either surface.
+
+Object context menus end with `Delete <object>`, including when the pointer is
+on a node or segment. The entry is disabled for locked objects; the PCB board
+outline has no whole-object Delete entry. PCB components and their references remain owned
+by the schematic, so their Delete entries explain that restriction. Properties
+uses the bin icon and `Delete` for whole-object actions, while focused node and
+segment actions retain their distinct labels. A direct pin junction is a
+derived connection, not a removable wire, so its Delete entry is disabled.
 
 In the schematic, one blank-canvas click clears the selected shape even after
 refining its node or segment. Suppression of a refinement's native click is
@@ -385,6 +394,11 @@ Rotation (°), Outer Diameter (mm) for a stroked circle, Layer (including a
 pad's copper sides) and Net. Tracks label their width "Width (mm)" because a
 track's line is its width; field text is named for its field (Reference,
 Value, Label).
+
+In both editors, the Properties group title for a multi-selection shows the
+object type or `Mixed`, followed by the count, such as `Pad (2 selected)` or
+`Mixed (2 selected)`. Single-selection titles are unchanged.
+The schematic Properties fields do not repeat the selection count.
 
 PCB X (mm) / Y (mm) fields use the status bar's convention: Y grows upward on
 screen, the inverse of the stored board Y. Components show their origin;

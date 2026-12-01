@@ -619,6 +619,7 @@ export function showTrackContextMenu(app, hit, clientX, clientY, worldPos) {
     if (nodeId) selectTrackNode(app, track, nodeId);
     else if (edgeId) selectTrackSegment(app, track, edgeId);
     const items = trackContextActions(app, track, nodeId, edgeId, true);
+    if (nodeId) items.push(...trackContextActions(app, track).filter(item => item.text === 'Delete track'));
     return showPathContextMenu('pcbTrackContextMenu', items, clientX, clientY, () => refreshTrackSelectionHalo(app));
 }
 

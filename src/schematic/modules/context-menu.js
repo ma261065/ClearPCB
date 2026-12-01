@@ -23,6 +23,9 @@ import { dismissContextMenu, showContextMenu } from '../../shared/ui/context-men
 import { setDidSchematicDrag } from './draw-states.js';
 import { clearContextSegmentHighlight, showContextSegmentHighlight } from './schematic-view.js';
 import { isWireItem as isWireShape, isPolylineItem as isPolylineShape, isArcItem as isArcShape, isNoConnectItem as isNoConnectShape } from '../../core/schematic-items.js';
+import { isSchematicLocked } from '../../shapes/lock-owner.js';
+import { DirectPinJunction } from './direct-pin-junction.js';
+import { runSchematicDeleteAction } from './editor-actions.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicItem} SchematicItem */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicDrawable} SchematicDrawable */
@@ -36,7 +39,7 @@ import { isWireItem as isWireShape, isPolylineItem as isPolylineShape, isArcItem
 /** @typedef {{x: number, y: number}} Point */
 /** @typedef {{wire: WireShape, nodeId: string}} WireNodeRef */
 /** @typedef {{junctionWire: WireShape, junctionNodeId: string, wireToDrag: WireShape|null, dragAnchorId: string|null, allConnecting: WireNodeRef[]}} TJunctionInfo */
-/** @typedef {{text: string, onClick: () => void, onEnter?: () => void, onLeave?: () => void}} ContextMenuItem */
+/** @typedef {import('../../shared/ui/context-menu.js').MenuItem} ContextMenuItem */
 /** @typedef {{startPoint: Point, endPoint: Point, lineWidth?: number}} ArcLineState */
 
 /** @param {WireShape} wire */
@@ -689,7 +692,39 @@ export function showAnchorContextMenu(app, shape, anchorId, clientX, clientY, ca
     setShapeNodeFocus(app, { shapeId: shape.id, nodeId: anchorId });
     setShapeSegmentFocus(app, null);
     app.updatePropertiesPanel(app.selection.getSelection());
-    createContextMenu(schematicAnchorActions(app, shape, anchorId, canDeletePoint, junctionInfo), clientX, clientY);
+    createContextMenu([...schematicAnchorActions(app, shape, anchorId, canDeletePoint, junctionInfo),
+        schematicDeleteContextItem(app, shape)], clientX, clientY);
+}
+
+/** @param {SchematicItem} item */
+function schematicObjectName(item) {
+    let name = item.type === 'noconnect' ? 'no connect' : item.type.toLowerCase();
+    if (isPolylineShape(item)) {
+        name = item.isRect ? 'rectangle' : item.closed ? 'polygon'
+            : item.edges.size === 1 && Math.abs(item.edges.values().next().value.bulge || 0) >= BULGE_EPS ? 'arc' : 'line';
+    }
+    return name;
+}
+
+/** @param {SchematicEditor} app @param {SchematicItem} item @returns {ContextMenuItem} */
+function schematicDeleteContextItem(app, item) {
+    return {
+        text: `Delete ${schematicObjectName(item)}`,
+        disabled: isSchematicLocked(item) || item instanceof DirectPinJunction,
+        onClick: () => {
+            if (isSchematicLocked(item) || item instanceof DirectPinJunction
+                || !app.selection.shapes.includes(item)) return;
+            setShapeNodeFocus(app, null);
+            setShapeSegmentFocus(app, null);
+            app.selection.select(item, false);
+            runSchematicDeleteAction(app);
+        },
+    };
+}
+
+/** @param {SchematicEditor} app @param {SchematicItem} item @param {number} clientX @param {number} clientY */
+export function showSchematicObjectContextMenu(app, item, clientX, clientY) {
+    createContextMenu([schematicDeleteContextItem(app, item)], clientX, clientY);
 }
 
 /** @param {SchematicEditor} app @param {WireShape|PolylineShape} shape @param {string} anchorId
@@ -822,10 +857,7 @@ export function schematicSegmentActions(app, shape, edgeId, floating = false) {
     }
 
     if (isPolylineShape(segmentShape)) {
-        const label = segmentShape.edges.size === 1
-            ? Math.abs(segmentShape.edges.values().next().value.bulge || 0) >= BULGE_EPS ? 'arc' : 'line'
-            : 'shape';
-        items.push({ text: `Delete ${label}`, onClick: () => deleteSchematicItem(app, segmentShape) });
+        items.push({ text: `Delete ${schematicObjectName(segmentShape)}`, onClick: () => deleteSchematicItem(app, segmentShape) });
     }
 
     return items;
@@ -990,19 +1022,17 @@ export function schematicTextActions(app, label) {
 }
 
 /**
- * Show a context menu for a placed component. Currently exposes "Show 3D",
- * which opens the interactive 3D model viewer in a floating pop-out. The
- * caller only invokes this when the component actually carries an OBJ model.
+ * Show a component context menu, including Show 3D when a model is available.
  * @param {SchematicEditor} app
- * @param {Component} component - The component instance (has `definition.model3dObj`).
+ * @param {Component} component
  * @param {number} clientX
  * @param {number} clientY
  */
 export function showComponentContextMenu(app, component, clientX, clientY) {
     const modelData = component?.definition;
-    if (!hasAny3DModel(modelData)) return;
-
-    createContextMenu([{
+    /** @type {ContextMenuItem[]} */
+    const items = [];
+    if (hasAny3DModel(modelData)) items.push({
         text: '\uD83E\uDDCA Show 3D',
         onClick: async () => {
             const title = buildComponent3DTitle({
@@ -1017,5 +1047,7 @@ export function showComponentContextMenu(app, component, clientX, clientY) {
                 console.error('Failed to open 3D pop-out:', err);
             }
         }
-    }], clientX, clientY);
+    });
+    items.push(schematicDeleteContextItem(app, component));
+    createContextMenu(items, clientX, clientY);
 }

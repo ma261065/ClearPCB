@@ -36,6 +36,7 @@ const numberParse = (min, normalize = value => value) => text => {
  * @property {(kind: string, id: string) => boolean} isSelected
  * @property {(panel: PropertyPanel, owner?: object|null) => boolean} openPanel
  * @property {(panel: PropertyPanel) => void} refreshPanel
+ * @property {(kind: 'component'|'reftext', id: string) => PropertyActionGroup[]} deleteActions
  * @property {(layer: string) => string} layerLabel
  * @property {(model: Placement, spec: StrokeTextSpec) => StrokeTextBinding} bindStrokeText Existing field-binding helper.
  * @property {(id: string, before: number, after: number) => void} rotate
@@ -210,6 +211,7 @@ export class ComponentProperties {
                 { id: 'pcbPropShow3D', label: '\uD83E\uDDCA Show 3D', title: 'Show 3D model',
                     run: () => { if (current()) this.capabilities.open3D(compId); } },
             ] });
+            actions.push(...this.capabilities.deleteActions('component', compId));
             /** @type {PropertyPanel} */
             const panel = {
                 title: 'Component',
@@ -317,6 +319,7 @@ export class ComponentProperties {
             /** @type {PropertyPanel} */
             const panel = {
                 title: 'Reference',
+                actions: this.capabilities.deleteActions('reftext', compId),
                 fields: [
                     { key: 'reference', id: 'pcbPropRefName', type: 'readout', label: 'Reference', value: placement.reference ?? '' },
                     ...(this.capabilities.activeTextEdit()?.text?.id === compId

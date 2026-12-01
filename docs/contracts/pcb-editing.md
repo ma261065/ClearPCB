@@ -159,6 +159,12 @@ panel instead of its specialised batch panel. Its Locked row appears whenever an
 member has its own lock (the board outline has none) and shows a mixed state.
 Every selected locked object shows its lock icon.
 
+PCB Properties offers a `Delete` action for selected objects and groups, using
+the same lock and ownership rules as the Delete key. Components and their
+references remain schematic-owned; the action directs users to the schematic.
+The board outline cannot be deleted. Path node and segment actions retain their
+existing focused-target behavior and distinguish node and segment deletion.
+
 The selection lock icon dispatches `unlock-shape` with the click position; the
 editor answers with a menu of the applicable choices: unlock the object (an
 undoable `SetObjectLockedCommand`, or `SetPlacementLockedCommand` for

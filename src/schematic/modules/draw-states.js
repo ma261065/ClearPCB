@@ -26,8 +26,7 @@ import { computeAnchorCollinearSnap, computeSegmentDragSnap, computeStickyWireSn
 import { gridSnapTolerance } from '../../core/grid-snap.js';
 import { renderGuideLines } from '../../shapes/axis-glow.js';
 import { clearPendingAnchorDrag, getPendingAnchorDrag, getSchematicDrag, setSchematicDrag, captureMoveDragStates } from './drag.js';
-import { detectTJunction, showAnchorContextMenu, showSegmentContextMenu, showLabelContextMenu, showComponentContextMenu } from './context-menu.js';
-import { hasAny3DModel } from '../../components/model3d-source.js';
+import { detectTJunction, showAnchorContextMenu, showSegmentContextMenu, showLabelContextMenu, showComponentContextMenu, showSchematicObjectContextMenu } from './context-menu.js';
 import { refreshLabelAttachmentOffset, TextAttachmentCommand } from './label-attachment.js';
 import { BatchCommand } from './commands.js';
 import { findJoinTarget, isJoinable } from '../../shapes/shape-join.js';
@@ -401,6 +400,12 @@ function handleSegmentContextMenu(app, worldPos, clientX, clientY, skipNodeCore 
  */
 function handleSelectContextMenu(app, worldPos, clientX, clientY) {
     const hit = app.selection.hitTest(worldPos);
+    if (hit && (isSchematicLocked(hit) || hit instanceof DirectPinJunction)) {
+        selectContextTargetShape(app, hit);
+        if (isComponentItem(hit)) showComponentContextMenu(app, hit, clientX, clientY);
+        else showSchematicObjectContextMenu(app, hit, clientX, clientY);
+        return true;
+    }
     if (hit && isTextItem(hit) && hit.fieldKey === 'label') {
         selectContextTargetShape(app, hit);
         showLabelContextMenu(app, hit, clientX, clientY);
@@ -411,12 +416,16 @@ function handleSelectContextMenu(app, worldPos, clientX, clientY) {
     if (handleSegmentContextMenu(app, worldPos, clientX, clientY, true)) return true;
     if (handleAnchorContextMenu(app, worldPos, clientX, clientY)) return true;
     if (handleSegmentContextMenu(app, worldPos, clientX, clientY)) return true;
+    if (hit && !isComponentItem(hit)) {
+        selectContextTargetShape(app, hit);
+        showSchematicObjectContextMenu(app, hit, clientX, clientY);
+        return true;
+    }
     return handleComponentContextMenu(app, worldPos, clientX, clientY);
 }
 
 /**
- * Show the component context menu ("Show 3D") when the right-click lands on a
- * placed component that carries a 3D OBJ model.
+ * Show the component context menu when the right-click lands on a placed component.
  * @param {SchematicEditor} app
  * @param {Point} worldPos
  * @param {number} clientX
@@ -425,7 +434,6 @@ function handleSelectContextMenu(app, worldPos, clientX, clientY) {
  */
 function handleComponentContextMenu(app, worldPos, clientX, clientY) {
     const comp = /** @type {Component|null} */ (findComponentAt(app, worldPos));
-    if (!hasAny3DModel(comp?.definition)) return false;
     if (!comp) return false;
     showComponentContextMenu(app, comp, clientX, clientY);
     return true;
