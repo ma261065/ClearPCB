@@ -59,6 +59,7 @@ const { loadPcb } = await import('../../src/pcb/modules/project-state.js');
 const { PCB_LAYERS, notifyLayerVisibilityChanged, notifyLayerLockChanged } = await import('../../src/pcb/modules/layers.js');
 const { cancelPictureCopperRefresh } = await import('../../src/pcb/modules/picture-refresh.js');
 const { getPropertyEditor } = await import('../../src/pcb/modules/property-editors.js');
+const { createPcbHistory } = await import('../../src/pcb/modules/object-locks.js');
 const { flushSettledChanges } = await import('../../src/shared/ui/settled-input.js');
 
 function fixture(count = 1, layers = 'both', unrelatedCount = 1) {
@@ -429,4 +430,86 @@ for (const count of [1, 4]) for (const value of ['', '-', 'Infinity', '0.01', '3
         cases++;
     }
 }
+for (const count of [1, 4]) for (const [axis, value] of [['X', -19], ['Y', 12]]) {
+    for (const commit of [false, true]) {
+        const { app, model, pads, attached, input } = fixture(count);
+        const original = model.captureGeometry();
+        const before = pads.map(pad => ({ x: pad.x, y: pad.y }));
+        const field = input(axis);
+        const centre = axis === 'X' ? (pads[0].x + pads.at(-1).x) / 2 : pads[0].y;
+        const delta = (axis === 'Y' ? -value : value) - centre;
+        field.emit('input', value);
+        flushFrames();
+        assert.deepEqual(model.captureGeometry(), original, 'Position preview does not mutate authored pads or tracks');
+        const node = [...app.tracks[0].nodes.values()][0];
+        assert.equal(node[axis.toLowerCase()], before[0][axis.toLowerCase()] + delta,
+            'The attached track follows the preview');
+        assert.equal(app.tracks[0].id, attached.id);
+        if (commit) {
+            field.emit('change');
+            flushSettledChanges();
+            assert.equal(app.history.undoStack.length, 1);
+            for (let i = 0; i < count; i++) {
+                assert.equal(pads[i][axis.toLowerCase()], before[i][axis.toLowerCase()] + delta);
+            }
+            assert.equal([...attached.nodes.values()][0][axis.toLowerCase()], before[0][axis.toLowerCase()] + delta);
+            const after = model.captureGeometry();
+            app.history.undo();
+            assert.deepEqual(model.captureGeometry(), original);
+            app.history.redo();
+            assert.deepEqual(model.captureGeometry(), after);
+        } else {
+            field.emit('keydown', field.value, { key: 'Escape' });
+            assert.deepEqual(model.captureGeometry(), original);
+            assert.equal(app.tracks[0], attached);
+            assert.equal(app.history.undoStack.length, 0);
+        }
+        cancelPictureCopperRefresh(app);
+        cases++;
+    }
+}
+
+{
+    const { app, model, attached, input } = fixture();
+    attached.locked = true;
+    app.history = createPcbHistory(app);
+    const before = model.captureGeometry();
+    const field = input('X');
+    field.emit('input', -19);
+    assert.throws(() => { field.emit('change'); flushSettledChanges(); }, /track is locked/i);
+    assert.deepEqual(model.captureGeometry(), before);
+    assert.equal(app.tracks[0], attached);
+    assert.equal(getPadPropertyPreview(app), undefined);
+    cancelPictureCopperRefresh(app);
+    cases++;
+}
+
+for (const finish of ['no-op', 'invalid', 'panel', 'failure', 'missing-track']) {
+    const { app, model, pads, attached, input } = fixture();
+    const before = model.captureGeometry(), redo = { execute() {}, undo() {} };
+    app.history.redoStack.push(redo);
+    const field = input('X');
+    field.emit('input', -19);
+    flushFrames();
+    if (finish === 'no-op') field.emit('input', pads[0].x);
+    if (finish === 'invalid') field.emit('input', '');
+    if (finish === 'panel') app.clearProperties();
+    else {
+        if (finish === 'failure') app.history.execute = () => { throw new Error('test failure'); };
+        if (finish === 'missing-track') model.tracks.splice(model.tracks.indexOf(attached), 1);
+        const complete = () => { field.emit('change'); flushSettledChanges(); };
+        if (finish === 'failure') assert.throws(complete, /test failure/);
+        else if (finish === 'missing-track') assert.throws(complete, /missing attached track node/);
+        else complete();
+    }
+    if (finish === 'missing-track') model.tracks.push(attached);
+    assert.deepEqual(model.captureGeometry(), before, finish);
+    assert.equal(app.tracks[0], attached);
+    assert.equal(getPadPropertyPreview(app), undefined);
+    assert.equal(app.history.undoStack.length, 0);
+    assert.equal(app.history.redoStack[0], redo);
+    cancelPictureCopperRefresh(app);
+    cases++;
+}
+
 console.log(`PASS ${cases} pad property isolation cases: numeric events, model/geometry isolation, stable previews, SVG, history and lifecycle`);

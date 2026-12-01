@@ -2,6 +2,54 @@ import assert from 'node:assert/strict';
 import { openSchematic, screenPoint, viewCentre, viewportSettled } from './helpers/editor-helpers.mjs';
 
 export const scenarios = [{
+    name: 'component-selection-preserves-connected-wires-and-labels',
+    async run(page, url) {
+        await openSchematic(page, url);
+        const centre = await viewCentre(page);
+        await page.evaluate(async centre => {
+            const app = window.bootstrap.schematicApp;
+            const { Component } = await import('/src/components/Component.js');
+            const { BuiltInComponents } = await import('/src/components/BuiltInComponents.js');
+            const { Wire } = await import('/src/shapes/wire.js');
+            const { Text } = await import('/src/shapes/text.js');
+            const { mountComponent } = await import('/src/schematic/modules/schematic-view.js');
+            const { attachLabelToTarget } = await import('/src/schematic/modules/label-attachment.js');
+            const component = new Component(BuiltInComponents[0], { ...centre, id: 'selection-probe' });
+            app.components.push(component);
+            mountComponent(app, component);
+            for (const number of ['1', '2']) {
+                const pin = component.getPinPosition(number);
+                const direction = number === '1' ? -1 : 1;
+                const wire = new Wire({ points: [pin, { x: pin.x + direction * 20, y: pin.y }] });
+                wire.pinConnections.set([...wire.nodes.keys()][0], { componentId: component.id, pinNumber: number });
+                app.addShape(wire);
+                const anchor = { x: pin.x + direction * 5, y: pin.y };
+                const label = new Text({ x: anchor.x, y: anchor.y - 2, text: `signal-${number}` });
+                attachLabelToTarget(label, wire, anchor);
+                app.addShape(label);
+            }
+            app.updateSelectableItems();
+            app.selectTool('select');
+            app.renderShapes(true);
+            app.viewport.snapToGrid = false;
+        }, centre);
+        await viewportSettled(page, 'schematic');
+        const snapshot = () => page.evaluate(() => {
+            const app = window.bootstrap.schematicApp;
+            return app.shapes.filter(shape => shape.type === 'wire' || shape.fieldKey === 'label')
+                .map(shape => ({ id: shape.id, state: shape.captureState() }));
+        });
+        const before = await snapshot();
+        const point = await screenPoint(page, 'schematic', centre.x, centre.y);
+        await page.mouse.move(point.x, point.y);
+        await page.mouse.down();
+        assert.deepEqual(await snapshot(), before, 'Pressing a component does not reshape its wires or move their labels');
+        await page.mouse.up();
+        assert.deepEqual(await snapshot(), before, 'Selecting without movement preserves geometry');
+        assert.deepEqual(await page.evaluate(() => window.bootstrap.schematicApp.selection.getSelection().map(item => item.id)),
+            ['selection-probe']);
+    },
+}, {
     name: 'component-drag-attached-wires-do-not-show-false-snap-dots',
     async run(page, url) {
         await openSchematic(page, url);

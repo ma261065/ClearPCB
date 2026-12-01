@@ -56,6 +56,7 @@ import {
 } from '../../core/pcb-via-commands.js';
 import { cancelTrackDragOf, draggedTrack } from './track-drag.js';
 import { draggedVia } from './terminal-drag.js';
+import { getPositionTracks } from './terminal-property-position.js';
 import { getPropertyEditor } from './property-editors.js';
 import { areDragOverlaysDeferred, refreshBoardView } from './refresh-state.js';
 import { getPadHaloGroup } from './clearance-overlay.js';
@@ -69,7 +70,7 @@ import { getPadHaloGroup } from './clearance-overlay.js';
  * @typedef {{edgeId?: string|null, nodeId?: string|null}} TrackPropertyScope
  * @typedef {{original: Track, track: Track, before: TrackState, scope: TrackPropertyScope, tracks: Track[]}} TrackPropertyPreview
  * @typedef {import('../../core/pcb-via-commands.js').ViaChange} ViaChange
- * @typedef {{before: Map<Via, ViaState>, copies: Map<Via, Via>, originals: Map<Via, Via>, vias: Via[]}} ViaPropertyPreview
+ * @typedef {{before: Map<Via, ViaState>, copies: Map<Via, Via>, originals: Map<Via, Via>, vias: Via[], tracks?: Track[]}} ViaPropertyPreview
  * @typedef {{tracks: Track[], copies: Track[], originals: Map<Track, Track>, copiesByOriginal: Map<Track, Track>, rendered: Set<Track>, before: Map<string, {x: number, y: number, rotation: number}>, changed: Set<string>}} PlacementPreview
  * @typedef {Partial<import('../../core/PcbPlacementState.js').PlacementOverride> & Record<string, unknown>} PlacementPatch
  * @typedef {{pose: import('../../core/PcbPlacementState.js').PlacementOverride, pads: Map<string|number, import('../../core/pcb-placement-geometry.js').BoardPad>, tracks: Set<Track>}} PlacementPoseResult
@@ -102,6 +103,9 @@ export function canonicalTrack(app, track) {
     if (trackDrag && trackDrag.preview === track) return /** @type {Track} */ (/** @type {unknown} */ (trackDrag.original || track));
     const preview = trackPropertyPreviews.get(app);
     if (preview?.track === track) return preview.original;
+    for (const [original, copy] of getPositionTracks(app)?.copies || []) {
+        if (copy === track) return original;
+    }
     return /** @type {Track} */ (/** @type {unknown} */ (draggedVia(app)?.tracks?.originals.get(track)
         || placementPreviews.get(app)?.originals.get(track) || track));
 }
@@ -119,6 +123,8 @@ export function displayedTrack(app, track) {
     if (trackDrag && trackDrag.original === track) return /** @type {Track} */ (/** @type {unknown} */ (trackDrag.preview));
     const terminal = /** @type {Track|undefined} */ (draggedVia(app)?.tracks?.copies.get(track));
     if (terminal) return terminal;
+    const position = getPositionTracks(app)?.copies.get(track);
+    if (position) return position;
     const preview = trackPropertyPreviews.get(app);
     return preview?.original === track ? /** @type {Track} */ (/** @type {unknown} */ (preview.track)) : track;
 }
@@ -224,6 +230,7 @@ export function beginViaPropertyPreview(app, vias) {
     if (vias.some(via => !available.has(via))) throw new Error('Cannot edit a missing via.');
     const before = new Map(vias.map(via => [via, via.captureState()]));
     const copies = new Map(vias.map(via => [via, Object.assign(new Via({ id: via.id }), before.get(via))]));
+    /** @type {ViaPropertyPreview} */
     const preview = {
         before, copies, originals: new Map([...copies].map(([via, copy]) => [copy, via])),
         vias: app.pcbDocument.vias.map(via => copies.get(via) || via),
@@ -251,7 +258,7 @@ export function finishViaPropertyPreview(app, commit) {
         const after = {};
         const snapshot = preview.before.get(via);
         if (!snapshot) continue;
-        for (const key of /** @type {const} */ (['diameter', 'drill'])) {
+        for (const key of /** @type {const} */ (['diameter', 'drill', 'x', 'y'])) {
             if (snapshot[key] === copy[key]) continue;
             before[key] = snapshot[key];
             after[key] = copy[key];

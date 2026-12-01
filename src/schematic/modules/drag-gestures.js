@@ -112,8 +112,6 @@ export function beginSelectionMove(app, worldPos, snapped) {
     for (const { net } of links) movedIds.add(net.id);
     getSchematicDrag(app).stickyGuideBaseline = captureStickyGuideBaseline(app, movedIds);
     getSchematicDrag(app).restoreStates = captureMoveDragStates(app, movable);
-    // Bridge pin-connected wire nodes ONCE so pins can move freely
-    bridgeStickyPinNodes(app, movedIds);
     if (draggedText) {
         const offset = getSchematicDrag(app).textCrosshairOffset;
         app.showCrosshair();
@@ -312,7 +310,7 @@ function hasStraightThroughIncidentPair(pinPos, incidentEntries) {
  * @param {SchematicEditor} app
  * @param {Set<string>} movingCompIds
  */
-function bridgeStickyPinNodes(app, movingCompIds) {
+export function bridgeStickyPinNodes(app, movingCompIds) {
     if (movingCompIds.size === 0) return;
     const staggerStep = app.viewport?.gridVisible ? (app.viewport.gridSize || 2.54) : 2.54;
     /** @type {Map<string, StaggerEntry[]>} */
@@ -572,7 +570,7 @@ export function handleDragEnd(app) {
 /** @param {SchematicEditor} app */
 function commitDragGesture(app) {
     if (getSchematicDrag(app).mode === 'move') {
-        if (getDidSchematicDrag(app)) {
+        if (getDidSchematicDrag(app) && (getSchematicDrag(app).totalDx !== 0 || getSchematicDrag(app).totalDy !== 0)) {
             commitMoveDrag(app, getSchematicDrag(app).totalDx, getSchematicDrag(app).totalDy);
         } else {
             restoreMoveDragStates(app);

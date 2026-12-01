@@ -8,11 +8,12 @@ import { schedulePictureCopperRefresh } from './picture-refresh.js';
 import { Pad } from '../../shapes/pad.js';
 import { beginRotationHandleDrag, endRotationHandleDrag } from './rotation-handle.js';
 import { getViaDrag } from './terminal-drag.js';
+import { reconcileRatsnest } from './ratsnest.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../shapes/pad.js').Pad} PadShape */
 /** @typedef {import('../../shapes/pad.js').PadState} PadState */
 /** @typedef {{x: number, y: number}} Point */
-/** @typedef {{before: Map<PadShape, PadState>, copies: Map<PadShape, PadShape>, originals: Map<PadShape, PadShape>, pads: PadShape[]}} PadPropertyPreview */
+/** @typedef {{before: Map<PadShape, PadState>, copies: Map<PadShape, PadShape>, originals: Map<PadShape, PadShape>, pads: PadShape[], tracks?: import('../../shapes/track.js').Track[]}} PadPropertyPreview */
 /** @typedef {{original: PadShape, pad: PadShape, start: Point, rotation: number, pads?: PadShape[]}} PadRotationPreview */
 /** @typedef {{pad: PadShape, before: PadState, after: PadState}} PadChange */
 
@@ -68,6 +69,7 @@ export function beginPadPropertyPreview(app, pads) {
     if (pads.some(pad => !available.has(pad))) throw new Error('Cannot edit a missing pad.');
     const before = new Map(pads.map(pad => [pad, pad.captureState()]));
     const copies = new Map(pads.map(pad => [pad, Object.assign(new Pad({ id: pad.id }), before.get(pad))]));
+    /** @type {PadPropertyPreview} */
     const preview = {
         before, copies, originals: new Map([...copies].map(([pad, copy]) => [copy, pad])),
         pads: app.pcbDocument.pads.map(pad => copies.get(pad) || pad),
@@ -229,8 +231,11 @@ export class ModifyPadCommand extends ModelModifyPadCommand {
     }
     /** @param {Partial<PadState>} state */
     _apply(state) {
+        const moved = (state.x !== undefined && state.x !== this.pad.x)
+            || (state.y !== undefined && state.y !== this.pad.y);
         super._apply(state);
         refresh(this.app, this.pad);
+        if (moved) reconcileRatsnest(this.app);
     }
 }
 

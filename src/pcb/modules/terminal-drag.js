@@ -102,18 +102,7 @@ function startTerminalDrag(app, via, worldPos, kind) {
     if (getVertexDrag(app)) finishVertexDrag(app);
     getPropertyEditor(app, 'track')?.commit();
     const layers = kind === 'pad' ? padLayers(/** @type {Pad} */ (via)) : ['top-copper', 'bottom-copper'];
-    // Find every Track node at the via's current (x, y). Track endpoints
-    // and layer-change nodes commonly sit exactly on a via.
-    const EPS = 1e-4;
-    const attached = []; // [{track, nodeId, startX, startY}]
-    for (const t of app.tracks || []) {
-        for (const [nid, n] of t.nodes) {
-            if (Math.abs(n.x - via.x) < EPS && Math.abs(n.y - via.y) < EPS) {
-                if (!/** @type {Array<{edgeId:string, otherNode:string}>} */ (t.incidentEdges(nid)).some((edge) => layers.includes(t.getEdgeLayer(edge.edgeId)))) continue;
-                attached.push({ track: t, nodeId: nid, startX: n.x, startY: n.y });
-            }
-        }
-    }
+    const attached = collectTerminalTrackNodes(app, via, layers);
     setPcbInteraction(app, '_viaDrag', {
         via,
         original: via,
@@ -130,6 +119,23 @@ function startTerminalDrag(app, via, worldPos, kind) {
     });
     app.viewport?.setCrosshair({ x: via.x, y: via.y });
     return true;
+}
+
+/** @param {PcbEditor} app @param {Via|Pad} via @param {string[]} layers @returns {TerminalAttachedNode[]} */
+export function collectTerminalTrackNodes(app, via, layers) {
+    // Find every Track node at the via's current (x, y). Track endpoints
+    // and layer-change nodes commonly sit exactly on a via.
+    const EPS = 1e-4;
+    const attached = []; // [{track, nodeId, startX, startY}]
+    for (const t of app.tracks || []) {
+        for (const [nid, n] of t.nodes) {
+            if (Math.abs(n.x - via.x) < EPS && Math.abs(n.y - via.y) < EPS) {
+                if (!/** @type {Array<{edgeId:string, otherNode:string}>} */ (t.incidentEdges(nid)).some((edge) => layers.includes(t.getEdgeLayer(edge.edgeId)))) continue;
+                attached.push({ track: t, nodeId: nid, startX: n.x, startY: n.y });
+            }
+        }
+    }
+    return attached;
 }
 
 /** @param {PcbEditor} app @param {TerminalDrag} drag */

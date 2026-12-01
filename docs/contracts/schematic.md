@@ -276,7 +276,10 @@ live (sticky wires, attached labels, junction dots, label guides, text
 measurement), so schematic previews and drags edit the authored entities and
 restore them on cancel: anchor and segment drags from their before-states, a move
 drag from a snapshot of the moved selection, its field and label texts and every
-wire taken at its first movement. The cost is that each gesture must restore
+wire taken before movement. Sticky bridge nodes are inserted only on the first
+actual movement, so selecting a connected component does not disturb wires or
+attached labels; a drag returned to its starting position restores the snapshot.
+The cost is that each gesture must restore
 everything it touched; `tests/browser/schematic-cancel-isolation.mjs` cancels every
 gesture by Escape, tool switch and Undo and checks the model and history are
 unchanged, the counterpart of the PCB preview-isolation tests. Snapshots cannot

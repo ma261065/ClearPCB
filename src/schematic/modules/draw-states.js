@@ -51,7 +51,7 @@ import { getSchematicTextEdit } from './text-edit.js';
 import { isPastingClipboard } from './clipboard.js';
 import { isSchematicDrawingActive } from './drawing.js';
 import { getSchematicInteraction, setSchematicInteraction } from './schematic-interactions.js';
-import { applyWireSegmentLabelMovement, applyWireSegmentNodeMovement, beginBoxSelectSession, beginSelectionMove, canQueueMidpointAnchorDrag, collectMovingComponentIds, collectWireSegmentDragGuides, draggedTextForCrosshair, getDragTJunctionWireSet, getMoveDragSnappedTarget, getReusablePoint, handleDragEnd, mergeAnchorTJunctionGuides, movableSelection, promotePendingAnchorDragSession, propagateMovedWireJunctions, propagateWireSegmentLinkedMovement, queuePendingAnchorDrag, resolveMoveDragTarget, syncAnchorDragLinkedNodes, tryBeginWireSegmentDrag } from './drag-gestures.js';
+import { applyWireSegmentLabelMovement, applyWireSegmentNodeMovement, beginBoxSelectSession, beginSelectionMove, bridgeStickyPinNodes, canQueueMidpointAnchorDrag, collectMovingComponentIds, collectWireSegmentDragGuides, draggedTextForCrosshair, getDragTJunctionWireSet, getMoveDragSnappedTarget, getReusablePoint, handleDragEnd, mergeAnchorTJunctionGuides, movableSelection, promotePendingAnchorDragSession, propagateMovedWireJunctions, propagateWireSegmentLinkedMovement, queuePendingAnchorDrag, resolveMoveDragTarget, syncAnchorDragLinkedNodes, tryBeginWireSegmentDrag } from './drag-gestures.js';
 import { resolveDraggingComponentSnap, resolveNetLabelDragSnap, resolvePlacingComponentSnap } from './component-snap.js';
 import { isComponentItem, isNetItem, isTextItem, isWireItem, isPolylineItem, isGraphItem as isGraphShape } from '../../core/schematic-items.js';
 import { DirectPinJunction, directPinJunctionAt } from './direct-pin-junction.js';
@@ -1035,6 +1035,7 @@ export const moveDragState = {
         const dy = snappedTarget.y - getSchematicDrag(app).lastSnapped.y;
 
         if (dx !== 0 || dy !== 0) {
+            if (!getDidSchematicDrag(app)) bridgeStickyPinNodes(app, movingCompIds);
             setDidSchematicDrag(app, true);
             getSchematicDrag(app).restoreStates ??= captureMoveDragStates(app, sel);
             getSchematicDrag(app).totalDx += dx;

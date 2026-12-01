@@ -14,6 +14,7 @@ import { setPropertyEditor } from './property-editors.js';
 import { isEditorActive } from './pcb-editor-api.js';
 import { refreshTrackSelectionHalo } from './copper-halos.js';
 import { deleteSelectedTrack } from './track-select.js';
+import { beginPositionTracks, updatePositionTracks, renderPositionTracks, positionTrackCommands, restorePositionTracks, terminalCentre } from './terminal-property-position.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../shared/ui/property-fields.js').PropertyField} PropertyField */
 /** @typedef {import('../../shared/ui/property-fields.js').PropertyPanel} PropertyPanel */
@@ -87,8 +88,10 @@ export function showViaProperties(app, via) {
     const vias = /** @type {Via[]} */ (selectedVias.includes(via) && selectedVias.length ? selectedVias : [via]);
     /** @type {ViaPropertyPreview|null} */
     let preview = null;
-    /** @type {ViaNumberKey|null} */
+    /** @type {ViaNumberKey|'x'|'y'|null} */
     let activeProperty = null;
+    /** @type {{tracks:ReturnType<typeof beginPositionTracks>, centre:{x:number,y:number}, dx:number, dy:number}|null} */
+    let position = null;
     let disposed = false;
     /** @param {Via} target */
     const shown = target => preview?.copies.get(target) || target;
@@ -107,6 +110,7 @@ export function showViaProperties(app, via) {
         renderFrame = requestAnimationFrame(() => {
             renderFrame = null;
             for (const target of preview?.copies.values() || []) renderVia(target, /** @param {string} id */ (id) => app.getLayerGroup(id));
+            if (position) renderPositionTracks(app, position.tracks);
             // renderVia replaces the circles that the existing selection halo
             // was painted above, so rebuild that overlay after the redraw.
             refreshTrackSelectionHalo(app);
@@ -120,16 +124,22 @@ export function showViaProperties(app, via) {
     /** @param {boolean} commit */
     const finish = commit => {
         if (!preview) return;
+        const move = position;
+        position = null;
         preview = null;
         noteEditSettled(app);
         activeProperty = null;
         cancelLiveRender();
+        if (move) restorePositionTracks(app, move.tracks);
         let committed = false;
         try {
             finishViaPropertyPreview(app, commit ? /** @param {ViaPropertyChange[]} changes */ changes => {
-                app.history.execute(changes.length === 1
+                /** @type {HistoryCommand[]} */
+                const commands = [changes.length === 1
                     ? new ModifyViaCommand(app, changes[0].via, changes[0].before, changes[0].after)
-                    : new ModifyViasCommand(app, changes));
+                    : new ModifyViasCommand(app, changes)];
+                if (move) commands.push(...positionTrackCommands(app, move.tracks, move.dx, move.dy));
+                app.history.execute(commands.length === 1 ? commands[0] : new CompoundCommand(commands));
             } : undefined);
             committed = commit;
         } finally {
@@ -199,6 +209,39 @@ export function showViaProperties(app, via) {
             cancel: () => { const active = preview !== null; binding.cancel(); return active; },
         };
     };
+    /** @returns {PropertyField[]} */
+    const positionFields = () => {
+        const centre = terminalCentre(vias.map(shown));
+        return /** @type {Array<'x'|'y'>} */ (['x', 'y']).map(axis => ({
+            key: axis, id: `pcbPropVia${axis.toUpperCase()}`, type: 'number',
+            label: `${axis.toUpperCase()} (mm)`, value: axis === 'y' ? -centre.y || 0 : centre.x,
+            step: app.viewport?.gridSize || 0.1, disabled: !editable(),
+            preview: value => {
+                if (!editable() || !Number.isFinite(value)) return;
+                if (preview && activeProperty !== axis) binding.commit();
+                const current = terminalCentre(vias.map(shown));
+                const next = axis === 'y' ? -value : value;
+                if (current[axis] === next) return;
+                preview ??= beginViaPropertyPreview(app, vias);
+                position ??= { tracks: beginPositionTracks(app, vias, 'via'),
+                    centre: terminalCentre(vias), dx: 0, dy: 0 };
+                preview.tracks = position.tracks.tracks;
+                activeProperty = axis;
+                if (axis === 'x') position.dx = next - position.centre.x;
+                else position.dy = next - position.centre.y;
+                for (const [target, copy] of preview.copies) {
+                    const before = /** @type {ReturnType<Via['captureState']>} */ (preview.before.get(target));
+                    copy.x = before.x + position.dx;
+                    copy.y = before.y + position.dy;
+                }
+                updatePositionTracks(position.tracks, position.dx, position.dy);
+                reRender();
+                refresh();
+            },
+            commit: () => binding.commit(),
+            cancel: () => { const active = preview !== null; binding.cancel(); return active; },
+        }));
+    };
     /** @param {string} value */
     const applyNet = value => {
         if (!editable()) {
@@ -227,6 +270,7 @@ export function showViaProperties(app, via) {
                 { key: 'net', id: 'pcbPropViaNet', type: 'net', label: 'Net',
                     value: shown(via).net || '', mixed: mixed('net'), disabled: readOnly, nets: app.netNames(),
                     commit: applyNet },
+                ...positionFields(),
                 numberField('diameter', 'pcbPropViaDia', 'Diameter (mm)'),
                 numberField('drill', 'pcbPropViaDrill', 'Drill (mm)'),
             ]).map(field => field.key === 'locked' ? field : { ...field, disabled: field.disabled || readOnly }),

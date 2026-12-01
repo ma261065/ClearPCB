@@ -15,6 +15,7 @@ import { prepareFabricationSnapshot } from '../../src/pcb/modules/fabrication-sn
 import { loadPcb } from '../../src/pcb/modules/project-state.js';
 import { PCB_LAYERS, notifyLayerVisibilityChanged, notifyLayerLockChanged } from '../../src/pcb/modules/layers.js';
 import { getPropertyEditor } from '../../src/pcb/modules/property-editors.js';
+import { createPcbHistory } from '../../src/pcb/modules/object-locks.js';
 import { renderPropertyFields } from '../../src/shared/ui/property-fields.js';
 import { flushSettledChanges } from '../../src/shared/ui/settled-input.js';
 import { getViaDrag } from '../../src/pcb/modules/terminal-drag.js';
@@ -486,6 +487,85 @@ for (const moves of [1, 2, 5]) for (const commit of [false, true]) {
         app.history.redo();
         assert.deepEqual(model.captureGeometry(), after);
     } else assert.deepEqual(model.captureGeometry(), before);
+    cases++;
+}
+
+for (const count of [1, 4]) for (const [axis, value] of [['X', -19], ['Y', 12]]) {
+    for (const commit of [false, true]) {
+        const { app, model, vias, attached, input } = fixture(count);
+        const original = model.captureGeometry();
+        const before = vias.map(via => ({ x: via.x, y: via.y }));
+        const field = input(axis);
+        const centre = axis === 'X' ? (vias[0].x + vias.at(-1).x) / 2 : vias[0].y;
+        const delta = (axis === 'Y' ? -value : value) - centre;
+        field.emit('input', value);
+        flushFrames();
+        assert.deepEqual(model.captureGeometry(), original, 'Position preview does not mutate authored vias or tracks');
+        const node = [...app.tracks[0].nodes.values()][0];
+        assert.equal(node[axis.toLowerCase()], before[0][axis.toLowerCase()] + delta,
+            'The attached track follows the preview');
+        assert.equal(app.tracks[0].id, attached.id);
+        if (commit) {
+            field.emit('change');
+            flushSettledChanges();
+            assert.equal(app.history.undoStack.length, 1);
+            for (let i = 0; i < count; i++) {
+                assert.equal(vias[i][axis.toLowerCase()], before[i][axis.toLowerCase()] + delta);
+            }
+            assert.equal([...attached.nodes.values()][0][axis.toLowerCase()], before[0][axis.toLowerCase()] + delta);
+            const after = model.captureGeometry();
+            app.history.undo();
+            assert.deepEqual(model.captureGeometry(), original);
+            app.history.redo();
+            assert.deepEqual(model.captureGeometry(), after);
+        } else {
+            field.emit('keydown', field.value, { key: 'Escape' });
+            assert.deepEqual(model.captureGeometry(), original);
+            assert.equal(app.tracks[0], attached);
+            assert.equal(app.history.undoStack.length, 0);
+        }
+        cases++;
+    }
+}
+
+{
+    const { app, model, attached, input } = fixture();
+    attached.locked = true;
+    app.history = createPcbHistory(app);
+    const before = model.captureGeometry();
+    const field = input('X');
+    field.emit('input', -19);
+    assert.throws(() => { field.emit('change'); flushSettledChanges(); }, /track is locked/i);
+    assert.deepEqual(model.captureGeometry(), before);
+    assert.equal(app.tracks[0], attached);
+    assert.equal(getViaPropertyPreview(app), undefined);
+    cases++;
+}
+
+for (const finish of ['no-op', 'invalid', 'panel', 'failure', 'missing-track']) {
+    const { app, model, vias, attached, input } = fixture();
+    const before = model.captureGeometry(), redo = { execute() {}, undo() {} };
+    app.history.redoStack.push(redo);
+    const field = input('X');
+    field.emit('input', -19);
+    flushFrames();
+    if (finish === 'no-op') field.emit('input', vias[0].x);
+    if (finish === 'invalid') field.emit('input', '');
+    if (finish === 'panel') app.clearProperties();
+    else {
+        if (finish === 'failure') app.history.execute = () => { throw new Error('test failure'); };
+        if (finish === 'missing-track') model.tracks.splice(model.tracks.indexOf(attached), 1);
+        const complete = () => { field.emit('change'); flushSettledChanges(); };
+        if (finish === 'failure') assert.throws(complete, /test failure/);
+        else if (finish === 'missing-track') assert.throws(complete, /missing attached track node/);
+        else complete();
+    }
+    if (finish === 'missing-track') model.tracks.push(attached);
+    assert.deepEqual(model.captureGeometry(), before, finish);
+    assert.equal(app.tracks[0], attached);
+    assert.equal(getViaPropertyPreview(app), undefined);
+    assert.equal(app.history.undoStack.length, 0);
+    assert.equal(app.history.redoStack[0], redo);
     cases++;
 }
 

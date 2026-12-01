@@ -107,13 +107,27 @@ for (const delta of [{ x: 0.3, y: 0 }, { x: 2, y: 0 }, { x: 0, y: 0.3 }, { x: 2,
     const { app, wire } = fixture();
     const authored = wire.captureState();
     beginSelectionMove(app, { x: 0, y: 0 }, { x: 0, y: 0 });
-    assert.notDeepEqual(wire.captureState(), authored, 'Drag setup may insert temporary bridge topology');
+    assert.deepEqual(wire.captureState(), authored, 'Selecting does not insert temporary bridge topology');
+    moveDragState.mousemove(app, {}, { worldPos: { x: 4, y: 3 } });
+    assert.notDeepEqual(wire.captureState(), authored, 'Movement starts the wire preview');
     cancelDragGesture(app);
     assert.deepEqual(wire.captureState(), authored, 'Cancelling restores exact pre-bridge wire topology');
 
     beginSelectionMove(app, { x: 0, y: 0 }, { x: 0, y: 0 });
     handleDragEnd(app);
     assert.deepEqual(wire.captureState(), authored, 'A click without movement does not retain bridge topology');
+}
+
+{
+    const { app, component, wire } = fixture();
+    const authored = wire.captureState();
+    beginSelectionMove(app, { x: 0, y: 0 }, { x: 0, y: 0 });
+    moveDragState.mousemove(app, {}, { worldPos: { x: 4, y: 3 } });
+    moveDragState.mousemove(app, {}, { worldPos: { x: 0, y: 0 } });
+    handleDragEnd(app);
+    assert.deepEqual({ x: component.x, y: component.y }, { x: 0, y: 0 });
+    assert.deepEqual(wire.captureState(), authored, 'Returning to the start restores temporary bridges');
+    assert.equal(app.history.undoStack.length, 0);
 }
 
 {

@@ -472,7 +472,7 @@ and rotation handle at the preview pose. Settling commits the changed position
 and/or angle as one history operation; Escape and panel disposal restore the
 complete starting pose.
 
-Live numeric pad properties (size, ratio, drill and rotation) use a separate
+Live numeric pad properties (position, size, ratio, drill and rotation) use a separate
 fixed-selection projection in `pad-commands.js`. The first changed value copies
 the selected pads and their collection once; later inputs reuse those copies
 and retain animation-frame-coalesced SVG rendering. Identical values do not
@@ -495,7 +495,7 @@ collection precedence is terminal movement, rotation handle, numeric properties,
 then canonical state; starting a pad move or rotation commits pending numeric
 properties first.
 
-Via diameter/drill properties use the corresponding fixed-selection projection
+Via position, diameter and drill properties use the corresponding fixed-selection projection
 in `track-commands.js`, exposed through `PCBApp.vias` after movement previews.
 First-change snapshots use current authored values, so edits after undo/redo do
 not depend on values from panel opening. Copies and collection identity are reused,
@@ -513,6 +513,12 @@ preview mapping is still available. Repeated pointer updates over an attached
 track node therefore retain the same valid command target when the preview ends.
 Panel replacement, Escape, deactivation, loading, locks and visibility changes
 clean up previews and queued frames, and save/export readiness includes them.
+Pad and via X/Y fields use PCB world coordinates in millimetres, with Y increasing
+upward in the panel. For multiple selected pads or vias, the fields move the
+centre of their combined bounds without changing their relative positions.
+Position previews also project attached, layer-compatible track nodes using the
+same attachment rule as terminal dragging. The terminal and nodes commit as one
+undoable operation; locked tracks refuse the move.
 
 Direct track numeric properties use a single-track projection in
 `track-commands.js`: whole-track/selected-edge width, whole-track/node corner
