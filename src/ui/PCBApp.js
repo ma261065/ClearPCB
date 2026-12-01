@@ -520,7 +520,7 @@ export default class PCBApp {
         return serializeGridSettings(this.viewport);
     }
 
-    /** @param {'new'|'open'|'import'} reason */
+    /** @param {'new'|'open'|'import'|'close'} reason */
     onDocumentReplaced(reason) {
         this.setActiveRibbonTab?.('pcb-home');
         if (reason === 'new' && isEditorActive(this) && !boardOutlineDrawn(this)) {

@@ -46,6 +46,7 @@ export class AppBootstrap {
 
         /** The neutral owner of the single project document. */
         this.project = new this._services.ProjectDocument();
+        this.project.onCloseWithoutSaving = () => this._showStartupSplash();
         this.project.onLoadingChange = (loading) => {
             if (loading) this._cancelPcbPreload();
             this._setTabsLoading(loading);
@@ -109,29 +110,36 @@ export class AppBootstrap {
     }
 
     async _initializeStartupSplash() {
-        if (!this.startupSplash || !this._isProjectBlank()) {
-            this._hideStartupSplash();
-            return;
-        }
-
+        if (!this.startupSplash) return;
         this.startupOpen?.addEventListener('click', async () => {
-            await this.project.open();
-            if (!this._isProjectBlank()) this._hideStartupSplash();
+            if (await this.project.open()) this._hideStartupSplash();
         });
-        this.startupContinue?.addEventListener('click', () => this._hideStartupSplash());
+        this.startupContinue?.addEventListener('click', () => this._continueFromStartupSplash());
         this.startupSplash.addEventListener('keydown', event => this._trapStartupSplashFocus(event));
 
+        if (this._isProjectBlank()) await this._showStartupSplash();
+        else this._hideStartupSplash();
+    }
+
+    async _showStartupSplash() {
+        if (!this.startupSplash) return;
         await renderRecentFiles({
             container: this.startupRecents,
             getFileManager: () => this.project.fileManager,
             openRecent: async (name) => {
-                await this.project.openRecent(name);
-                if (!this._isProjectBlank()) this._hideStartupSplash();
+                if (await this.project.openRecent(name)) this._hideStartupSplash();
             },
         });
         this.startupSplash.hidden = false;
-        ModalManager.push('startup-splash', () => this._hideStartupSplash());
+        ModalManager.push('startup-splash', () => this._continueFromStartupSplash());
         this.startupOpen?.focus();
+    }
+
+    _continueFromStartupSplash() {
+        this._hideStartupSplash();
+        if (this.pcbApp && isEditorActive(this.pcbApp) && !this.pcbApp.isBoardOutlineDrawn()) {
+            this.pcbApp.onDocumentReplaced('new');
+        }
     }
 
     _hideStartupSplash() {

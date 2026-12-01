@@ -20,6 +20,7 @@
  *   Move the snapped-cursor crosshair.
  * @property {(message: string, options?: object) => Promise<void>} alert
  * @property {(message: string, options?: object) => Promise<boolean>} confirm
+ * @property {(message: string) => Promise<'save'|'discard'|'cancel'>} confirmSaveChanges
  *   Modal dialogs; File actions use them on the UI host too.
  * @property {() => void} cancelDrawing
  * @property {() => void} cancelWireDrawing
@@ -62,7 +63,7 @@
 
 /** Service names, checked against SchematicApp by test-schematic-editor-api. */
 export const SCHEMATIC_EDITOR_SERVICES = Object.freeze([
-    'updatePropertiesPanel', 'showCrosshair', 'hideCrosshair', 'updateCrosshair', 'alert', 'confirm',
+    'updatePropertiesPanel', 'showCrosshair', 'hideCrosshair', 'updateCrosshair', 'alert', 'confirm', 'confirmSaveChanges',
     'cancelDrawing', 'cancelWireDrawing', 'cancelComponentPlacement', 'cancelPaste',
     'startTextEdit', 'endTextEdit', 'handleTextEditKey', 'updateTextEditOverlay', 'setTextEditCaretFromScreen',
     'setToolCursor', 'selectTool', 'updateToolOptions', 'updateShapePanelOptions', 'copySelection',

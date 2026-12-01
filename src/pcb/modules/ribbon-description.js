@@ -247,7 +247,7 @@ export function createPcbRibbonDescription(app) {
                                 onOpen: (event) => void renderRecentFiles({
                                     container: event.menu,
                                     getFileManager: () => project()?.fileManager,
-                                    openRecent: name => project()?.openRecent(name),
+                                    openRecent: async name => { await project()?.openRecent(name); },
                                 }),
                             },
                             {
@@ -259,6 +259,7 @@ export function createPcbRibbonDescription(app) {
                             },
                             B('pcbRibbonSave', '💾 Save', 'Save (Ctrl+S)', { run: () => savePcbProject(app) }),
                             B('pcbRibbonSaveAs', '💾 Save As', 'Save As (Ctrl+Alt+S)', { run: () => savePcbProject(app, true) }),
+                            B('pcbRibbonClose', '✕ Close', 'Close the current file', { run: () => project()?.close() }),
                             B('pcbRibbonExportPdf', '🧾 Export PDF', 'Export PDF (Ctrl+Shift+P)', { run: () => app.savePdf() }),
                             B('pcbRibbonPrint', '🖨️ Print', 'Print (Ctrl+P)', { run: () => app.print() }),
                             { kind: 'button', attrs: { 'data-mcp-session': true }, title: 'Connect an AI through MCP', content: '🔌 AI Mode' },

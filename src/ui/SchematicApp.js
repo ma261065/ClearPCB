@@ -38,7 +38,7 @@ import { adaptShortcutsInDOM } from '../schematic/modules/platform-keys.js';
 import { setupCallbacks } from '../schematic/modules/callbacks.js';
 import { getOverlapHitCount } from '../schematic/modules/callbacks.js';
 import { updateUndoRedoButtons, flashAutoSaveIndicator } from '../schematic/modules/ui-utils.js';
-import { showAlert, showConfirm, showPrompt } from '../shared/ui/modal.js';
+import { showAlert, showConfirm, showPrompt, showSaveChanges } from '../shared/ui/modal.js';
 import {
     startTextEdit,
     endTextEdit,
@@ -113,6 +113,7 @@ export default class SchematicApp {
             isUiHost: true,
             lifecycle: {
                 new: () => FileTools.newFile(this),
+                close: () => FileTools.closeFile(this),
                 open: () => FileTools.openFile(this),
                 openRecent: (name) => FileTools.openRecentFile(this, name),
                 save: () => FileTools.saveFile(this),
@@ -780,6 +781,11 @@ export default class SchematicApp {
         return await showConfirm(message, options);
     }
 
+    /** @param {string} message */
+    async confirmSaveChanges(message) {
+        return showSaveChanges(message);
+    }
+
     /**
      * @param {string} message
      * @param {object} [options]
@@ -1035,6 +1041,11 @@ export default class SchematicApp {
         await FileTools.newFile(this);
     }
     
+    async closeFile() {
+        if (this.project) return await this.project.close();
+        await FileTools.closeFile(this);
+    }
+
     /**
      * Saves the document; shows toast on success.
      * @returns {Promise<*>} The save result.
@@ -1083,7 +1094,7 @@ export default class SchematicApp {
      * @returns {Promise<void>}
      */
     async openFile() {
-        if (this.project) return await this.project.open();
+        if (this.project) { await this.project.open(); return; }
         await FileTools.openFile(this);
     }
 
@@ -1093,7 +1104,7 @@ export default class SchematicApp {
      * @returns {Promise<void>}
      */
     async openRecentFile(name) {
-        if (this.project) return await this.project.openRecent(name);
+        if (this.project) { await this.project.openRecent(name); return; }
         await FileTools.openRecentFile(this, name);
     }
 

@@ -54,7 +54,7 @@ function validatePcbPadBonds(schematicPrepared, pcbPrepared, pcbData) {
  *   onProjectChanged?: () => void,
  *   onComponentReferenceChanged?: (id: string) => void,
  *   onSchematicChanged?: () => void,
- *   onDocumentReplaced?: (reason: 'new'|'open'|'import') => void,
+ *   onDocumentReplaced?: (reason: 'new'|'open'|'import'|'close') => void,
  *   getViewSettings?: () => object|undefined,
  *   loadSection?: Function,
  *   prepareSection?: Function,
@@ -110,6 +110,8 @@ export class ProjectDocument {
         this._lifecycle = {};
         /** @type {((loading: boolean) => void|Promise<void>)|null} */
         this.onLoadingChange = null;
+        /** @type {(() => void|Promise<void>)|null} */
+        this.onCloseWithoutSaving = null;
     }
 
     /**
@@ -245,7 +247,7 @@ export class ProjectDocument {
     /**
      * Notify views only after replacement and file-identity updates succeed.
      * Each editor owns its own tabs and any new-document setup UI.
-     * @param {'new'|'open'|'import'} reason
+     * @param {'new'|'open'|'import'|'close'} reason
      */
     notifyDocumentReplaced(reason) {
         for (const view of this.views.values()) {
@@ -356,7 +358,7 @@ export class ProjectDocument {
     }
 
     /** Clear views or their headless models before adopting a new file identity. */
-    async reset() {
+    async reset({ autosave = true } = {}) {
         if (this.fileManager.saving || this.fileManager.loading) {
             throw new Error('A file operation is already in progress.');
         }
@@ -367,7 +369,7 @@ export class ProjectDocument {
             await this.pcb?.clearSection?.();
             if (!this.pcb) this.pcbDocument.clear();
             // FileManager's JS default parameter infers empty-array literals; the serialized project is the same runtime shape.
-            this.fileManager.newDocument(this.serialize());
+            this.fileManager.newDocument(this.serialize(), { autosave });
         } finally {
             this.fileManager.loading = false;
         }
@@ -394,10 +396,12 @@ export class ProjectDocument {
 
     /** Create a new blank document (prompts if unsaved). @returns {Promise<void>} */
     async newDocument() { flushSettledChanges(); await this._lifecycle.new?.(); }
-    /** Open a document from disk (prompts if unsaved). @returns {Promise<void>} */
-    async open() { flushSettledChanges(); await this._lifecycle.open?.(); }
-    /** Re-open a file from the recents list (prompts if unsaved). @param {string} name @returns {Promise<void>} */
-    async openRecent(name) { flushSettledChanges(); await this._lifecycle.openRecent?.(name); }
+    /** Close the current project (prompts to save if unsaved). @returns {Promise<void>} */
+    async close() { flushSettledChanges(); await this._lifecycle.close?.(); }
+    /** Open a document from disk (prompts if unsaved). @returns {Promise<boolean>} */
+    async open() { flushSettledChanges(); return await this._lifecycle.open?.() === true; }
+    /** Re-open a file from the recents list (prompts if unsaved). @param {string} name @returns {Promise<boolean>} */
+    async openRecent(name) { flushSettledChanges(); return await this._lifecycle.openRecent?.(name) === true; }
     /** Save the document, prompting for a location if needed. @returns {Promise<*>} */
     async save() { flushSettledChanges(); return this._lifecycle.save?.(); }
     /** Save the document to a new location. @returns {Promise<*>} */

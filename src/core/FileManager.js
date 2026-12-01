@@ -1176,17 +1176,22 @@ export class FileManager {
     // ==================== New Document ====================
     
     /**
-     * Adopt a new file identity and save the supplied cleared document for recovery.
+     * Adopt a new file identity, optionally saving the cleared document for recovery.
      * @param {ProjectData} [data]
+     * @param {{autosave?: boolean}} [options]
      */
-    newDocument(data = /** @type {ProjectData} */ ({ version: '1.0', type: 'clearpcb-project', schematic: { shapes: [], components: [] } })) {
+    newDocument(data = /** @type {ProjectData} */ ({ version: '1.0', type: 'clearpcb-project', schematic: { shapes: [], components: [] } }), { autosave = true } = {}) {
         this.touch();
         this.fileHandle = null;
         this.setFileName('untitled.cpcb');
         this.setFilePath(null);
         this.setDirty(false);
-        // Immediately autosave the new document
-        this.autoSaveToStorage(data);
+        if (autosave) this.autoSaveToStorage(data);
+        else {
+            this._lastAutoSave = null;
+            this.autoSaveSize = null;
+            this.onAutoSaveChanged?.(null);
+        }
         return data;
     }
 }

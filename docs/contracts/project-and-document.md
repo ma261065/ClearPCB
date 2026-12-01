@@ -7,7 +7,7 @@ notification, autosave, snapshot readiness, serialization and loading.
 ## Document Lifecycle, Autosave and Readiness
 
 `ProjectDocument` dispatches successful file-action completion through registered
-views' `onDocumentReplaced(reason)` hooks (`new`, `open`, or `import`). Each editor
+views' `onDocumentReplaced(reason)` hooks (`new`, `open`, `import`, or `close`). Each editor
 owns its own Home-tab navigation; the PCB view also owns new-board setup timing
 and disposal of its dimensions dialog. Completion is not emitted for cancelled
 or failed file actions. The UI host confirms New; `ProjectDocument.reset()` clears
@@ -62,6 +62,11 @@ covers these.
 Successful Open and Open Recent clean up only the opened file's recovery
 snapshot; Import preserves other recovery entries. Unrelated project backups
 are never purged as a side effect of adopting another document.
+Close is available from either File menu. It offers Save, Don't Save, and Cancel
+for a dirty project; a cancelled, failed, or stale save leaves the project open.
+Closing clears both editors and only the closed file's recovery snapshot, without
+creating an autosave for the resulting empty untitled document. Choosing Don't Save
+then returns to the welcome screen.
 
 Restored file handles can leave Edge's write-permission query pending indefinitely.
 Save bounds this query to five seconds, releases the operation guard on timeout,

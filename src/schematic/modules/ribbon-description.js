@@ -215,6 +215,7 @@ export function createSchematicRibbonDescription(app) {
                             },
                             B('ribbonSave', '💾 Save', 'Save (Ctrl+S)', { run: async () => { if ((await app.saveFile())?.success) app.showSaveToast('Saved'); } }),
                             B('ribbonSaveAs', '💾 Save As', 'Save As (Ctrl+Alt+S)', { run: async () => { if ((await app.saveFileAs())?.success) app.showSaveToast('Saved'); } }),
+                            B('ribbonClose', '✕ Close', 'Close the current file', { run: () => app.closeFile() }),
                             B('ribbonExportPdf', '🧾 Export PDF', 'Export PDF (Ctrl+Shift+P)', { run: () => app.savePdf() }),
                             B('ribbonPrint', '🖨️ Print', 'Print (Ctrl+P)', { run: () => app.print() }),
                             { kind: 'button', attrs: { 'data-mcp-session': true }, title: 'Connect an AI through MCP', content: '🔌 AI Mode' },

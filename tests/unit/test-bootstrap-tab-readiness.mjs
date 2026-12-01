@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { isEditorActive, setEditorActive, setEditorStale } from '../../src/pcb/modules/pcb-editor-api.js';
-import { installFakeDom } from './helpers/fake-dom.mjs';
+import { fakeElement, installFakeDom } from './helpers/fake-dom.mjs';
 
 const document = installFakeDom();
 globalThis.MutationObserver = class { observe() {} };
@@ -175,6 +175,25 @@ function fixture() {
     test.bootstrap.pcbApp.tracks.length = 0;
     test.bootstrap.schematicApp.components.push({});
     assert.equal(test.bootstrap._isProjectBlank(), false, 'schematic content suppresses the splash');
+}
+
+{
+    const test = fixture();
+    test.bootstrap.startupSplash = fakeElement();
+    test.bootstrap.startupSplash.hidden = true;
+    test.bootstrap.startupContinue = fakeElement('button');
+    test.bootstrap.startupOpen = fakeElement('button');
+    test.bootstrap._isProjectBlank = () => false;
+    await test.bootstrap._initializeStartupSplash();
+    assert.equal(test.bootstrap.startupSplash.hidden, true, 'A nonblank startup skips the splash');
+    for (let i = 0; i < 2; i++) {
+        await test.bootstrap.project.onCloseWithoutSaving();
+        assert.equal(test.bootstrap.startupSplash.hidden, false);
+        assert.equal(ModalManager.top().id, 'startup-splash');
+        test.bootstrap.startupContinue.click();
+        assert.equal(test.bootstrap.startupSplash.hidden, true, 'New Blank Design remains bound after nonblank startup');
+        assert.equal(ModalManager.top(), null);
+    }
 }
 
 {
