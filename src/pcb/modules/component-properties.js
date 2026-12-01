@@ -3,6 +3,7 @@ import { isLayerVisible } from './layers.js';
 import { isRefTextLocked } from './ref-text-selection.js';
 import { hasAny3DModel } from '../../components/model3d-source.js';
 import { textSymbolPickerField } from '../../shared/ui/text-symbol-autoreplace.js';
+import { formatPreciseNumberInputValue } from '../../core/number-inputs.js';
 
 /**
  * @typedef {import('../../core/pcb-placement-geometry.js').Placement} Placement
@@ -237,12 +238,12 @@ export class ComponentProperties {
                             refresh();
                         } },
                     { key: 'x', id: 'pcbPropCompX', type: 'number', label: 'X (mm)', value: live.x,
-                        step: this.capabilities.gridStep() || 0.1, disabled: locked,
+                        step: this.capabilities.gridStep() || 0.1, disabled: locked, numberFormat: 'precise', format: formatPreciseNumberInputValue,
                         preview: value => { previewAxis('x', value); },
                         commit: value => commitAxis('x', value), cancel: cancelMove },
                     // Board Y grows downward; the field shows Y-up like the status bar.
                     { key: 'y', id: 'pcbPropCompY', type: 'number', label: 'Y (mm)', value: -live.y || 0,
-                        step: this.capabilities.gridStep() || 0.1, disabled: locked,
+                        step: this.capabilities.gridStep() || 0.1, disabled: locked, numberFormat: 'precise', format: formatPreciseNumberInputValue,
                         preview: value => { previewAxis('y', -value); },
                         commit: value => commitAxis('y', -value), cancel: cancelMove },
                     { key: 'rotation', id: 'pcbPropCompRot', type: 'number', label: 'Rotation (\u00B0)',

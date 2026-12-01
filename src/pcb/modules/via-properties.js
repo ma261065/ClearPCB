@@ -4,6 +4,7 @@
  */
 import { noteEditSettled } from './refresh-state.js';
 import { pcbSelectionDeleteActions } from './editor-actions.js';
+import { formatPreciseNumberInputValue } from '../../core/number-inputs.js';
 import { renderVia } from './track-render.js';
 import { collectBondedCopper } from './track-connections.js';
 import { CompoundCommand, ModifyTrackCommand, ModifyViaCommand, ModifyViasCommand, canonicalVia, beginViaPropertyPreview, finishViaPropertyPreview } from './track-commands.js';
@@ -204,6 +205,7 @@ export function showViaProperties(app, via) {
             min: isDiameter ? currentLimits.minDiameter : 0.05,
             max: isDiameter ? undefined : currentLimits.maxDrill,
             step: 0.05,
+            ...(isDiameter ? { numberFormat: 'precise', format: formatPreciseNumberInputValue } : {}),
             normalize: /** @param {number} value */ value => isDiameter ? Math.max(value, limits().minDiameter)
                 : Math.min(Math.max(value, 0.05), limits().maxDrill),
             preview: /** @param {number} value */ value => live(key, value),
@@ -217,7 +219,7 @@ export function showViaProperties(app, via) {
         return /** @type {Array<'x'|'y'>} */ (['x', 'y']).map(axis => ({
             key: axis, id: `pcbPropVia${axis.toUpperCase()}`, type: 'number',
             label: `${axis.toUpperCase()} (mm)`, value: axis === 'y' ? -centre.y || 0 : centre.x,
-            step: app.viewport?.gridSize || 0.1, disabled: !editable(),
+            step: app.viewport?.gridSize || 0.1, disabled: !editable(), numberFormat: 'precise', format: formatPreciseNumberInputValue,
             preview: value => {
                 if (!editable() || !Number.isFinite(value)) return;
                 if (preview && activeProperty !== axis) binding.commit();

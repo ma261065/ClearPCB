@@ -4,6 +4,7 @@
  * each applied to the whole selection as one undo step.
  */
 import { TEXT_LAYERS } from '../../core/pcb-text.js';
+import { formatPreciseNumberInputValue } from '../../core/number-inputs.js';
 import { CopperFill } from '../../shapes/copper-fill.js';
 import { Track } from '../../shapes/track.js';
 import { normalizeShapeCopperMode } from '../../shared/pcb/board-shape-geometry.js';
@@ -456,6 +457,10 @@ export function showMultiSelectionProperties(app, entries) {
         } else if (descriptor.type === 'number') {
             const min = Math.max(...group.map(item => /** @type {number} */ (item.min)));
             const max = Math.min(...group.map(item => /** @type {number} */ (item.max)));
+            if (key === 'diameter' && entries.some(entry => entry.kind === 'via')) {
+                field.numberFormat = 'precise';
+                field.format = formatPreciseNumberInputValue;
+            }
             Object.assign(field, { min, max, step: descriptor.step, commit: /** @param {number} value */ value => {
                 if (key === 'rotation') value = ((value % 360) + 360) % 360;
                 commit(key, Math.max(min, Math.min(max, value)));

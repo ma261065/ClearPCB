@@ -3,6 +3,11 @@ export function formatNumberInputValue(value) {
     return value.toFixed(2);
 }
 
+/** @param {number} value */
+export function formatPreciseNumberInputValue(value) {
+    return value.toFixed(4).replace(/(\.\d{2}[1-9]?)0+$/, '$1');
+}
+
 /** Whole degrees shown by `data-number-format="rotation"` inputs. */
 /** @param {number} rotation */
 export function displayRotationDegrees(rotation) {

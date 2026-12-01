@@ -9,6 +9,7 @@
  */
 import { noteEditSettled } from './refresh-state.js';
 import { pcbSelectionDeleteActions } from './editor-actions.js';
+import { formatPreciseNumberInputValue } from '../../core/number-inputs.js';
 import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { pcbToolBlockNotice } from './tool-lifecycle.js';
 import { refreshBoxSelectionHighlights } from './box-select.js';
@@ -229,7 +230,7 @@ export function showPadEditor(app, pad, tool) {
         return /** @type {Array<'x'|'y'>} */ (['x', 'y']).map(axis => ({
             key: axis, id: `pcbPropPad${axis.toUpperCase()}`, type: 'number',
             label: `${axis.toUpperCase()} (mm)`, value: axis === 'y' ? -centre.y || 0 : centre.x,
-            step: app.viewport?.gridSize || 0.1, disabled, hold,
+            step: app.viewport?.gridSize || 0.1, disabled, hold, numberFormat: 'precise', format: formatPreciseNumberInputValue,
             preview: value => {
                 if (!editable() || !Number.isFinite(value)) return;
                 if (preview && activeProperty !== axis) binding.commit();

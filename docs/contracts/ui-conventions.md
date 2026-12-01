@@ -407,6 +407,9 @@ bounds (the combined bounds for a multi-selection, a circle's exact centre).
 Editable location spinners step by the PCB grid and preview the move live, like
 a canvas drag. Directly typed coordinates may fall between grid steps; the grid
 increment constrains the spinner and Arrow keys, not number-field validity.
+Component, pad, via, board-shape, image and outline positions display up to four
+decimal places so fractional grid steps remain usable across successive edits.
+Via diameter also retains this precision when its drill sets a fractional minimum.
 
 Pop-up menus (context menus and the lock icon's unlock menu) come from
 `shared/ui/context-menu.js` in both editors: opened at the pointer, one per id,

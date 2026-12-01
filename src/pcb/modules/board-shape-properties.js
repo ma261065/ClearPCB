@@ -8,7 +8,7 @@
 import { pcbToolBlockNotice } from './tool-lifecycle.js';
 import { pcbSelectionDeleteActions } from './editor-actions.js';
 import { bulgePointFromRatio } from '../../core/geometry.js';
-import { displayRotationDegrees, formatNumberInputValue } from '../../core/number-inputs.js';
+import { displayRotationDegrees, formatNumberInputValue, formatPreciseNumberInputValue } from '../../core/number-inputs.js';
 import { canRoundPathNode } from '../../shapes/path-geometry.js';
 import { SHAPE_KINDS, applyShapeGeometry, applyShapeSnapshot, captureBoardShapeState as shapeSnapshot, cloneShapeGeometry } from '../../core/pcb-board-shapes.js';
 import { isLayerLocked, PCB_LAYERS, pcbLayerOption, setPcbLayerLocked } from './layers.js';
@@ -110,9 +110,9 @@ function shapeLocationFields(app, { ids, targets, preview, finish, cancel, refre
     const step = app.viewport?.gridSize || 0.1;
     return [
         { key: 'x', id: ids[0], type: 'number', label: 'X (mm)', value: centre.x, step, hold, disabled,
-            format: formatNumberInputValue, preview: value => move('x', value), commit: finish, cancel },
+            numberFormat: 'precise', format: formatPreciseNumberInputValue, preview: value => move('x', value), commit: finish, cancel },
         { key: 'y', id: ids[1], type: 'number', label: 'Y (mm)', value: -centre.y || 0, step, hold, disabled,
-            format: formatNumberInputValue, preview: value => move('y', -value), commit: finish, cancel },
+            numberFormat: 'precise', format: formatPreciseNumberInputValue, preview: value => move('y', -value), commit: finish, cancel },
     ];
 }
 
