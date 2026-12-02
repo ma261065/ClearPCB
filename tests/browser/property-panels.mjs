@@ -29,6 +29,26 @@ const pads = page => page.evaluate(() => {
 
 export const scenarios = [
     {
+        name: 'empty-properties-panels-share-message-and-muted-colour',
+        async run(page, url) {
+            const readPlaceholder = locator => locator.evaluate(node => ({
+                text: node.textContent, colour: getComputedStyle(node).color,
+            }));
+            await openSchematic(page, url);
+            await page.locator('[data-tab="properties"]').click();
+            const schematic = page.locator('#propertiesPanel .props-placeholder');
+            await schematic.waitFor({ state: 'visible' });
+            const shown = await readPlaceholder(schematic);
+            assert.equal(shown.text, 'Click an object to see its properties');
+            assert.equal(await page.locator('#propertiesPanel .prop-summary').count(), 0);
+            await openPcb(page, url);
+            await page.locator('[data-tab="pcb-properties"]').click();
+            const pcb = page.locator('#pcbPropsItems .props-placeholder');
+            await pcb.waitFor({ state: 'visible' });
+            assert.deepEqual(shown, await readPlaceholder(pcb), 'The empty panels use the same message and grey text');
+        },
+    },
+    {
         name: 'pad-properties-panel-from-a-description',
         async run(page, url) {
             await openPcb(page, url);

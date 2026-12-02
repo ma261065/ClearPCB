@@ -74,6 +74,23 @@ function fixture(shapes, refinement = {}) {
     return { app, dispose, keydown, focusedControlKeydown, rebuilds: () => rebuilds };
 }
 
+{
+    const { app, dispose } = fixture([]);
+    try {
+        const panel = app.ui.propertiesPanel;
+        assert.equal(panel.querySelector('.props-placeholder').textContent, 'Click an object to see its properties');
+        assert.equal(panel.querySelector('.prop-summary'), null, 'Empty selection does not show a separate count or summary');
+        app.currentTool = 'circle';
+        app.updatePropertiesPanel([]);
+        assert.equal(document.getElementById('prop_newShapeLineWidth').type, 'number',
+            'Drawing-tool defaults remain editable with no selection');
+        assert.equal(panel.querySelector('.props-placeholder'), null);
+        app.currentTool = 'select';
+        app.updatePropertiesPanel([]);
+        assert.equal(panel.querySelector('.props-placeholder').textContent, 'Click an object to see its properties');
+    } finally { dispose(); }
+}
+
 // A reference reads horizontally or vertically like every schematic text (no Rotation field).
 for (const property of ['lineWidth', 'cornerRadius', 'diameter', 'fontSize']) {
     for (const count of [1, 3]) {

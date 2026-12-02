@@ -317,6 +317,9 @@ value, plus Mixed and disabled state, limits and options. Its edit hooks are
 buttons such as Transform. `renderPropertyFields` and `renderPropertyActions` are
 the only code that builds the controls.
 
+With no selection and no drawing-tool defaults to edit, both editors show
+`Click an object to see its properties` using the shared muted-grey placeholder.
+
 Each editor has a small host that decides where a description appears. The PCB
 host is `openPropertyPanel` / `refreshPropertyPanel` in `PCBApp`; the schematic
 host is `schematic/modules/property-host.js`. A new look for the panels (for

@@ -766,7 +766,7 @@ export function describePropertiesPanel(app, selection) {
     state.isCurrent = isCurrentSelection;
     if (selection.length === 0) {
         return renderNewShapeProperties(app, app.currentTool, isCurrentSelection)
-            || { title: headerLabel(selection), summary: 'None selected', fields: [], actions: [] };
+            || { title: headerLabel(selection), placeholder: 'Click an object to see its properties', fields: [], actions: [] };
     }
     if (selection.length === 1 && selection[0] instanceof DirectPinJunction) {
         const junction = selection[0];
