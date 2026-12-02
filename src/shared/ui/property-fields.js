@@ -95,7 +95,7 @@ const element = (tag, className = '') => {
 const isFocused = control => typeof document !== 'undefined' && document.activeElement === control;
 
 /** Number formats that keep their own digits (core/number-inputs.js leaves them too). */
-const OWN_DIGITS = new Set(['rotation', 'precise', 'integer']);
+const OWN_DIGITS = new Set(['rotation', 'precise', 'integer', 'position']);
 
 /**
  * A value as its control shows it. Number fields show two decimals like every number
@@ -156,6 +156,7 @@ class Row {
         this.pending = false;
         /** The last number value committed. */
         this.committed = NaN;
+        this.positionStepDirection = 1;
         this.build();
         this.row.addEventListener('pointerdown', event => {
             if (event.button !== 0 || !this.field.disabled) return;
@@ -229,6 +230,14 @@ class Row {
                 : !['ArrowUp', 'ArrowDown'].includes(/** @type {KeyboardEvent} */ (event).key)) return;
             this.release?.();
             this.seedMixedNumber();
+            if (this.field.numberFormat === 'position') {
+                this.positionStepDirection = pointer
+                    ? (/** @type {PointerEvent} */ (event).clientY < this.control.getBoundingClientRect().top + this.control.offsetHeight / 2 ? 1 : -1)
+                    : /** @type {KeyboardEvent} */ (event).key === 'ArrowUp' ? 1 : -1;
+            }
+            if (this.field.numberFormat === 'position' && this.control.value === display(this.field, this.field.value)) {
+                this.control.value = String(this.field.value);
+            }
             setAttr(this.control, 'step', this.field.step);
             this.steppingNumber = true;
             const hold = this.field.hold;
@@ -264,9 +273,12 @@ class Row {
     buildNumber() {
         const input = this.control = element('input');
         input.type = 'number';
+        let steppedValue = NaN;
+        let steppedText = '';
         // A normalized value (clamped, wrapped) replaces what was entered.
         /** @returns {number} */
         const parse = () => {
+            if (this.field.numberFormat === 'position' && input.value === steppedText) return steppedValue;
             const value = this.field.parse ? this.field.parse(input.value)
                 : (input.value.trim() === '' ? NaN : Number(input.value));
             if (!Number.isFinite(value) || !this.field.normalize) return value;
@@ -277,15 +289,26 @@ class Row {
         };
         /** @param {Event} [event] */
         const preview = event => {
+            if (event?.type === 'input') steppedText = '';
             // Text the renderer showed (not typed or stepped) is not an edit, as in a browser.
             if (input.value === this.shown) return;
-            const value = parse();
+            let value = parse();
+            // A rounded display can make a held native spinner repeat its previous grid value.
+            if (event?.type === 'input' && this.steppingNumber && this.field.numberFormat === 'position'
+                && Number.isFinite(value) && this.positionStepDirection * (value - this.field.value) <= 1e-9) {
+                value = this.field.value + this.positionStepDirection * /** @type {number} */ (this.field.step);
+            }
             // The change that follows an Enter commit repeats the committed value.
             if (event?.type === 'change' && !this.pending && value === this.committed) return;
             this.dirty = true;
             this.pending = true;
             if (Number.isFinite(value)) {
                 this.invalidNumberCanceled = false;
+                if (this.field.numberFormat === 'position' && this.steppingNumber) {
+                    steppedValue = value;
+                    steppedText = display(this.field, value);
+                    input.value = steppedText;
+                }
                 if (this.steppingNumber && this.field.formatStepped) input.value = display(this.field, value);
                 this.field.preview?.(value);
             } else if (this.field.cancel?.()) {
@@ -392,7 +415,7 @@ class Row {
             // Text that already reads as the described number stays as entered.
             const text = String(control.value ?? '').trim();
             const exact = !initial && !field.mixed && text !== '' && text !== this.shown && Number(text) === field.value;
-            if (!editing && !exact) this.restore();
+            if (!editing && (!exact || field.numberFormat === 'position')) this.restore();
             else if (!editing) {
                 this.dirty = false;
                 if (exact) this.shown = text;

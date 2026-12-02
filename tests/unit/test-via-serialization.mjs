@@ -17,6 +17,8 @@ assert.deepEqual(Via.fromJSON(saved).toJSON(), saved, 'saved geometry round-trip
 
 const fine = new Via({ x: 1.23456, y: -1.23456, diameter: 0.61234, drill: 0.31234 });
 assert.deepEqual(fine.toJSON(), {
-    type: 'via', id: fine.id, x: 1.2346, y: -1.2346, d: 0.6123, dr: 0.3123,
+    type: 'via', id: fine.id, x: 1.235, y: -1.235, d: 0.6123, dr: 0.3123,
 });
-console.log('PASS: via serialization removes arithmetic residue and retains four-decimal precision without runtime mutation');
+assert.equal(Via.fromJSON({ type: 'via', x: 12.2, y: 91, d: 0.6, dr: 0.3 }).x, 12.2,
+    'Legacy two-decimal positions load without conversion errors');
+console.log('PASS: via serialization saves three-decimal positions and four-decimal dimensions without runtime mutation');

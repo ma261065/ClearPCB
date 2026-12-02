@@ -44,7 +44,7 @@ const move = new MoveVertexCommand(track, 'n0', 1.234567, -2.345678, Math.PI, -M
 history.execute(move);
 assert.equal(track._bounds, null, 'Node edits invalidate entity geometry without rendering');
 assert.deepEqual(track.nodes.get('n0'), { x: Math.PI, y: -Math.E });
-assert.deepEqual(model.serializeEntities().tracks[1].nd.n0, [3.1416, -2.7183]);
+assert.deepEqual(model.serializeEntities().tracks[1].nd.n0, [3.142, -2.718]);
 assert.equal(track.nodes.get('n0').x, Math.PI, 'Saving leaves live coordinates unrounded');
 states.push(state());
 const beforeScalar = { net: track.net, width: track.width };

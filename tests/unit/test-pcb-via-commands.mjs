@@ -49,7 +49,7 @@ assert.equal(via.diameter, 1.234567);
 assert.equal(via.locked, false);
 assert.equal(via.visible, true);
 assert.equal(model.serializeEntities().vias[2].d, 1.2346);
-assert.equal(model.serializeEntities().vias[2].x, 3.1416);
+assert.equal(model.serializeEntities().vias[2].x, 3.142);
 assert.equal(via.diameter, 1.234567, 'Save rounding does not modify authored command state');
 assert.equal(via.x, Math.PI);
 states.push(state());

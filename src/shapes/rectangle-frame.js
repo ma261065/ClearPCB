@@ -168,14 +168,14 @@ export function normalizeRectanglePoints(points, options = {}) {
 }
 
 /** Fit only rectangular corners, allowing the bounded noise in legacy four-decimal records. */
-/** @param {Point[]} points */
-export function rectangleFrameFromPoints(points) {
+/** @param {Point[]} points @param {number} [coordinateDigits] */
+export function rectangleFrameFromPoints(points, coordinateDigits = 4) {
     const normalized = normalizeRectanglePoints(points, { coordinateTolerance: 0.0001 });
     const horizontal = { x: normalized[1].x - normalized[0].x, y: normalized[1].y - normalized[0].y };
     const vertical = { x: normalized[3].x - normalized[0].x, y: normalized[3].y - normalized[0].y };
     const frame = {
-        x: round4(points.reduce((sum, point) => sum + point.x / 4, 0)),
-        y: round4(points.reduce((sum, point) => sum + point.y / 4, 0)),
+        x: Number(points.reduce((sum, point) => sum + point.x / 4, 0).toFixed(coordinateDigits)),
+        y: Number(points.reduce((sum, point) => sum + point.y / 4, 0).toFixed(coordinateDigits)),
         width: round4(Math.hypot(horizontal.x, horizontal.y)),
         height: round4(Math.hypot(vertical.x, vertical.y)),
         rotation: round4(((-Math.atan2(horizontal.y, horizontal.x) * 180 / Math.PI) % 360 + 360) % 360) % 360,

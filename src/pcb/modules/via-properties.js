@@ -4,10 +4,12 @@
  */
 import { noteEditSettled } from './refresh-state.js';
 import { pcbSelectionDeleteActions } from './editor-actions.js';
-import { formatPreciseNumberInputValue } from '../../core/number-inputs.js';
+import { formatPreciseNumberInputValue, formatPositionInputValue } from '../../core/number-inputs.js';
 import { renderVia } from './track-render.js';
 import { collectBondedCopper } from './track-connections.js';
 import { CompoundCommand, ModifyTrackCommand, ModifyViaCommand, ModifyViasCommand, canonicalVia, beginViaPropertyPreview, finishViaPropertyPreview } from './track-commands.js';
+import { draggedVia } from './terminal-drag.js';
+import { getGroupPreview } from './box-select.js';
 import { isViaLocked, isViaVisible } from './layers.js';
 import { lockedProperty } from './object-locks.js';
 import { showAlert } from '../../shared/ui/modal.js';
@@ -24,7 +26,7 @@ import { beginPositionTracks, updatePositionTracks, renderPositionTracks, positi
 /** @typedef {import('../../shapes/via.js').Via} Via */
 /** @typedef {import('./track-commands.js').ViaPropertyPreview} ViaPropertyPreview */
 /** @typedef {'diameter'|'drill'} ViaNumberKey */
-/** @typedef {{vias: Via[], active: boolean, affectsLayer: (layerId: string) => boolean, commit: () => void, cancel: () => void, dispose: () => void, prepare: () => boolean}} ViaPropertyBinding */
+/** @typedef {{vias: Via[], active: boolean, affectsLayer: (layerId: string) => boolean, commit: () => void, cancel: () => void, dispose: () => void, prepare: () => boolean, sync: () => void}} ViaPropertyBinding */
 /** @typedef {{via: Via, before: object, after: object}} ViaPropertyChange */
 /** @typedef {import('./track-properties.js').BondedCopperGroup} BondedCopperGroup */
 /** @typedef {import('../../core/CommandHistory.js').HistoryCommand} HistoryCommand */
@@ -97,7 +99,11 @@ export function showViaProperties(app, via) {
     let position = null;
     let disposed = false;
     /** @param {Via} target */
-    const shown = target => preview?.copies.get(target) || target;
+    const shown = target => {
+        const drag = draggedVia(app);
+        return preview?.copies.get(target) || getGroupPreview(app)?.copies.get(target)
+            || (drag?.kind === 'via' && drag.original === target ? drag.preview : target);
+    };
     /** @param {ViaNumberKey|'net'} property */
     const mixed = property => vias.map(shown).some((target) => (target[property] ?? '') !== (shown(via)[property] ?? ''));
     const limits = () => ({
@@ -155,6 +161,7 @@ export function showViaProperties(app, via) {
     /** @type {ViaPropertyBinding} */
     const binding = {
         vias,
+        sync: refresh,
         affectsLayer: /** @param {string} layerId */ layerId => layerId === 'vias',
         get active() { return preview !== null; },
         commit: () => finish(editable()),
@@ -219,7 +226,7 @@ export function showViaProperties(app, via) {
         return /** @type {Array<'x'|'y'>} */ (['x', 'y']).map(axis => ({
             key: axis, id: `pcbPropVia${axis.toUpperCase()}`, type: 'number',
             label: `${axis.toUpperCase()} (mm)`, value: axis === 'y' ? -centre.y || 0 : centre.x,
-            step: app.viewport?.gridSize || 0.1, disabled: !editable(), numberFormat: 'precise', format: formatPreciseNumberInputValue,
+            step: app.viewport?.gridSize || 0.1, disabled: !editable(), numberFormat: 'position', format: formatPositionInputValue,
             preview: value => {
                 if (!editable() || !Number.isFinite(value)) return;
                 if (preview && activeProperty !== axis) binding.commit();

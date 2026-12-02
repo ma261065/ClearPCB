@@ -84,7 +84,7 @@ for (const variant of variants) {
     modify.execute();
     assert.deepEqual(state(), states.at(-1), 'Applied state never exposes command snapshots to live edits');
     if (shape.kind === 'line') {
-        assert.equal(model.serializeEntities().boardShapes[1].points[0].x, 4.2346);
+        assert.equal(model.serializeEntities().boardShapes[1].points[0].x, 4.235);
         assert.equal(shape.points[0].x, point.x + 3, 'Only saved geometry is rounded');
     }
     const remove = new RemoveBoardShapeCommand(model, shape);

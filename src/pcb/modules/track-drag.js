@@ -21,12 +21,11 @@ import { snapNodeToAxis, snapNodeToCollinear } from '../../shapes/path-snap.js';
 import { bondedExclusion } from './track-connections.js';
 import { clearTrackEdit, createTrackSelectionAdapter, getTrackEdit } from './track-select.js';
 import { refreshTrackSelectionHalo } from './copper-halos.js';
-import { CompoundCommand, canonicalTrack, getPlacementPreviewTracks } from './track-commands.js';
+import { CompoundCommand, canonicalTrack, getPlacementPreviewTracks, syncTrackPropertyPanel } from './track-commands.js';
 import { pointsCollinear, collinearSnap } from '../../core/geometry.js';
 import { Track } from '../../shapes/track.js';
 import { isLayerLocked, isLayerVisible } from './layers.js';
 import { bulgeRatio } from '../../core/geometry.js';
-import { formatNumberInputValue } from '../../core/number-inputs.js';
 import { arcFromBulge } from '../../shapes/arc-edge.js';
 import { trackRectangleOrder } from '../../shapes/track-geometry.js';
 import { resizeRectanglePoints } from '../../shapes/path-operations.js';
@@ -455,8 +454,7 @@ export function updateVertexDrag(app, worldPos) {
         refreshTrackClearance(app, copy);
         refreshSelectedDrcMarker(app);
         refreshTrackSelectionHalo(app);
-        const input = /** @type {HTMLInputElement|null} */ (document.getElementById('pcbPropTrackBulge'));
-        if (input) input.value = formatNumberInputValue(bulge);
+        syncTrackPropertyPanel(app, drag.original);
         return;
     }
 
@@ -496,6 +494,7 @@ export function updateVertexDrag(app, worldPos) {
         renderTrackAxisGlowTop(app);
         refreshTrackSelectionHalo(app);
         refreshDragRatlines(app, drag.session);
+        syncTrackPropertyPanel(app, drag.original);
         return;
     }
 
@@ -547,6 +546,7 @@ export function updateVertexDrag(app, worldPos) {
         refreshTrackSelectionHalo(app);
         refreshDragRatlines(app, drag.session);
         clearNetGuideLine(app);
+        syncTrackPropertyPanel(app, drag.original);
         return;
     }
 
@@ -657,6 +657,7 @@ export function updateVertexDrag(app, worldPos) {
     refreshTrackSelectionHalo(app);
     refreshDragRatlines(app, drag.session);
 
+    syncTrackPropertyPanel(app, drag.original);
     updateNetGuideLine(app, drag.track.net, { x: n.x, y: n.y }, drag.guideExclude?.ratlinePointKeys || null);
 }
 
@@ -996,6 +997,7 @@ function endTrackPointer(app, drag, committed) {
             }
             refreshTrackSelectionHalo(app);
         }
+        if (present) syncTrackPropertyPanel(app, drag.original);
     } finally {
         _endVertexDragOverlayDeferral(app, drag);
         if (drag.preview) reconcileRatsnest(app, { skipFillRefresh: !committed });

@@ -256,10 +256,10 @@ export class CopperFill {
             l: this.layer,
         };
         if (this.kind === 'rect') {
-            const frame = rectangleFrameFromPoints(this.outline);
+            const frame = rectangleFrameFromPoints(this.outline, 3);
             Object.assign(out, { x: frame.x, y: frame.y, w: frame.width, h: frame.height, rot: frame.rotation });
             if (frame.reversed) out.rev = true;
-        } else out.pts = this.outline.map((p) => [round4(p.x), round4(p.y)]);
+        } else out.pts = this.outline.map((p) => [Number(p.x.toFixed(3)), Number(p.y.toFixed(3))]);
         if (this.net) out.n = this.net;
         if (this.locked) out.lk = true;
         if (!this.visible) out.v = false;
@@ -269,7 +269,7 @@ export class CopperFill {
             if (Object.keys(this[field]).length) out[field] = Object.fromEntries(
                 Object.entries(this[field]).map(([key, value]) => [key, round4(value)]));
         }
-        if (this.kind === 'circle') Object.assign(out, { x: round4(this.x), y: round4(this.y), radius: round4(this.radius) });
+        if (this.kind === 'circle') Object.assign(out, { x: Number(this.x.toFixed(3)), y: Number(this.y.toFixed(3)), radius: round4(this.radius) });
         if (this.kind === 'polygon') {
             const path = { ...out, points: (out.pts || []).map(([x, y]) => ({ x, y })) };
             if (collapseRoundedPolygon(path)) {

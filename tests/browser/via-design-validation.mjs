@@ -65,8 +65,8 @@ export const scenarios = [{
             }, kind);
             const prefix = kind === 'pad' ? 'Pad' : 'Via';
             const x = page.locator(`#pcbProp${prefix}X`), y = page.locator(`#pcbProp${prefix}Y`);
-            assert.equal(await x.inputValue(), '8.00');
-            assert.equal(await y.inputValue(), '9.00', 'Y is displayed in the PCB Y-up convention');
+            assert.equal(await x.inputValue(), '8.000');
+            assert.equal(await y.inputValue(), '9.000', 'Y is displayed in the PCB Y-up convention');
             await x.fill('-4');
             await x.press('Enter');
             await y.fill('3');

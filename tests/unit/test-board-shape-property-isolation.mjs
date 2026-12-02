@@ -1000,8 +1000,8 @@ console.log('PASS image rotation through selection and real property bindings, s
     const { app, model, shapes } = fixture('shapeX');
     const shape = shapes[0];
     const x = fields.get('pcbPropShapeX'), y = fields.get('pcbPropShapeY');
-    assert.equal(x.value, '7.00', 'X shows the bounds centre');
-    assert.equal(y.value, '-6.00', 'Y shows the bounds centre Y-up like the status bar');
+    assert.equal(x.value, '7.000', 'X shows the bounds centre');
+    assert.equal(y.value, '-6.000', 'Y shows the bounds centre Y-up like the status bar');
     const before = model.captureGeometry();
     x.value = '20'; x.fire('input');
     y.value = '-10'; y.fire('input');
@@ -1009,14 +1009,14 @@ console.log('PASS image rotation through selection and real property bindings, s
     getPropertyEditor(app, 'boardShape').commit();
     assert.deepEqual(shape.points, [{ x: 15, y: 7 }, { x: 25, y: 7 }, { x: 25, y: 13 }, { x: 15, y: 13 }], 'Translate without reshaping');
     assert.equal(app.history.undoStack.length, 1, 'An X/Y run is one undo step');
-    assert.equal(fields.get('pcbPropShapeY').value, '-10.00');
+    assert.equal(fields.get('pcbPropShapeY').value, '-10.000');
     app.history.undo();
     assert.deepEqual(model.captureGeometry(), before);
     cancelPictureCopperRefresh(app);
 }
 {
     const { app, shapes } = fixture('diameter');
-    assert.equal(fields.get('pcbPropShapeX').value, '7.00', 'A circle shows its exact centre');
+    assert.equal(fields.get('pcbPropShapeX').value, '7.000', 'A circle shows its exact centre');
     fields.get('pcbPropShapeY').value = '-1'; fields.get('pcbPropShapeY').fire('change');
     flushSettledChanges();
     assert.deepEqual([shapes[0].x, shapes[0].y, shapes[0].radius], [7, 1, 3.123456789]);

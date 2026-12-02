@@ -526,6 +526,7 @@ export function handleBoardShapeDrag(app, worldPos) {
         profile.renderHandles(app, s);
         profile.renderSegmentSelection(app);
         if (['line', 'polygon', 'rect'].includes(s.kind)) {
+            profile.syncProperties(app, s);
             renderPolygonAxisIndicators(app, s, [firstIndex, secondIndex], [d.segment]);
         }
         refreshDragRatlines(app, d.session);
@@ -541,6 +542,7 @@ export function handleBoardShapeDrag(app, worldPos) {
     app.viewport?.setCrosshair?.(snapped);
     profile.render(app, s, { liveDrag: true });
     profile.renderHandles(app, s);
+    profile.syncProperties(app, s);
     renderAxisGlow(app, boardSquareIndicators(s));
     refreshDragRatlines(app, d.session);
 }

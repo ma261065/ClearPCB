@@ -68,12 +68,15 @@ A project always has a schematic envelope. `ProjectDocument` adds the optional
   Structural section names such as `schematic`, `pcb`, `boardShapes`, and
   `placements` remain readable. Long-form record aliases are input-only.
 - Defaults are usually omitted.
-- Shape and component coordinates are generally rounded to four decimal places.
-  PCB via positions and diameters, fill outlines, and board-shape
-  coordinates, radii and stroke widths follow this convention on save. Images
+- PCB X/Y positions and path vertices are rounded to three decimal places in
+  saved files and autosaves. They remain JSON numbers; trailing display zeros
+  are not significant in storage. Older two-decimal coordinates load silently.
+  Schematic coordinates and PCB dimensions use four decimal places.
+  Via diameters, board-shape radii and stroke widths follow this convention. Images
   and rectangles save centre/size/rotation parameters instead of independently
-  rounded corners. Free-standing text, footprint placement and reference-text
-  geometry, board dimensions, and routing design dimensions also use four decimals.
+  rounded corners. Text sizes and stroke widths, footprint rotations and
+  reference-text offsets, board dimensions, and routing design dimensions also
+  use four decimals.
   Image source artwork remains lossless. Save-time rounding does not
   mutate live geometry or apply to detached fabrication snapshots.
 - For PCB polygons (including board outlines), polygon copper fills and simple

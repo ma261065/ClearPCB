@@ -255,11 +255,11 @@ export class PcbDocument {
     }
 
     serializeEntities() {
-        return { boardShapes: serializeBoardShapes(this), tracks: this.tracks.map(track => track.toJSON()),
+        return { boardShapes: serializeBoardShapes(this, { coordinateDigits: 3 }), tracks: this.tracks.map(track => track.toJSON()),
             vias: this.vias.map(via => via.toJSON()), pads: this.pads.map(pad => pad.toJSON()),
             texts: [...this.texts.values()].map(text => {
                 const saved = serializePcbText(text);
-                return { ...saved, x: round4(saved.x), y: round4(saved.y), size: round4(saved.size),
+                return { ...saved, x: Number(saved.x.toFixed(3)), y: Number(saved.y.toFixed(3)), size: round4(saved.size),
                     rotation: round4(saved.rotation), strokeWidth: round4(saved.strokeWidth) };
             }) };
     }

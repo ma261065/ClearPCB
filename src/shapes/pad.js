@@ -126,7 +126,7 @@ export class Pad {
     toJSON() {
         /** @type {SerializedPad} */
         const out = {
-            type: 'pad', id: this.id, x: round4(this.x), y: round4(this.y),
+            type: 'pad', id: this.id, x: Number(this.x.toFixed(3)), y: Number(this.y.toFixed(3)),
             sh: this.shape, s: round4(this.size), dr: round4(this.drill),
             ls: this.layers,
         };

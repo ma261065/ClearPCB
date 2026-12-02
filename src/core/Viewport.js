@@ -1690,7 +1690,6 @@ export class Viewport {
      */
     getGridOptions() {
         const inchOptions = [
-            { value: 0.0254, label: '0.001"' },
             { value: 0.127, label: '0.005"' },
             { value: 0.254, label: '0.01"' },
             { value: 0.635, label: '0.025"' },

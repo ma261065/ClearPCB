@@ -129,6 +129,12 @@ export function displayedTrack(app, track) {
     return preview?.original === track ? /** @type {Track} */ (/** @type {unknown} */ (preview.track)) : track;
 }
 
+/** @param {PcbEditor} app @param {Track} track */
+export function syncTrackPropertyPanel(app, track) {
+    const binding = getPropertyEditor(app, 'track');
+    if (binding?.track === track) binding.refresh?.();
+}
+
 /**
  * @param {PcbEditor} app
  * @param {Track} track
@@ -732,6 +738,7 @@ export class MoveVertexCommand extends ModelMoveVertexCommand {
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
         refreshTrackSelectionHalo(this.app);
+        syncTrackPropertyPanel(this.app, this.track);
     }
 }
 
@@ -755,6 +762,7 @@ export class ModifyTrackGraphCommand extends ModelModifyTrackGraphCommand {
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
         refreshTrackSelectionHalo(this.app);
+        syncTrackPropertyPanel(this.app, this.track);
     }
 }
 

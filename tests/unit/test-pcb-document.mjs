@@ -61,17 +61,40 @@ const artwork = {};
 artwork.self = artwork;
 track._svgElements = [artwork];
 const saved = model.serializeEntities();
+assert.deepEqual(saved.tracks[0].nd.n0, [1.235, 2], 'Track positions save with three-decimal precision');
 assert.equal(saved.boardShapes[0].points, undefined, 'Rectangle saves remain parametric');
 assert.equal(saved.boardShapes[1].radius, 1.2346);
 assert.deepEqual(saved.boardShapes[3].artwork, { encoding: 'reference-v1', index: 2 },
     'Repeated image artwork retains deduplicated storage');
 assert.equal(model.boardShapes[1].radius, 1.234567, 'Saving leaves live shape geometry unrounded');
-assert.deepEqual(saved.texts, [{ id: 'annotation', content: 'Data', x: 1.2346, y: -2.3457,
+assert.deepEqual(saved.texts, [{ id: 'annotation', content: 'Data', x: 1.235, y: -2.346,
     size: 3.4568, rotation: 23.4568, layer: 'bottom-copper', strokeWidth: 0.2346, border: true }]);
 assert.equal(text.x, 1.234567, 'File rounding does not mutate live text');
 assert.doesNotThrow(() => JSON.stringify(saved), 'Rendering state is never serialized');
 assert.equal(track.width, 0.234567, 'Saving leaves live precision untouched');
 assert.equal(track.nodes.get('n0').x, 1.234567);
+{
+    const precision = new PcbDocument();
+    precision.vias.push(new Via({ x: 1.23449, y: -2.34549 }));
+    precision.pads.push(new Pad({ x: 1.23449, y: -2.34549 }));
+    loadBoardShapeData(precision, [
+        { kind: 'circle', layer: 'top-silk', x: 1.23449, y: -2.34549, radius: 1 },
+        { kind: 'rect', layer: 'top-silk', x: 1.23449, y: -2.34549, width: 4, height: 2, rotation: 0 },
+        { kind: 'line', layer: 'top-silk', points: [{ x: 1.23449, y: -2.34549 }, { x: 4.56789, y: -2.34549 }] },
+    ], { strict: true });
+    const rounded = precision.serializeEntities();
+    for (const position of [...rounded.vias, ...rounded.pads, ...rounded.boardShapes.slice(0, 2)]) {
+        assert.deepEqual([position.x, position.y], [1.234, -2.345], 'Coordinates round directly, not via four decimals');
+    }
+    assert.deepEqual(rounded.boardShapes[2].points[0], { x: 1.234, y: -2.345 });
+    const legacy = new PcbDocument();
+    legacy.load({ stackup: defaultPcbStackup(), vias: [{ type: 'via', x: 12.2, y: 91, d: 0.6, dr: 0.3 }],
+        pads: [{ type: 'pad', x: 12.2, y: 91, sh: 'round', s: 1 }],
+        boardShapes: [{ kind: 'circle', layer: 'top-silk', x: 12.2, y: 91, radius: 1 }] });
+    assert.equal(legacy.vias[0].x, 12.2);
+    assert.equal(legacy.pads[0].x, 12.2);
+    assert.equal(legacy.boardShapes[0].x, 12.2, 'Two-decimal saved coordinates load without an error');
+}
 const compact = compactProjectAliases({ pcb: { stackup: defaultPcbStackup(), ...saved } }).pcb;
 const reloaded = new PcbDocument();
 const arrays = [reloaded.tracks, reloaded.vias, reloaded.pads];
@@ -122,7 +145,7 @@ assert.equal(via.x, 5, 'Serialized snapshots do not alias live objects');
 assert.equal(reloaded.vias[0].x, 5, 'Loaded data does not alias its input');
 saved.texts[0].x = 999;
 assert.equal(text.x, 1.234567);
-assert.equal(reloaded.texts.get(text.id).x, 1.2346, 'Loaded text does not alias its input');
+assert.equal(reloaded.texts.get(text.id).x, 1.235, 'Loaded text does not alias its input');
 reloaded.clear();
 assert.deepEqual(reloaded.serializeEntities(), { boardShapes: [], tracks: [], vias: [], pads: [], texts: [] });
 assert.equal(reloaded.tracks, arrays[0], 'Clearing retains collection identity');
@@ -231,7 +254,7 @@ const expectedSnapshot = compactProjectAliases({ pcb: {
     design: { trackWidth: 0.2, clearance: 0.1235, viaDiameter: 0.3, viaDrill: 0.15, units: 'inch', router: 'pathfinder',
         excludeSameFootprintPadClearance: false },
     panelization: expectedPanel, settings: grid, ...snapshotModel.serializeEntities(),
-    placements: { U1: { x: 3.1235, y: -4.2346, rotation: 90, side: 'bottom', refVisible: false, refDx: 0.1235 } },
+    placements: { U1: { x: 3.123, y: -4.235, rotation: 90, side: 'bottom', refVisible: false, refDx: 0.1235 } },
 } }).pcb;
 const snapshot = snapshotModel.serialize(grid);
 assert.equal(typeof document, 'undefined', 'Complete authored serialization needs no editor or DOM');

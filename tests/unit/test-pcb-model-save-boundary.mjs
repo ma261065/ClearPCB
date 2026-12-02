@@ -21,7 +21,7 @@ project.registerView('pcb', view);
 const saved = () => normalizePcbSection(project.serialize().pcb);
 assert.deepEqual(saved().settings, loadedSettings, 'Before viewport creation, retain loaded preferences');
 assert.equal(saved().texts[0].content, text.content);
-assert.equal(saved().texts[0].x, 1.2346, 'Existing authored save precision is unchanged');
+assert.equal(saved().texts[0].x, 1.235, 'Authored coordinates save with three-decimal precision');
 assert.equal(text.x, 1.234567);
 currentSettings = { ...loadedSettings, gridSize: 0.5, units: 'mm', gridVisible: false, snapToGrid: false };
 const first = saved();

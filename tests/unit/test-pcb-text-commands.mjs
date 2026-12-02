@@ -51,7 +51,7 @@ assert.deepEqual(state(), [original]);
 const restored = model.texts.get(text.id);
 assert.notEqual(restored, text, 'Deletion undo retains snapshot-based restoration');
 const saved = model.serializeEntities().texts[0];
-assert.equal(saved.x, 1.2346);
+assert.equal(saved.x, 1.235);
 assert.equal(restored.x, original.x, 'File rounding never alters command state');
 
 assert.throws(() => new RemoveTextCommand(model, 'missing'), /no longer available/);

@@ -325,6 +325,7 @@ export function updateViaDrag(app, worldPos) {
     if (drag.kind === 'pad') drag.render(drag.via, layerGroup);
     else drag.render(drag.via, layerGroup);
     if (drag.kind === 'via') refreshViaClearance(app, drag.via);
+    getPropertyEditor(app, drag.kind)?.sync?.();
     renderTrackAxisGlowTop(app);
     refreshTrackSelectionHalo(app);
     refreshDragRatlines(app, drag.session);
@@ -396,6 +397,7 @@ export function finishViaDrag(app) {
         committed = true;
     } finally {
         restoreTerminalArtwork(app, drag, committed);
+        getPropertyEditor(app, drag.kind)?.sync?.();
     }
     reconcileRatsnest(app);
 }
@@ -413,4 +415,5 @@ export function cancelViaDrag(app) {
     clearTrackAxisGlow(app);
     clearTrackSnapMarker(app);
     restoreTerminalArtwork(app, drag, false);
+    getPropertyEditor(app, drag.kind)?.sync?.();
 }

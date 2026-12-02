@@ -18,7 +18,7 @@ assert.equal(overrides.get('part').x, Math.PI, 'Recording never rounds live geom
 assert.equal(overrides.get('part').refRot, 270);
 const saved = state.serialize();
 assert.deepEqual(saved, { part: {
-    x: 3.1416, y: -0.3333, rotation: 37, locked: true, mirror: true, side: 'bottom',
+    x: 3.142, y: -0.333, rotation: 37, locked: true, mirror: true, side: 'bottom',
     refVisible: false, refDx: 2.3457, refDy: -4.5679, refRot: 270,
     refSize: 1.2346, refStrokeWidth: 0.2346,
 } }, 'Persistence keeps existing precision/fields and excludes artwork, pads and schematic references');
@@ -30,7 +30,7 @@ assert.deepEqual(reloaded.serialize(), saved);
 saved.part.x = 99;
 placement.x = 88;
 assert.equal(overrides.get('part').x, Math.PI, 'Neither generated artwork nor serialized copies alias saved state');
-assert.equal(reloaded.overrides.get('part').x, 3.1416);
+assert.equal(reloaded.overrides.get('part').x, 3.142);
 state.load({ minimal: { x: '2.5', y: '-3', refRot: '-450' }, skipped: null });
 assert.equal(state.overrides, overrides, 'Loading preserves the map used by the editor');
 assert.equal(overrides.has('part'), false);

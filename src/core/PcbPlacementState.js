@@ -144,11 +144,11 @@ export class PcbPlacementState {
         /** @type {Record<string, Partial<PlacementOverride>>} */
         const placements = {};
         for (const [id, p] of this.autoSlots) {
-            placements[id] = { x: round4(p.x), y: round4(p.y), rotation: 0 };
+            placements[id] = { x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)), rotation: 0 };
         }
         for (const [id, p] of this.overrides) {
             /** @type {Partial<PlacementOverride>} */
-            const saved = { x: round4(p.x), y: round4(p.y), rotation: round4(p.rotation || 0) };
+            const saved = { x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)), rotation: round4(p.rotation || 0) };
             if (p.locked) saved.locked = true;
             if (p.mirror) saved.mirror = true;
             if (p.side === 'bottom') saved.side = 'bottom';

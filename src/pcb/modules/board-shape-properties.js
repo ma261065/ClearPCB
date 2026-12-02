@@ -8,7 +8,7 @@
 import { pcbToolBlockNotice } from './tool-lifecycle.js';
 import { pcbSelectionDeleteActions } from './editor-actions.js';
 import { bulgePointFromRatio } from '../../core/geometry.js';
-import { displayRotationDegrees, formatNumberInputValue, formatPreciseNumberInputValue } from '../../core/number-inputs.js';
+import { displayRotationDegrees, formatNumberInputValue, formatPositionInputValue } from '../../core/number-inputs.js';
 import { canRoundPathNode } from '../../shapes/path-geometry.js';
 import { SHAPE_KINDS, applyShapeGeometry, applyShapeSnapshot, captureBoardShapeState as shapeSnapshot, cloneShapeGeometry } from '../../core/pcb-board-shapes.js';
 import { isLayerLocked, PCB_LAYERS, pcbLayerOption, setPcbLayerLocked } from './layers.js';
@@ -32,6 +32,7 @@ import { getBoardShapeDrag } from './board-shape-drag.js';
 import { getShapeDraw, resolveShapeDrawLayer, updateShapeDrawPreview } from './board-shape-draw.js';
 import { getBoardShapeNodeFocus, getBoardShapeSegmentFocus, getShapeDefaults } from './board-shape-state.js';
 import { getLastCrosshairWorld } from './cursor-state.js';
+import { getGroupPreview } from './box-select.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../shared/ui/property-fields.js').PropertyField} PropertyField */
 /** @typedef {import('../../shared/ui/property-fields.js').PropertyPanel} PropertyPanel */
@@ -110,9 +111,9 @@ function shapeLocationFields(app, { ids, targets, preview, finish, cancel, refre
     const step = app.viewport?.gridSize || 0.1;
     return [
         { key: 'x', id: ids[0], type: 'number', label: 'X (mm)', value: centre.x, step, hold, disabled,
-            numberFormat: 'precise', format: formatPreciseNumberInputValue, preview: value => move('x', value), commit: finish, cancel },
+            numberFormat: 'position', format: formatPositionInputValue, preview: value => move('x', value), commit: finish, cancel },
         { key: 'y', id: ids[1], type: 'number', label: 'Y (mm)', value: -centre.y || 0, step, hold, disabled,
-            numberFormat: 'precise', format: formatPreciseNumberInputValue, preview: value => move('y', -value), commit: finish, cancel },
+            numberFormat: 'position', format: formatPositionInputValue, preview: value => move('y', -value), commit: finish, cancel },
     ];
 }
 
@@ -315,7 +316,7 @@ export function showImageProperties(app, shape) {
                         ...names.map(name => ({ value: name, label: name }))],
                     commit: value => commit(candidate => { candidate.net = value.trim(); }) }]) : []),
                 ...shapeLocationFields(app, { ids: ['pcbPropImageX', 'pcbPropImageY'],
-                    targets: () => [displayedBoardShape(app, shape)], preview: () => movePreview,
+                    targets: () => [getGroupPreview(app)?.copies.get(shape) || displayedBoardShape(app, shape)], preview: () => movePreview,
                     finish: () => finishPreview(movePreview), cancel: () => cancelPreview(movePreview),
                     refresh, disabled: readOnly || isLayerLocked(shape.layer), hold }),
                 { key: 'width', id: 'pcbPropImageWidth', type: 'number', label: 'Width (mm)', value: width, min: 0.1, max: 500,
@@ -398,7 +399,7 @@ export function showBoardShapeProperties(app, shape) {
     const propertyOriginals = (selectedTargets.length > 0 ? selectedTargets : [shape])
         .map((/** @type {BoardShape} */ target) => canonicalBoardShape(app, target));
     /** @returns {BoardShape[]} */
-    const propertyTargets = () => propertyOriginals.map(target => displayedBoardShape(app, target));
+    const propertyTargets = () => propertyOriginals.map(target => getGroupPreview(app)?.copies.get(target) || displayedBoardShape(app, target));
     const initialTargets = propertyTargets();
     const outlineTarget = initialTargets.length === 1 && shape.layer === 'board-outline';
     const hasOutline = initialTargets.some(target => target.layer === 'board-outline');

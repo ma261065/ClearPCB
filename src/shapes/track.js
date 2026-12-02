@@ -366,6 +366,7 @@ export class Track extends PolylineGraph {
     toJSON() {
         /** @type {ReturnType<PolylineGraph['toJSON']> & {type:string,n?:string,w?:number,l?:string,sbs?:SourceShapeRecord,pdc?:Record<string,PadConnection>}} */
         const json = { ...super.toJSON(), type: 'track' };
+        for (const [id, point] of this.nodes) json.nd[id] = [Number(point.x.toFixed(3)), Number(point.y.toFixed(3))];
         if (this.net) json.n = this.net;
         if (this.width !== 0.2) json.w = this.width;
         if (this.layer) json.l = this.layer;

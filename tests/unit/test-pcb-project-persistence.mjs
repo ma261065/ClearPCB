@@ -76,7 +76,7 @@ for (const schematicView of [false, true]) {
         assert.equal(model.settings.gridSize, 0.123456);
         assert.equal(model.placementState.overrides.get('U1').x, 3.1234);
         model.vias[0].x = 7.123456;
-        assert.equal(project.serialize().pcb.vias[0].x, 7.1235, 'Saves reflect model edits, not a cached PCB section');
+        assert.equal(project.serialize().pcb.vias[0].x, 7.123, 'Saves reflect model edits, not a cached PCB section');
     }
     assert.deepEqual(input, original);
     const before = content(project);

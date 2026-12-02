@@ -190,14 +190,16 @@ share: grids, units, the light palette, ribbon height, and the order and labels
 of Properties controls.
 
 Both editors use fixed grid dropdowns. The metric list starts with 0.1, 0.25,
-0.5 and 1 mm, followed by a nonselectable separator bar, then 0.0254, 0.127,
+0.5 and 1 mm, followed by a nonselectable separator bar, then 0.127,
 0.254, 0.635, 1.27 and 2.54 mm. There are no group headings; inch-derived
 sizes show their inch and mil values in parentheses, for example `0.127 mm (0.005" / 5 mil)`.
-The inch list is 0.001, 0.005, 0.01, 0.025, 0.05 and 0.1 inch.
+The inch list is 0.005, 0.01, 0.025, 0.05 and 0.1 inch.
 All inch presets therefore survive a switch to metric and back exactly.
 Per the chosen fixed-list policy, a non-preset saved grid selects the nearest
 preset when restored into an editor, even before controls exist; no custom option
-is added. Unit changes also select the nearest available preset, so metric-only
+is added. This includes the removed 0.0254 mm (1 mil) preset, which restores as
+0.1 mm in metric mode or 0.127 mm (5 mil) in inch mode.
+Unit changes also select the nearest available preset, so metric-only
 sizes can still change when switching to inches. Saving from the editor records
 the selected preset. Refreshing an already matching preset does not redraw the grid.
 
@@ -335,7 +337,7 @@ The renderer owns the edit protocol, the same in every panel:
   `cancel` and is consumed only when something was undone. Holding a spinner (the
   pointer or an Arrow key) brackets the run with `hold.begin` and `hold.end`. Values
   show two decimals, including when updated in place, unless the field keeps its own
-  digits (`numberFormat` rotation, integer or precise, or its own `format`). Text the
+  digits (`numberFormat` rotation, integer, precise or position, or its own `format`). Text the
   renderer showed is not an edit, so leaving or "changing" an untouched field never
   rounds the model to the displayed digits.
 - **Select, checkbox, text and net fields** commit on `change`. A net field's menu
@@ -402,14 +404,24 @@ The schematic Properties fields do not repeat the selection count.
 
 PCB X (mm) / Y (mm) fields use the status bar's convention: Y grows upward on
 screen, the inverse of the stored board Y. Components show their origin;
+track nodes show their vertex position;
 board shapes, images and the board outline show the centre of their geometric
 bounds (the combined bounds for a multi-selection, a circle's exact centre).
 Editable location spinners step by the PCB grid and preview the move live, like
 a canvas drag. Directly typed coordinates may fall between grid steps; the grid
 increment constrains the spinner and Arrow keys, not number-field validity.
-Component, pad, via, board-shape, image and outline positions display up to four
-decimal places so fractional grid steps remain usable across successive edits.
-Via diameter also retains this precision when its drill sets a fractional minimum.
+PCB component, pad, via, track-node, board-shape, image and outline X/Y positions display
+exactly three decimal places, padded with zeros. They follow drag previews live.
+Track-node position edits preview the connected segments without changing the
+saved graph until committed, and support cancellation and undo/redo. Moving a
+pad-connected node away disconnects its pad link, just like dragging it.
+PCB board-shape and track-arc Bulge spinners follow their dragged bulge handles
+live; cancellation and undo/redo restore the displayed value without extra edits.
+Spinner stepping retains the unrounded coordinate internally so fractional grid
+increments continue to advance despite the rounded display.
+PCB coordinates are rounded to 0.001 mm in autosaves and saved projects, without
+rounding live geometry. Older two-decimal numeric coordinates load silently.
+Via diameter retains up to four decimals when its drill sets a fractional minimum.
 
 Pop-up menus (context menus and the lock icon's unlock menu) come from
 `shared/ui/context-menu.js` in both editors: opened at the pointer, one per id,

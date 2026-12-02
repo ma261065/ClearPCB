@@ -2,19 +2,20 @@ import assert from 'node:assert/strict';
 import { ProjectDocument } from '../../src/core/ProjectDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { Track } from '../../src/shapes/track.js';
+import { bulgePointFromRatio } from '../../src/core/geometry.js';
 import { Via } from '../../src/shapes/via.js';
 import { renderTrack, buildTrackLayerRuns } from '../../src/pcb/modules/track-render.js';
 import { getTrackPropertyPreview, RemoveTrackCommand } from '../../src/pcb/modules/track-commands.js';
 import { createTrackSelectionAdapter, selectTrackOrVia, selectTrackSegment, selectTrackNode, getTrackEdit } from '../../src/pcb/modules/track-select.js';
 import { showTrackSelectionProperties } from '../../src/pcb/modules/track-properties.js';
 import { setHoverHighlight } from '../../src/pcb/modules/copper-halos.js';
-import { startVertexDrag, startMidpointInsertDrag, splitTrackNodeAndDrag, cancelVertexDrag } from '../../src/pcb/modules/track-drag.js';
+import { startVertexDrag, startMidpointInsertDrag, startTrackBulgeDrag, splitTrackNodeAndDrag, updateVertexDrag, finishVertexDrag, cancelVertexDrag } from '../../src/pcb/modules/track-drag.js';
 import { startViaDrag, cancelViaDrag } from '../../src/pcb/modules/terminal-drag.js';
 import { syncPcbSelection, getPcbSelection } from '../../src/pcb/modules/selection-registry.js';
 import { prepareFabricationSnapshot } from '../../src/pcb/modules/fabrication-snapshot.js';
 import { loadPcb } from '../../src/pcb/modules/project-state.js';
 import { PCB_LAYERS, notifyLayerVisibilityChanged, notifyLayerLockChanged } from '../../src/pcb/modules/layers.js';
-import { formatNumberInputValue } from '../../src/core/number-inputs.js';
+import { formatNumberInputValue, formatPositionInputValue } from '../../src/core/number-inputs.js';
 import { getPropertyEditor } from '../../src/pcb/modules/property-editors.js';
 import { renderPropertyFields } from '../../src/shared/ui/property-fields.js';
 import { flushSettledChanges } from '../../src/shared/ui/settled-input.js';
@@ -60,7 +61,7 @@ function fixture(scope = 'whole', unrelatedCount = 1) {
     inputs = new Map();
     const items = element('div');
     const groups = new Map(['top-copper', 'bottom-copper', 'selection-overlay'].map(id => [id, element('g')]));
-    let fills = 0, clearances = 0;
+    let fills = 0, clearances = 0, lastPanel;
     const app = { ...pcbEditorStubs(),};
     for (const key of ['pads', 'vias', 'tracks', 'boardShapes', 'texts']) {
         Object.defineProperty(app, key, Object.getOwnPropertyDescriptor(PCBApp.prototype, key));
@@ -70,10 +71,11 @@ function fixture(scope = 'whole', unrelatedCount = 1) {
     Object.assign(app, {
         project, pcbDocument: model, placements: new Map(), netlist: [], history: new CommandHistory(),
         _layerGroups: groups, existingLayerGroups() { return this._layerGroups; }, _shapeElements: new Map(),
-        viewport: { scale: 100, svg: element('svg'), shiftHeld: true, setCrosshair() {}, hideCrosshair() {} },
+        viewport: { scale: 100, gridSize: 0.127, svg: element('svg'), shiftHeld: true, setCrosshair() {}, hideCrosshair() {} },
         propertiesItems: () => items, getLayerGroup: id => groups.get(id) || null,
         openPropertyPanel(panel) { this.setPropertiesTitle?.(panel.title); this.refreshPropertyPanel(panel); this.showPropertiesTab?.(); return true; },
         refreshPropertyPanel(panel) {
+            lastPanel = panel;
             const controls = renderPropertyFields(items, panel.fields, { placeholder: panel.placeholder });
             inputs = new Map([...controls.values()].filter(control => control.id).map(control => [control.id, control]));
         },
@@ -98,7 +100,8 @@ function fixture(scope = 'whole', unrelatedCount = 1) {
         }
     };
     return { app, project, model, track, edgeId, nodeId, unrelated, groups, artwork, assertArtwork,
-        fills: () => fills, clearances: () => clearances, input: name => inputs.get(`pcbPropTrack${name}`) };
+        fills: () => fills, clearances: () => clearances, panel: () => lastPanel,
+        input: name => inputs.get(`pcbPropTrack${name}`) };
 }
 
 let cases = 0;
@@ -487,6 +490,143 @@ for (const finish of ['binding', 'blur', 'pointer']) {
     assert.equal(app.history.undoStack.length, 1);
     app.history.undo();
     assert.deepEqual(model.captureGeometry(), before);
+    cases++;
+}
+
+for (const axis of ['x', 'y']) {
+    const f = fixture('node'), { app, model, track, nodeId } = f;
+    const input = f.input(`Node${axis.toUpperCase()}`);
+    const before = model.captureGeometry(), point = { ...track.nodes.get(nodeId) };
+    const sign = axis === 'y' ? -1 : 1;
+    const value = axis === 'x' ? 21.23449 : 6.12349;
+    assert.equal(input.type, 'number');
+    assert.equal(input.dataset.numberFormat, 'position');
+    assert.equal(input.value, formatPositionInputValue(sign * point[axis]));
+    document.activeElement = input;
+    input.emit('input', value);
+    const copy = app.tracks[0];
+    assert.deepEqual(model.captureGeometry(), before, 'Coordinate editing leaves the authored graph untouched');
+    assert.deepEqual(copy.nodes.get(nodeId), { ...point, [axis]: sign * value });
+    f.assertArtwork(copy);
+    input.emit('keydown', input.value, { key: 'Escape' });
+    assert.equal(getTrackPropertyPreview(app), undefined);
+    assert.deepEqual(model.captureGeometry(), before);
+    assert.equal(input.value, formatPositionInputValue(sign * point[axis]));
+    assert.equal(app.history.canUndo(), false);
+
+    input.emit('input', value);
+    input.emit('change');
+    flushSettledChanges();
+    assert.equal(track.nodes.get(nodeId)[axis], sign * value, 'Typed coordinates retain their exact value');
+    assert.equal(input.value, formatPositionInputValue(value));
+    assert.equal(app.history.undoStack.length, 1);
+    app.history.undo();
+    assert.deepEqual(model.captureGeometry(), before);
+    assert.equal(input.value, formatPositionInputValue(sign * point[axis]), 'Undo refreshes the node coordinate');
+    app.history.redo();
+    assert.equal(track.nodes.get(nodeId)[axis], sign * value);
+    assert.equal(input.value, formatPositionInputValue(value), 'Redo refreshes the node coordinate');
+    document.activeElement = null;
+    cases++;
+}
+
+{
+    const f = fixture('node'), { app, track } = f;
+    const nodeId = track.nodes.keys().next().value;
+    selectTrackNode(app, track, nodeId);
+    const point = { ...track.nodes.get(nodeId) }, link = { ...track.padConnections.get(nodeId) };
+    const input = f.input('NodeX');
+    document.activeElement = input;
+    input.emit('input', point.x + 1);
+    assert.equal(app.tracks[0].padConnections.has(nodeId), false, 'Moving a node detaches its pad link');
+    assert.deepEqual(track.padConnections.get(nodeId), link);
+    input.emit('input', point.x);
+    assert.deepEqual(app.tracks[0].padConnections.get(nodeId), link, 'Returning to the start restores the pad link');
+    input.emit('change');
+    flushSettledChanges();
+    assert.equal(app.history.canUndo(), false, 'Returning to the start is a no-op');
+    input.emit('input', point.x + 1);
+    input.emit('change');
+    flushSettledChanges();
+    assert.equal(track.padConnections.has(nodeId), false);
+    app.history.undo();
+    assert.deepEqual(track.nodes.get(nodeId), point);
+    assert.deepEqual(track.padConnections.get(nodeId), link);
+    document.activeElement = null;
+    cases++;
+}
+
+for (const finish of ['cancel', 'commit']) {
+    const f = fixture('node'), { app, model, track, nodeId } = f;
+    const point = { ...track.nodes.get(nodeId) }, before = model.captureGeometry();
+    assert.equal(startVertexDrag(app, track, point), true);
+    updateVertexDrag(app, { x: point.x + 4.2, y: point.y + 1.1 });
+    const preview = { ...app.tracks[0].nodes.get(nodeId) };
+    assert.notDeepEqual(preview, point);
+    assert.deepEqual(model.captureGeometry(), before);
+    assert.equal(f.input('NodeX').value, formatPositionInputValue(preview.x));
+    assert.equal(f.input('NodeY').value, formatPositionInputValue(-preview.y));
+    if (finish === 'cancel') {
+        cancelVertexDrag(app);
+        assert.deepEqual(model.captureGeometry(), before);
+    } else {
+        finishVertexDrag(app);
+        assert.deepEqual(track.nodes.get(nodeId), preview);
+        app.history.undo();
+        assert.deepEqual(model.captureGeometry(), before);
+        app.history.redo();
+        assert.deepEqual(track.nodes.get(nodeId), preview);
+        app.history.undo();
+    }
+    assert.equal(f.input('NodeX').value, formatPositionInputValue(point.x));
+    assert.equal(f.input('NodeY').value, formatPositionInputValue(-point.y));
+    cases++;
+}
+
+for (const lock of ['object', 'layer']) {
+    const f = fixture('node'), { app, track } = f;
+    const layer = PCB_LAYERS.find(layer => layer.id === 'top-copper'), previous = layer.locked;
+    try {
+        if (lock === 'object') track.locked = true;
+        else layer.locked = true;
+        getPropertyEditor(app, 'track').refresh();
+        assert.equal(f.input('NodeX').disabled, true);
+        assert.equal(f.input('NodeY').disabled, true);
+    } finally { layer.locked = previous; }
+    cases++;
+}
+
+for (const ratio of [-0.1, 0, 0.1]) for (const finish of ['cancel', 'commit']) {
+    const f = fixture('bulge'), { app, model, track, edgeId } = f;
+    const before = model.captureGeometry(), edge = track.edges.get(edgeId);
+    const point = bulgePointFromRatio(track.nodes.get(edge.from), track.nodes.get(edge.to), ratio);
+    const input = f.input('Bulge');
+    assert.equal(startTrackBulgeDrag(app, track, edgeId), true);
+    updateVertexDrag(app, point);
+    assert.deepEqual(model.captureGeometry(), before, 'Bulge dragging leaves authored copper unchanged');
+    assert.equal(f.input('Bulge'), input, 'Bulge dragging preserves the rendered spinner');
+    const field = f.panel().fields.find(field => field.id === 'pcbPropTrackBulge');
+    assert.ok(Math.abs(field.value - ratio) < 1e-9, 'The live property descriptor follows the dragged bulge');
+    assert.equal(input.value, formatNumberInputValue(ratio));
+    if (finish === 'cancel') {
+        cancelVertexDrag(app);
+        assert.deepEqual(model.captureGeometry(), before);
+        assert.equal(f.input('Bulge').value, '0.25');
+        assert.equal(app.history.canUndo(), false);
+    } else {
+        finishVertexDrag(app);
+        assert.ok(Math.abs(track.edges.get(edgeId).bulge - ratio) < 1e-9);
+        assert.equal(app.history.undoStack.length, 1);
+        if (ratio === 0) assert.equal(f.input('Bulge'), undefined, 'Straightening removes the bulge control after release');
+        else assert.equal(f.input('Bulge').value, formatNumberInputValue(ratio));
+        app.history.undo();
+        assert.deepEqual(model.captureGeometry(), before);
+        assert.equal(f.input('Bulge').value, '0.25');
+        app.history.redo();
+        if (ratio === 0) assert.equal(f.input('Bulge'), undefined);
+        else assert.equal(f.input('Bulge').value, formatNumberInputValue(ratio));
+        assert.equal(app.history.undoStack.length, 1, 'Property synchronization creates no extra edits');
+    }
     cases++;
 }
 

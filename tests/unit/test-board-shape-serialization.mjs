@@ -49,7 +49,7 @@ const fill = new CopperFill({ id: 'fill_3', net: 'GND', outline: [
     { x: 100.84286382944926, y: -0.44270326854398157 },
 ] });
 const beforeFill = fill.captureState();
-assert.deepEqual(fill.toJSON().pts, [[0.3817, -80.5038], [0.5129, -0.4427], [100.8429, -0.4427]]);
+assert.deepEqual(fill.toJSON().pts, [[0.382, -80.504], [0.513, -0.443], [100.843, -0.443]]);
 assert.deepEqual(fill.captureState(), beforeFill);
 assert.deepEqual(CopperFill.fromJSON(fill.toJSON()).toJSON(), fill.toJSON());
 

@@ -169,8 +169,8 @@ export class Via {
         const out = {
             type: 'via',
             id: this.id,
-            x: round4(this.x),
-            y: round4(this.y),
+            x: Number(this.x.toFixed(3)),
+            y: Number(this.y.toFixed(3)),
             d: round4(this.diameter),
             dr: round4(this.drill),
         };

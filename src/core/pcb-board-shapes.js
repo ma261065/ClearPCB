@@ -167,17 +167,19 @@ export function applyShapeSnapshot(shape, state) {
 
 /**
  * @param {{boardShapes?: BoardShapeEntry[]}} state
- * @param {{compactArtwork?: boolean, roundGeometry?: boolean, parametricRectangles?: boolean}} [options]
+ * @param {{compactArtwork?: boolean, roundGeometry?: boolean, parametricRectangles?: boolean, coordinateDigits?: number}} [options]
  */
-export function serializeBoardShapes(state, { compactArtwork = true, roundGeometry = true, parametricRectangles = true } = {}) {
+export function serializeBoardShapes(state, { compactArtwork = true, roundGeometry = true, parametricRectangles = true, coordinateDigits = 4 } = {}) {
     const artworkIndices = new Map();
     return (state.boardShapes || []).map((s, index) => {
         if (!isBoardShape(s)) return /** @type {{toJSON: () => unknown}} */ (/** @type {unknown} */ (s)).toJSON();
         const shape = s;
         /** @param {number} value */
         const number = value => roundGeometry && Number.isFinite(value) ? r4(value) : value;
+        /** @param {number} value */
+        const coordinate = value => roundGeometry && Number.isFinite(value) ? Number(value.toFixed(coordinateDigits)) : value;
         /** @param {Point} value */
-        const point = value => ({ x: number(value.x), y: number(value.y) });
+        const point = value => ({ x: coordinate(value.x), y: coordinate(value.y) });
         /** @param {Record<string, number>} values */
         const numbers = values => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, number(value)]));
         /** @type {BoardShapeBase} */
@@ -198,9 +200,9 @@ export function serializeBoardShapes(state, { compactArtwork = true, roundGeomet
         if (shape.kind === 'rect') base.cornerRadius = number(rectCornerRadius(shape));
         else if (shape.kind === 'polygon' || shape.kind === 'line') base.cornerRadius = number(polygonCornerRadius(shape));
         if (shape.kind === 'arc') return { ...base, start: point(shape.start), end: point(shape.end), bulge: point(shape.bulge) };
-        if (shape.kind === 'circle') return { ...base, x: number(shape.x), y: number(shape.y), radius: number(shape.radius) };
+        if (shape.kind === 'circle') return { ...base, x: coordinate(shape.x), y: coordinate(shape.y), radius: number(shape.radius) };
         if (shape.kind === 'image') {
-            const geometry = parametricRectangles ? rectangleFrameFromPoints(shape.points)
+            const geometry = parametricRectangles ? rectangleFrameFromPoints(shape.points, coordinateDigits)
                 : { points: shape.points.map(clonePoint) };
             if (!compactArtwork) return { ...base, name: shape.name, artwork: structuredClone(shape.artwork), ...geometry };
             const encoded = encodePictureArtwork(shape.artwork);
@@ -210,7 +212,7 @@ export function serializeBoardShapes(state, { compactArtwork = true, roundGeomet
             if (previous === undefined) artworkIndices.set(key, index);
             return { ...base, name: shape.name, artwork, ...geometry };
         }
-        if (shape.kind === 'rect' && parametricRectangles) return { ...base, ...rectangleFrameFromPoints(shape.points) };
+        if (shape.kind === 'rect' && parametricRectangles) return { ...base, ...rectangleFrameFromPoints(shape.points, coordinateDigits) };
         const saved = { ...base, points: (shape.points || []).map(point) };
         if (roundGeometry && shape.kind === 'polygon') {
             collapseRoundedPolygon(saved);
