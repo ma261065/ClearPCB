@@ -201,6 +201,10 @@ scene. Visibility scans and grid coverage refresh run when movement exhausts
 Wrapper promotion is a browser hint, not a guarantee of repaint-free compositing.
 Run the browser scenarios with
 `node tools/browser-test.mjs "PCB wrapper pan"`.
+The copper-pan scenarios also run at fractional display scaling. They compare
+copper coverage with a one-device-pixel antialiasing allowance and explicitly
+check the hole interior with its foreground drawing hidden, so that drawing
+cannot conceal a broken copper clip.
 
 Track and via adapter hit tests use the same six-screen-pixel margin as legacy
 copper hit testing, not the selection manager's larger world-unit floor. Copper
