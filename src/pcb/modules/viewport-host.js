@@ -71,6 +71,7 @@ export function ensurePcbViewport(app) {
 
     app.viewport.onInteractionStart = (kind) => {
         cancelHoverUpdate(app);
+        dismissTrackContextMenu();
         if (kind !== 'pointer' && viewRaf) {
             cancelAnimationFrame(viewRaf);
             viewRaf = 0;
@@ -80,7 +81,6 @@ export function ensurePcbViewport(app) {
 
     app.viewport.onViewChanged = (view) => {
         if (!isEditorActive(app)) return;
-        if (!view || view.scaleChanged || view.boundsChanged) dismissTrackContextMenu();
         if (!view || view.scaleChanged || view.boundsChanged) hideNetTooltip(app);
         app.updateViewportStatus();
         pendingView = pendingView

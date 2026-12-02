@@ -53,14 +53,17 @@ export function handlePcbKeyDown(app, e) {
 
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === '+' || e.key === '=') {
+            dismissTrackContextMenu();
             app.viewport?.zoomIn();
             return true;
         }
         if (e.key === '-' || e.key === '_') {
+            dismissTrackContextMenu();
             app.viewport?.zoomOut();
             return true;
         }
         if (e.key === 'Home') {
+            dismissTrackContextMenu();
             selectPcbTool(app, 'select');
             app.setActiveRibbonTab('pcb-home');
             app.fitToContent();

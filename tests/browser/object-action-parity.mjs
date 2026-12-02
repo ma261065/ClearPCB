@@ -2,6 +2,44 @@ import assert from 'node:assert/strict';
 import { clickWorld, openSchematic, openPcb, viewCentre, viewportSettled } from './helpers/editor-helpers.mjs';
 
 export const scenarios = [{
+    name: 'pcb context menu survives properties layout changes but closes on navigation',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.evaluate(async () => {
+            const app = window.bootstrap.pcbApp;
+            const { Pad } = await import('/src/shapes/pad.js');
+            const { AddPadCommand } = await import('/src/pcb/modules/pad-commands.js');
+            app.history.execute(new AddPadCommand(app, new Pad({ x: 20, y: -20, size: 2, drill: 0.5 })));
+        });
+        const menu = page.locator('#pcbTrackContextMenu');
+        await clickWorld(page, 'pcb', 20, -20, { button: 'right' });
+        await menu.waitFor({ state: 'visible' });
+        await page.evaluate(() => {
+            const ribbon = document.getElementById('ribbonPCB');
+            ribbon.style.height = `${ribbon.getBoundingClientRect().height + 24}px`;
+        });
+        await viewportSettled(page, 'pcb');
+        assert.equal(await menu.count(), 1, 'a deferred Properties layout refresh does not dismiss the menu');
+        await menu.getByText('Delete pad', { exact: true }).click();
+        assert.equal(await page.evaluate(() => window.bootstrap.pcbApp.pads.length), 0,
+            'the menu action still deletes the selected pad');
+        await page.evaluate(() => window.bootstrap.pcbApp.history.undo());
+
+        for (const key of ['+', '-', 'Home']) {
+            await viewportSettled(page, 'pcb');
+            await clickWorld(page, 'pcb', 20, -20, { button: 'right' });
+            await menu.waitFor({ state: 'visible' });
+            await page.keyboard.press(key);
+            assert.equal(await menu.count(), 0, `${key} navigation dismisses the menu`);
+        }
+        await viewportSettled(page, 'pcb');
+        await clickWorld(page, 'pcb', 20, -20, { button: 'right' });
+        await menu.waitFor({ state: 'visible' });
+        await page.mouse.move(900, 400);
+        await page.mouse.wheel(0, -100);
+        await menu.waitFor({ state: 'hidden' });
+    },
+}, {
     name: 'schematic-properties-offer-context-node-segment-and-text-actions',
     async run(page, url) {
         await openSchematic(page, url);

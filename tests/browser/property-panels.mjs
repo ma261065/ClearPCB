@@ -63,7 +63,7 @@ export const scenarios = [
             await page.locator('#pcbToolSelect').click();
             await clickAt(page, 20, -20);
             assert.equal(await title(page), 'Pad');
-            assert.deepEqual(await rows(page), ['locked', 'padShape', 'layer', 'net', 'size', 'drill']);
+            assert.deepEqual(await rows(page), ['locked', 'padShape', 'layer', 'net', 'x', 'y', 'size', 'drill']);
             const size = Number(await page.locator('#pcbPropPadSize').inputValue());
 
             const { start, during } = await stepSpinnerOneRun(page, '#pcbPropPadSize', 3, () => pads(page));
@@ -79,7 +79,7 @@ export const scenarios = [
                 'the drill limit follows the size');
 
             await page.selectOption('#pcbPropPadShape', 'rectangle');
-            assert.deepEqual(await rows(page), ['locked', 'padShape', 'layer', 'net', 'size', 'ratio', 'drill', 'rotation'],
+            assert.deepEqual(await rows(page), ['locked', 'padShape', 'layer', 'net', 'x', 'y', 'size', 'ratio', 'drill', 'rotation'],
                 'an elongated pad shows ratio and rotation');
             await page.locator('#pcbPropObjectLocked').check();
             assert.equal(await page.locator('#pcbPropPadSize').isDisabled(), true, 'a locked pad is read-only');
@@ -312,7 +312,9 @@ scenarios.push({
         assert.equal(await heading.textContent(), 'Circle', 'single selection title is unchanged');
         assert.equal(await summary.count(), 0, 'single selections do not show a count row');
         await page.evaluate(() => window.bootstrap.schematicApp.selection.clearSelection());
-        assert.equal(await summary.textContent(), 'None selected', 'empty selection feedback is preserved');
+        assert.equal(await summary.count(), 0, 'empty selection does not restore the old summary');
+        assert.equal(await page.locator('#propertiesPanel .props-placeholder').textContent(),
+            'Click an object to see its properties', 'empty selection feedback is preserved');
     },
 });
 

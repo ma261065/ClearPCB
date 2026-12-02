@@ -428,7 +428,9 @@ Via diameter retains up to four decimals when its drill sets a fractional minimu
 
 Pop-up menus (context menus and the lock icon's unlock menu) come from
 `shared/ui/context-menu.js` in both editors: opened at the pointer, one per id,
-closed by choosing an item, an outside press or Escape. Every Properties number
+closed by choosing an item, an outside press or Escape. PCB track/object menus
+also close on pan/zoom gestures and view-navigation shortcuts, but not on deferred
+viewport refreshes caused by Properties ribbon layout changes. Every Properties number
 field, in both editors, commits through `shared/ui/settled-input.js`, so a run of
 spinner clicks is one undo step and one pour/DRC refresh: the commit comes after a
 quiet period, or at once on Enter or when the field loses focus. Fields with a live

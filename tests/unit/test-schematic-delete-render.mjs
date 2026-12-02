@@ -126,7 +126,8 @@ function expectDeletionNotification(app, selection = []) {
             'A surviving segment-deletion fragment remains selected in Properties');
         assert.equal(document.querySelector('.ribbon-tab.active').dataset.tab, 'properties');
     } else {
-        assert.ok(app.ui.propertiesPanel.textContent.includes('None selected'), 'Selection subscribers clear stale Properties');
+        assert.equal(app.ui.propertiesPanel.querySelector('.props-placeholder').textContent,
+            'Click an object to see its properties', 'Selection subscribers clear stale Properties');
         assert.equal(document.getElementById('prop_lineWidth'), null);
         assert.equal(document.getElementById('prop_net'), null);
         assert.equal(document.querySelector('.ribbon-tab.active').dataset.tab, 'home', 'Empty selection leaves Properties');
