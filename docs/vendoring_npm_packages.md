@@ -87,13 +87,34 @@ Pop-Location
 
 | File | Package | GitHub | Version | Size | License |
 |------|---------|--------|---------|------|---------|
-| `clipper.esm.js` | jsclipper / ClipperLib | [junmer/clipper-lib](https://github.com/junmer/clipper-lib) | 6.4.2.2 | ~97KB | Boost Software License |
-| `earcut.module.js` | earcut | [mapbox/earcut](https://github.com/mapbox/earcut) | — | ~21KB | ISC |
-| `fflate.module.js` + `fflate.module.d.ts` | fflate | [101arrowz/fflate](https://github.com/101arrowz/fflate) | — | ~31KB + declarations | MIT |
-| `jspdf.umd.min.js` | jspdf | [MrRio/jsPDF](https://github.com/MrRio/jsPDF) | 2.5.1 | ~356KB | MIT |
-| `svg2pdf.umd.min.js` | svg2pdf.js | [yWorks/svg2pdf.js](https://github.com/yWorks/svg2pdf.js) | — | ~81KB | MIT |
-| `three.module.js` | three (core only) | [mrdoob/three.js](https://github.com/mrdoob/three.js) | 0.184.0 | ~502KB | MIT |
+| `clipper.esm.js` | clipper-lib / ClipperLib | [junmer/clipper-lib](https://github.com/junmer/clipper-lib) | 6.4.2 (runtime 6.4.2.2) | ~97KB | Boost Software License |
+| `earcut.module.js` | earcut | [mapbox/earcut](https://github.com/mapbox/earcut) | 3.2.4 | ~43KB | ISC |
+| `fflate.module.js` + `fflate.module.d.ts` | fflate | [101arrowz/fflate](https://github.com/101arrowz/fflate) | 0.8.3 | ~33KB + declarations | MIT |
+| `jspdf.umd.min.js` | jspdf | [parallax/jsPDF](https://github.com/parallax/jsPDF) | 4.2.1 | ~410KB | MIT |
+| `svg2pdf.umd.min.js` | svg2pdf.js | [yWorks/svg2pdf.js](https://github.com/yWorks/svg2pdf.js) | 2.9.0 | ~86KB | MIT |
+| `three.module.js` | three (core only) | [mrdoob/three.js](https://github.com/mrdoob/three.js) | 0.187.0 | ~527KB | MIT |
 | `imagetracer.js` | imagetracerjs | [jankovicsandras/imagetracerjs](https://github.com/jankovicsandras/imagetracerjs/tree/1.2.6) | 1.2.6 | ~46KB | Unlicense |
+
+Latest stable releases were checked on 2026-12-02. ClipperLib and ImageTracerJS
+were already current and retain their existing adaptations. The npm package
+`clipper-lib@6.4.2` reports `ClipperLib.version` as `6.4.2.2`; these are two
+version identifiers for the same upstream release.
+
+The current update used esbuild 0.28.2. Preserve the following entry points and
+distribution formats when updating:
+
+- `earcut.module.js`: copy `earcut/src/earcut.js`, retaining its standalone ESM
+  exports, with the package's full ISC license and `// @ts-nocheck` prepended.
+- `fflate.module.js`: bundle `fflate/esm/browser.js` as minified ESM, with the
+  package's full MIT license prepended. Do not bundle its Node entry point:
+  browser ZIP operations use browser workers. The adjacent declarations are
+  ClearPCB's maintained API subset, not a copy of the upstream declarations.
+- `jspdf.umd.min.js` and `svg2pdf.umd.min.js`: copy the matching files from each
+  package's `dist/` directory, retaining their embedded license notices.
+  svg2pdf 2.9.0 supports jsPDF 4.x; the browser loader still uses their UMD globals.
+- `three.module.js`: bundle the core export list below as minified ESM, with
+  `// @ts-nocheck` and the package's full MIT license prepended. Retain dependency
+  license comments with esbuild's `--legal-comments=inline`.
 
 ImageTracerJS is downloaded from the upstream `1.2.6` tag's
 `imagetracer_v1.2.6.js` rather than bundled from npm. The full upstream license is
