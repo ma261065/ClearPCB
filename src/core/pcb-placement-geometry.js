@@ -1,4 +1,4 @@
-import { placementPose } from '../shared/pcb/board-geometry.js';
+import { placementPadPosition, placementPose } from '../shared/pcb/board-geometry.js';
 
 const resolvedPlacementFields = ['x', 'y', 'rotation', 'mirror', 'side', 'padOffsets', 'pasteOffsets', 'silks',
     'pads', 'name', 'reference', 'outline', 'refVisible', 'refDx', 'refDy', 'refRot', 'refSize', 'refStrokeWidth'];
@@ -47,7 +47,7 @@ export function captureResolvedPlacement(placement) {
 export function updatePlacementPadPositions(placement) {
     const pose = placementPose(placement);
     for (const offset of placement.padOffsets || []) {
-        const { x, y } = pose.xf(offset.dx, offset.dy);
+        const { x, y } = placementPadPosition(pose, offset.dx, offset.dy);
         placement.pads.set(offset.padId, { x, y, number: offset.number });
     }
 }

@@ -23,7 +23,8 @@ const edit = change => {
 };
 
 for (const [what, change] of [['a move', { x: 55, y: -25 }], ['a new radius', { radius: 4 }],
-    ['another layer', { layer: 'bottom-copper' }], ['rounded corners', { kind: 'rect', cornerRadius: 1 }]]) {
+    ['another layer', { layer: 'bottom-copper' }], ['rounded corners', { kind: 'rect', cornerRadius: 1,
+        outline: [{ x: 50, y: -30 }, { x: 60, y: -30 }, { x: 60, y: -20 }, { x: 50, y: -20 }] }]]) {
     setComputedFill(fill, stale);
     edit(change);
     assert.equal(getComputedFill(fill), null, `${what} drops the copper computed for the old outline`);

@@ -701,8 +701,8 @@ unit/router preferences are also saved project edits. Temporarily blank or inval
 dimensions retain the last valid model value and show native field validation.
 Project preparation rejects nonpositive/nonfinite dimensions before replacing
 live content. These numeric fields opt out of shared two-decimal formatting.
-Project serialization still rounds dimensions to four decimals at the file
-boundary. Local defaults store canonical millimetre values and read stored
+Committed PCB dimensions and project serialization use three decimal places.
+Local defaults store canonical millimetre values and read stored
 display-unit strings under the same storage key.
 
 `pcb/modules/board-outline-resize.js` owns board-outline handles, board-size

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { ProjectDocument } from '../../src/core/ProjectDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 import { Track } from '../../src/shapes/track.js';
 import { bulgePointFromRatio } from '../../src/core/geometry.js';
 import { Via } from '../../src/shapes/via.js';
@@ -134,6 +135,8 @@ for (const [scope, field, value] of [
     const collection = app.tracks, copy = collection[0];
     assert.notEqual(copy, track);
     assert.equal(copy.id, track.id);
+    if (field === 'Width') assert.equal(scope === 'whole' ? copy.width : copy.getEdgeWidth(edgeId), value);
+    if (field === 'CornerRadius') assert.equal(scope === 'whole' ? copy.cornerRadius : copy.nodeCornerRadius(nodeId), value);
     assert.deepEqual(copy.nodes, track.nodes);
     assert.deepEqual(copy.padConnections, track.padConnections);
     assert.deepEqual(copy.sourceBoardShape, track.sourceBoardShape);
@@ -181,6 +184,8 @@ for (const [scope, field, value] of [
         input.emit('change');
         flushSettledChanges();
         assert.equal(app.history.undoStack.length, 1);
+        if (field === 'Width') assert.equal(scope === 'whole' ? track.width : track.getEdgeWidth(edgeId), 2.346);
+        if (field === 'CornerRadius') assert.equal(scope === 'whole' ? track.cornerRadius : track.nodeCornerRadius(nodeId), 4.568);
         const after = model.captureGeometry();
         assert.notDeepEqual(after, original);
         app.history.undo();
@@ -386,8 +391,9 @@ for (const scope of ['whole', 'segment']) {
     track.setEdgeAttr(edgeId, 'width', 0.876543219);
     const before = track.captureState();
     input.emit('change', 1.765432198);
+    assert.equal(app.tracks[0].getEdgeWidth(edgeId), 1.765432198, 'Change-only events preview at full precision');
     flushSettledChanges();
-    assert.equal(track.getEdgeWidth(edgeId), 1.765432198, 'Change-only events preview before committing');
+    assert.equal(track.getEdgeWidth(edgeId), 1.765, 'Change-only events commit rounded width');
     app.history.undo();
     assert.deepEqual(track.captureState(), before, 'Baseline is captured at first edit, not panel opening');
     input.emit('input', 4);
@@ -395,6 +401,22 @@ for (const scope of ['whole', 'segment']) {
     input.emit('change');
     flushSettledChanges();
     assert.equal(app.history.canRedo(), true);
+    cases++;
+}
+
+for (const scope of ['whole', 'node']) {
+    const f = fixture(scope), { app, track, nodeId } = f;
+    const before = track.captureState(), input = f.input('CornerRadius');
+    input.emit('input', 0.0001);
+    assert.equal(scope === 'whole' ? app.tracks[0].cornerRadius : app.tracks[0].nodeCornerRadius(nodeId), 0.0001);
+    assert.deepEqual(track.captureState(), before);
+    input.emit('change');
+    flushSettledChanges();
+    assert.equal(scope === 'whole' ? track.cornerRadius : track.nodeCornerRadius(nodeId), 0);
+    app.history.undo();
+    assert.deepEqual(track.captureState(), before);
+    app.history.redo();
+    assert.equal(scope === 'whole' ? track.cornerRadius : track.nodeCornerRadius(nodeId), 0);
     cases++;
 }
 
@@ -517,14 +539,16 @@ for (const axis of ['x', 'y']) {
     input.emit('input', value);
     input.emit('change');
     flushSettledChanges();
-    assert.equal(track.nodes.get(nodeId)[axis], sign * value, 'Typed coordinates retain their exact value');
+    const committed = pcbPosition({ x: axis === 'x' ? sign * value : point.x,
+        y: axis === 'y' ? sign * value : point.y });
+    assert.equal(track.nodes.get(nodeId)[axis], committed[axis], 'Typed coordinates are rounded when committed');
     assert.equal(input.value, formatPositionInputValue(value));
     assert.equal(app.history.undoStack.length, 1);
     app.history.undo();
     assert.deepEqual(model.captureGeometry(), before);
     assert.equal(input.value, formatPositionInputValue(sign * point[axis]), 'Undo refreshes the node coordinate');
     app.history.redo();
-    assert.equal(track.nodes.get(nodeId)[axis], sign * value);
+    assert.equal(track.nodes.get(nodeId)[axis], committed[axis]);
     assert.equal(input.value, formatPositionInputValue(value), 'Redo refreshes the node coordinate');
     document.activeElement = null;
     cases++;
@@ -571,11 +595,11 @@ for (const finish of ['cancel', 'commit']) {
         assert.deepEqual(model.captureGeometry(), before);
     } else {
         finishVertexDrag(app);
-        assert.deepEqual(track.nodes.get(nodeId), preview);
+        assert.deepEqual(track.nodes.get(nodeId), pcbPosition(preview));
         app.history.undo();
         assert.deepEqual(model.captureGeometry(), before);
         app.history.redo();
-        assert.deepEqual(track.nodes.get(nodeId), preview);
+        assert.deepEqual(track.nodes.get(nodeId), pcbPosition(preview));
         app.history.undo();
     }
     assert.equal(f.input('NodeX').value, formatPositionInputValue(point.x));

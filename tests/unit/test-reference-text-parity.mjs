@@ -207,7 +207,7 @@ console.log('PASS placement commands persist into project state through execute/
     }
     assert.equal(editor.viewport.svg.style.cursor, 'default');
     assert.equal(ref.style.display, '');
-    assert.match(refAttributes.get('transform'), /translate\(5.123456, -6.234567\)/);
+    assert.match(refAttributes.get('transform'), /translate\(5.123, -6.235\)/);
     assert.match(refAttributes.get('transform'), /rotate\(/);
     const pending = new SetPlacementLockedCommand(editor, 'part', false);
     const replacement = { ...moved, x: 999 };

@@ -338,7 +338,11 @@ try {
                 for (const { child, removals } of haloStates) {
                     assert.equal(child.parentNode, overlay);
                     assert.equal(child.removals || 0, removals, `${shape.kind} never detaches its halo`);
-                    assert.equal(child.attributes.get('transform'), transform);
+                    const actual = child.attributes.get('transform').match(/^translate\(([^ ]+) ([^)]+)\)$/);
+                    const expected = transform.match(/^translate\(([^ ]+) ([^)]+)\)$/);
+                    assert.ok(actual && expected);
+                    assert.ok(Math.abs(Number(actual[1]) - Number(expected[1])) < 1e-12);
+                    assert.ok(Math.abs(Number(actual[2]) - Number(expected[2])) < 1e-12);
                 }
             };
             assertTranslatedHalo('translate(7 -2)');

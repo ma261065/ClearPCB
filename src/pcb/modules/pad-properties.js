@@ -9,7 +9,8 @@
  */
 import { noteEditSettled } from './refresh-state.js';
 import { pcbSelectionDeleteActions } from './editor-actions.js';
-import { formatPositionInputValue } from '../../core/number-inputs.js';
+import { formatNumberInputValue, formatPositionInputValue } from '../../core/number-inputs.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
 import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { pcbToolBlockNotice } from './tool-lifecycle.js';
 import { getGroupPreview, refreshBoxSelectionHighlights } from './box-select.js';
@@ -92,6 +93,7 @@ export function showPadEditor(app, pad, tool) {
          */
         const number = (key, id, label, extra) => ({
             key, id, type: 'number', label, value: current[key], mixed: mixed(key), disabled: readOnly, hold,
+            ...(key === 'rotation' ? { numberFormat: 'rotation', format: formatNumberInputValue } : {}),
             preview: /** @param {number} value */ value => previewNumber(key, value),
             commit: () => binding.commit(),
             cancel: () => { const active = preview !== null; binding.cancel(); return active; },
@@ -125,7 +127,7 @@ export function showPadEditor(app, pad, tool) {
             number('drill', 'pcbPropPadDrill', 'Drill (mm)', { min: 0, max: maxDrill(), step: 0.05, title: '0 = no hole',
                 normalize: value => Math.min(value, maxDrill()) }),
             ...(showRotation ? [number('rotation', 'pcbPropPadRotation', 'Rotation (°)', { step: 1,
-                normalize: value => ((value % 360) + 360) % 360 })] : []),
+                normalize: pcbAngle })] : []),
         ];
         return /** @type {PropertyPanel} */ ({ title: pad ? selectionPropertyTitle('Pad', pads.length) : 'New Pad', fields,
             actions: pad ? pcbSelectionDeleteActions(app, lockEntries) : notice?.actions });
@@ -182,6 +184,7 @@ export function showPadEditor(app, pad, tool) {
         if (!preview) return;
         if (commit && !editable()) commit = false;
         const move = position;
+        const dimension = activeProperty === 'size' || activeProperty === 'drill' ? activeProperty : null;
         position = null;
         preview = null;
         noteEditSettled(app);
@@ -194,7 +197,7 @@ export function showPadEditor(app, pad, tool) {
                 const commands = changes.map(({ pad, before, after }) => new ModifyPadCommand(app, pad, before, after));
                 if (move) commands.push(...positionTrackCommands(app, move.tracks, move.dx, move.dy));
                 app.history.execute(commands.length === 1 ? commands[0] : new CompoundCommand(commands));
-            } : undefined);
+            } : undefined, dimension);
         } finally {
             refreshBoxSelectionHighlights(app);
             refresh();

@@ -10,7 +10,7 @@ import { Pad } from '../../src/shapes/pad.js';
 import { createPcbText, serializePcbText, TEXT_LAYERS } from '../../src/core/pcb-text.js';
 import { loadBoardShapeData, serializeBoardShapes } from '../../src/core/pcb-board-shapes.js';
 import { CopperFill } from '../../src/shapes/copper-fill.js';
-import { boardBoundary, boardDimensions, rectangleBoardOutline } from '../../src/shared/pcb/board-outline.js';
+import { boardBoundary, boardDimensions, getBoardOutline, rectangleBoardOutline } from '../../src/shared/pcb/board-outline.js';
 import { PANEL_DEFAULTS, panelSettings } from '../../src/core/pcb-panelization.js';
 import { buildPanelLayout } from '../../src/pcb/modules/panelization.js';
 
@@ -63,12 +63,12 @@ track._svgElements = [artwork];
 const saved = model.serializeEntities();
 assert.deepEqual(saved.tracks[0].nd.n0, [1.235, 2], 'Track positions save with three-decimal precision');
 assert.equal(saved.boardShapes[0].points, undefined, 'Rectangle saves remain parametric');
-assert.equal(saved.boardShapes[1].radius, 1.2346);
+assert.equal(saved.boardShapes[1].radius, 1.235);
 assert.deepEqual(saved.boardShapes[3].artwork, { encoding: 'reference-v1', index: 2 },
     'Repeated image artwork retains deduplicated storage');
 assert.equal(model.boardShapes[1].radius, 1.234567, 'Saving leaves live shape geometry unrounded');
 assert.deepEqual(saved.texts, [{ id: 'annotation', content: 'Data', x: 1.235, y: -2.346,
-    size: 3.4568, rotation: 23.4568, layer: 'bottom-copper', strokeWidth: 0.2346, border: true }]);
+    size: 3.457, rotation: 23.46, layer: 'bottom-copper', strokeWidth: 0.235, border: true }]);
 assert.equal(text.x, 1.234567, 'File rounding does not mutate live text');
 assert.doesNotThrow(() => JSON.stringify(saved), 'Rendering state is never serialized');
 assert.equal(track.width, 0.234567, 'Saving leaves live precision untouched');
@@ -126,6 +126,12 @@ assert.throws(() => reloaded.load({ stackup: defaultPcbStackup(), tracks: [{ typ
 assert.deepEqual(reloaded.serializeEntities(), before, 'Invalid input is rejected before replacing live entities');
 assert.throws(() => reloaded.load({ stackup: defaultPcbStackup(), texts: [null] }), TypeError);
 assert.deepEqual(reloaded.serializeEntities(), before, 'Invalid text preparation cannot clear live entities');
+assert.throws(() => reloaded.load({ stackup: defaultPcbStackup(),
+    placements: { part: { x: 0, y: 0, refSize: 0.0001 } } }), /refSize/);
+assert.deepEqual(reloaded.serializeEntities(), before, 'Invalid reference dimensions cannot clear live entities');
+reloaded.designSettings.update({ viaDiameter: 1, viaDrill: 0.5 });
+assert.throws(() => reloaded.load({ stackup: defaultPcbStackup(), design: { viaDiameter: 0.3 } }), /Via Diameter/);
+assert.deepEqual(reloaded.serializeEntities(), before, 'Invalid merged design settings cannot clear live entities');
 assert.throws(() => reloaded.load({ stackup: {
     copperLayers: ['top-copper', 'inner-copper-1', 'inner-copper-2', 'bottom-copper'],
 } }), /two-layer/);
@@ -158,6 +164,7 @@ console.log('PASS headless PCB copper/text ownership, alias compatibility, preci
 const dimensionsModel = new PcbDocument();
 const dimensions = dimensionsModel.board;
 const preciseDimensions = { width: 37.123456, height: 21.234567, radius: 2.345678 };
+const normalizedDimensions = { width: 37.123, height: 21.235, radius: 2.346 };
 const legacyBoard = { stackup: defaultPcbStackup(), board: preciseDimensions };
 Object.assign(dimensions, preciseDimensions);
 assert.deepEqual(boardBoundary(dimensionsModel), { x: 0, y: -preciseDimensions.height,
@@ -166,15 +173,25 @@ assert.deepEqual(boardBoundary(dimensionsModel), { x: 0, y: -preciseDimensions.h
 for (const data of [legacyBoard, compactProjectAliases({ pcb: legacyBoard }).pcb]) {
     dimensionsModel.load(data);
     assert.equal(dimensionsModel.board, dimensions, 'Loading retains dimension-object identity');
-    assert.deepEqual(dimensions, preciseDimensions, 'Legacy dimensions load without an editor');
+    assert.deepEqual(dimensions, normalizedDimensions, 'Legacy dimensions use the authoritative rectangle frame');
     const savedDimensions = dimensionsModel.serializeBoardDimensions();
-    assert.deepEqual(savedDimensions, { width: 37.1235, height: 21.2346, radius: 2.3457 });
+    assert.deepEqual(savedDimensions, normalizedDimensions);
     savedDimensions.width = 999;
-    assert.deepEqual(dimensions, preciseDimensions, 'Save snapshots neither alias nor round live dimensions');
-    const expected = rectangleBoardOutline(preciseDimensions.width, preciseDimensions.height, preciseDimensions.radius);
-    assert.deepEqual(dimensionsModel.boardShapes, [expected], 'Both field formats normalize legacy dimensions into one outline');
-    assert.deepEqual(boardBoundary(dimensionsModel), boardBoundary({ boardShapes: [expected] }),
-        'Geometry queries use the normalized rounded outline');
+    assert.deepEqual(dimensions, normalizedDimensions, 'Save snapshots do not alias live dimensions');
+    const outline = getBoardOutline(dimensionsModel);
+    assert.equal(outline.rectangleFrame.width, normalizedDimensions.width);
+    assert.equal(outline.rectangleFrame.height, normalizedDimensions.height);
+    assert.equal(dimensionsModel.boardShapes.length, 1, 'Both field formats normalize into one outline');
+    const bounds = boardBoundary(dimensionsModel);
+    assert.equal(bounds.w, Math.max(...outline.points.map(point => point.x)) - Math.min(...outline.points.map(point => point.x)));
+    assert.equal(bounds.h, Math.max(...outline.points.map(point => point.y)) - Math.min(...outline.points.map(point => point.y)));
+    const copy = new PcbDocument();
+    copy.load(dimensionsModel.serialize());
+    assert.deepEqual(copy.board, normalizedDimensions,
+        'Save/reopen preserves frame dimensions and radius');
+    const restoredBounds = boardBoundary(copy);
+    for (const key of ['x', 'y', 'w', 'h']) assert.equal(restoredBounds[key], bounds[key],
+        'Save/reopen preserves physical bounds');
 }
 for (const [outline, expected] of [
     [rectangleBoardOutline(12, 7, 1), { width: 12, height: 7, radius: 1 }],
@@ -186,6 +203,23 @@ for (const [outline, expected] of [
     dimensionsModel.load({ ...legacyBoard, boardShapes: [outline] });
     assert.deepEqual(dimensions, expected, 'Actual outline bounds override saved dimension metadata');
     assert.deepEqual(dimensionsModel.serializeBoardDimensions(), expected);
+}
+{
+    const vertical = { ...rectangleBoardOutline(12.3456, 7.6543),
+        points: [{ x: 0, y: 0 }, { x: 0, y: 12.3456 }, { x: -7.6543, y: 12.3456 }, { x: -7.6543, y: 0 }] };
+    dimensionsModel.load({ ...legacyBoard, boardShapes: [vertical] });
+    assert.deepEqual(dimensions, { width: 7.654, height: 12.346, radius: 0 },
+        'A vertical frame maps its height to the board width');
+    const copy = new PcbDocument();
+    copy.load(dimensionsModel.serialize());
+    assert.deepEqual(copy.board, dimensions, 'Vertical frame dimensions survive reopening');
+}
+{
+    const curved = { ...rectangleBoardOutline(20, 10), segmentBulges: { 0: 0.25 } };
+    dimensionsModel.load({ ...legacyBoard, boardShapes: [curved] });
+    const bounds = boardBoundary(dimensionsModel);
+    assert.deepEqual(dimensions, { width: bounds.w, height: bounds.h, radius: 0 },
+        'Curved sides use their physical outline bounds rather than the rectangular frame');
 }
 for (const data of [null, { stackup: defaultPcbStackup() },
     { stackup: defaultPcbStackup(), board: { width: 0, height: 25, radius: 2 } }]) {
@@ -203,13 +237,13 @@ const panelModel = new PcbDocument();
 assert.equal(panelModel.serializePanelization(), null);
 const panelInput = { rows: 3, rowSpacing: 2.123456, verticalTabOffset: -0.123456,
     horizontalPositioningHoles: true, noteCreated: true };
-const expectedPanel = { ...PANEL_DEFAULTS, ...panelInput };
+const expectedPanel = { ...PANEL_DEFAULTS, ...panelInput, rowSpacing: 2.123, verticalTabOffset: -0.123 };
 panelModel.loadPanelization(panelInput);
 panelInput.rows = 9;
 assert.deepEqual(panelModel.panelization, expectedPanel, 'Loading normalizes a detached settings object');
 assert.equal(panelModel.texts.size, 0, 'Model loading never generates presentation notes');
 const savedPanel = panelModel.serializePanelization();
-assert.deepEqual(savedPanel, expectedPanel, 'Panel dimensions retain their existing full save precision');
+assert.deepEqual(savedPanel, expectedPanel, 'Panel dimensions save at committed precision');
 savedPanel.columns = 10;
 assert.deepEqual(panelModel.panelization, expectedPanel, 'Saved panel snapshots cannot mutate live settings');
 const previousPanel = panelModel.panelization;
@@ -250,20 +284,20 @@ snapshotModel.placementState.record('U1', { x: 3.123456, y: -4.234567, rotation:
 snapshotModel.loadPanelization(expectedPanel);
 const grid = { gridSize: 0.123456, gridStyle: 'dots', units: 'inch', gridVisible: false, snapToGrid: false };
 const expectedSnapshot = compactProjectAliases({ pcb: {
-    stackup: defaultPcbStackup(), board: { width: 37.1235, height: 21.2346, radius: 2.3457 },
-    design: { trackWidth: 0.2, clearance: 0.1235, viaDiameter: 0.3, viaDrill: 0.15, units: 'inch', router: 'pathfinder',
+    stackup: defaultPcbStackup(), board: normalizedDimensions,
+    design: { trackWidth: 0.2, clearance: 0.123, viaDiameter: 0.3, viaDrill: 0.15, units: 'inch', router: 'pathfinder',
         excludeSameFootprintPadClearance: false },
     panelization: expectedPanel, settings: grid, ...snapshotModel.serializeEntities(),
-    placements: { U1: { x: 3.123, y: -4.235, rotation: 90, side: 'bottom', refVisible: false, refDx: 0.1235 } },
+    placements: { U1: { x: 3.123, y: -4.235, rotation: 90, side: 'bottom', refVisible: false, refDx: 0.123 } },
 } }).pcb;
 const snapshot = snapshotModel.serialize(grid);
 assert.equal(typeof document, 'undefined', 'Complete authored serialization needs no editor or DOM');
 assert.deepEqual(snapshot, expectedSnapshot, 'Model saves retain the complete existing compact PCB section');
 assert.deepEqual(Object.keys(snapshot).sort(), ['stackup', 'board', 'design', 'panelization', 'settings',
     'boardShapes', 'tracks', 'vias', 'pads', 'texts', 'placements'].sort());
-assert.equal(snapshotModel.board.width, preciseDimensions.width);
-assert.equal(snapshotModel.designSettings.values.clearance, 0.123456);
-assert.equal(snapshotModel.placementState.overrides.get('U1').x, 3.123456);
+assert.equal(snapshotModel.board.width, normalizedDimensions.width);
+assert.equal(snapshotModel.designSettings.values.clearance, 0.123);
+assert.equal(snapshotModel.placementState.overrides.get('U1').x, 3.123);
 assert.equal(snapshotModel.serialize().settings, undefined, 'Headless saves do not invent viewport preferences');
 assert.equal('settings' in JSON.parse(JSON.stringify(snapshotModel.serialize())), false);
 assert.deepEqual(grid, { gridSize: 0.123456, gridStyle: 'dots', units: 'inch', gridVisible: false, snapToGrid: false });
@@ -320,8 +354,8 @@ for (const empty of [null, { stackup: defaultPcbStackup() }]) {
 }
 loadingModel.load(expectedSnapshot);
 loadingModel.load({ stackup: defaultPcbStackup(), design: { trackWidth: 0.345678 } });
-assert.deepEqual(loadingModel.designSettings.values, { ...loadedDesign, trackWidth: 0.345678 },
-    'Partial design sections retain the existing merge semantics without rounding');
+assert.deepEqual(loadingModel.designSettings.values, { ...loadedDesign, trackWidth: 0.346 },
+    'Partial design sections merge with canonical dimensions');
 loadingModel.load(expectedSnapshot);
 loadingModel.clear();
 assert.equal(loadingModel.designSettings, designState);
@@ -471,19 +505,21 @@ try {
     assert.equal(model.texts.has(added.id), false);
     history.redo();
     assert.equal(model.texts.get(added.id), added, 'Adding text keeps entity identity through undo/redo');
+    const originalTextPosition = { x: added.x, y: added.y };
     history.execute(new MoveTextCommand(app, added.id, added.x, added.y, Math.PI, -Math.PI));
-    assert.equal(model.texts.get(added.id).x, Math.PI);
+    assert.equal(model.texts.get(added.id).x, 3.142);
+    assert.equal(model.texts.get(added.id).y, -3.142);
     history.undo();
-    assert.equal(added.x, text.x);
+    assert.deepEqual({ x: added.x, y: added.y }, originalTextPosition);
     history.redo();
-    assert.equal(added.x, Math.PI, 'Move undo/redo does not round coordinates');
+    assert.equal(added.x, 3.142, 'Move undo/redo preserves the committed position');
     const beforeEdit = serializePcbText(added);
     history.execute(new EditTextCommand(app, added.id, {
         content: '', size: Math.PI, strokeWidth: 0.123456, rotation: 90.123456, layer: 'top-silk', border: false,
     }));
     const afterEdit = serializePcbText(added);
-    assert.equal(afterEdit.rotation, 90.123456);
-    assert.equal(afterEdit.size, Math.PI);
+    assert.equal(afterEdit.rotation, 90.12);
+    assert.equal(afterEdit.size, 3.142);
     assert.equal(afterEdit.border, undefined);
     history.undo();
     assert.deepEqual(serializePcbText(added), beforeEdit);

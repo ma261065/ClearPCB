@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { PcbDocument } from '../../src/core/PcbDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { createPcbText, TEXT_LAYERS } from '../../src/core/pcb-text.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 import { pcbTextBounds } from '../../src/pcb/modules/pcb-text.js';
 import { createPcbTextSelectionAdapter } from '../../src/pcb/modules/pcb-text-selection.js';
 import { getTextPosePreviewTexts, previewTextPose } from '../../src/pcb/modules/text-commands.js';
@@ -26,7 +27,7 @@ const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 
 function fixture(layer) {
     const pcbDocument = new PcbDocument();
-    const text = createPcbText({ id: 'text', content: 'Preview', x: Math.PI, y: -Math.E,
+    const text = createPcbText({ id: 'text', content: 'Preview', x: 3.142, y: -2.718,
         rotation: 37.123456789, layer, border: true, size: 1.23456789, strokeWidth: 0.123456789 });
     const unrelated = createPcbText({ id: 'other', x: 100, y: 100, layer });
     pcbDocument.texts.set(text.id, text);
@@ -128,15 +129,18 @@ for (const layer of TEXT_LAYERS) for (const gesture of ['move', 'rotate']) {
             assert.ok(!getTextDrag(app));
             assert.ok(!isRotationHandleDragActive(app));
             if (finish === 'commit') {
-                assert.deepEqual(text, final);
-                assert.equal(getTextElement(app, text.id).getAttribute('transform'), previewSvg);
+                const committed = { ...final, ...pcbPosition(final) };
+                assert.deepEqual(text, committed);
+                const committedSvg = getTextElement(app, text.id).getAttribute('transform');
+                assert.notEqual(committedSvg, originalSvg);
                 assert.equal(app.history.undoStack.length, 1);
                 assert.equal(app.history.canRedo(), false);
                 app.history.undo();
                 assert.deepEqual(text, original);
                 assert.equal(getTextElement(app, text.id).getAttribute('transform'), originalSvg);
                 app.history.redo();
-                assert.deepEqual(text, final);
+                assert.deepEqual(text, committed);
+                assert.equal(getTextElement(app, text.id).getAttribute('transform'), committedSvg);
             } else if (finish !== 'load') {
                 assert.deepEqual(text, original);
                 assert.equal(app.history.canUndo(), false);

@@ -13,7 +13,7 @@ const definition = distance => ({
     footprintShapes: [`PAD~RECT~-${distance}~0~1~1~1~both~1~0~0.5`,
         `PAD~RECT~${distance}~0~1~1~1~both~1~0~0.5`],
 });
-const seed = { x: Math.PI, y: -Math.E, rotation: 37.123456, refDx: 3.123456, refRot: 90, locked: true };
+const seed = { x: Math.PI, y: -Math.E, rotation: 37.12, refDx: 3.123456, refRot: 90, locked: true };
 for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
     const project = new ProjectDocument();
     const component = new Component(definition(2), { id: 'part' });
@@ -37,8 +37,8 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
         const sign = current.mirror !== (current.side === 'bottom') ? -1 : 1;
         for (const [id, offset] of [['n0', -distance], ['n1', distance]]) {
             const node = track.nodes.get(id);
-            assert.ok(Math.abs(node.x - (current.x + sign * offset * Math.cos(radians))) < 1e-12);
-            assert.ok(Math.abs(node.y - (current.y + sign * offset * Math.sin(radians))) < 1e-12);
+            assert.equal(node.x, Number((current.x + sign * offset * Math.cos(radians)).toFixed(3)));
+            assert.equal(node.y, Number((current.y + sign * offset * Math.sin(radians)).toFixed(3)));
         }
         assert.equal(track.nodes, graphNodes);
         assert.equal(track.padConnections, bonds);
@@ -71,11 +71,11 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
         history.execute(create());
         verify();
         assert.equal(track._bounds, null, 'Model mutations invalidate track bounds without rendering');
-        assert.equal(pose().refDx, seed.refDx);
+        assert.equal(pose().refDx, 3.123);
         assert.equal(pose().locked, true);
         snapshots.push(snapshot());
     }
-    assert.ok(Math.abs(snapshots[2].pose.rotation - 89.876544) < 1e-12);
+    assert.equal(snapshots[2].pose.rotation, 89.88);
     for (let cycle = 0; cycle < 2; cycle++) {
         for (let index = snapshots.length - 2; index >= 0; index--) {
             assert.equal(history.undo(), true);
@@ -96,14 +96,14 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
     verify(4);
     pending.undo();
     verify(4);
-    assert.equal(pose().rotation, 123.456789, 'Sparse pose edits preserve current unrelated authored fields');
-    assert.equal(pose().refSize, 2.345678);
+    assert.equal(pose().rotation, 123.46, 'Sparse pose edits preserve current unrelated authored fields');
+    assert.equal(pose().refSize, 2.346);
     assert.equal('elements' in pose(), false);
     assert.equal('_svgElements' in track, false);
     assert.equal(new ProjectDocument().pcbDocument.placementState.overrides.size, 0);
     const saved = model.placementState.serialize().part;
-    assert.equal(saved.rotation, 123.4568);
-    assert.equal(pose().rotation, 123.456789);
+    assert.equal(saved.rotation, 123.46);
+    assert.equal(pose().rotation, 123.46);
 }
 
 {
@@ -113,7 +113,7 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
     const state = project.pcbDocument.placementState;
     const artwork = {}; artwork.self = artwork;
     const initial = { ...seed, elements: [artwork], pads: new Map() };
-    const baseline = capturePlacementOverride(initial);
+    const baseline = capturePlacementOverride({ ...initial, x: 3.142, y: -2.718, refDx: 3.123 });
     const move = new MovePlacementCommand(project, 'part', seed.x, seed.y, 10, 20, initial);
     assert.equal(project.pcbDocument.serializeSection(), null, 'Construction does not seed automatic placements');
     initial.refDx = 999;
@@ -131,8 +131,8 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
     history.execute(move);
     project.schematicDocument.components.length = 0;
     history.undo();
-    assert.equal(state.overrides.get('part').x, seed.x);
-    assert.equal(state.overrides.get('part').y, seed.y);
+    assert.equal(state.overrides.get('part').x, baseline.x);
+    assert.equal(state.overrides.get('part').y, baseline.y);
     assert.equal(project.schematicDocument.components.length, 0, 'PCB undo never recreates a deleted schematic component');
     assert.equal(history.redoStack.length, 1);
     assert.equal(history.undoStack.length, 0);

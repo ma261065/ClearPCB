@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { clickWorld, openPcb, openSchematic, saveAndReopen, stepSpinner, stepSpinnerOneRun } from './helpers/editor-helpers.mjs';
+import { pcbCoordinate } from '../../src/shared/pcb/position.js';
 
 // Properties number fields commit once a run of spinner clicks settles: one undo
 // step, with the live preview showing each step meanwhile. Pressing Undo during a run
@@ -42,6 +43,52 @@ const state = page => page.evaluate(() => {
 });
 
 export const scenarios = [
+    {
+        name: 'pcb-rotation-precision-properties',
+        async run(page, url) {
+            await openPcb(page, url);
+            await page.evaluate(async () => {
+                const app = window.bootstrap.pcbApp;
+                const [{ Pad }, { AddPadCommand }, { setPcbSelection }, { showPcbSelectionProperties }] = await Promise.all([
+                    import('/src/shapes/pad.js'), import('/src/pcb/modules/pad-commands.js'),
+                    import('/src/pcb/modules/selection-registry.js'), import('/src/pcb/modules/selection-interaction.js'),
+                ]);
+                const pad = new Pad({ id: 'angle-test-pad', x: 20, y: -25, shape: 'rectangle', rotation: 12.345 });
+                app.history.execute(new AddPadCommand(app, pad));
+                setPcbSelection(app, [{ kind: 'pad', object: pad }]);
+                showPcbSelectionProperties(app);
+            });
+            const field = page.locator('#pcbPropPadRotation');
+            const read = () => page.evaluate(() => window.bootstrap.pcbApp.pcbDocument.pads
+                .find(pad => pad.id === 'angle-test-pad').rotation);
+            assert.equal(await read(), 12.35);
+            assert.equal(await field.inputValue(), '12.35');
+            await field.focus();
+            await field.press('ArrowUp');
+            await field.blur();
+            assert.equal(await read(), 13.35, 'One-degree spinner steps preserve fractional rotations');
+            await page.evaluate(() => window.bootstrap.pcbApp.history.undo());
+            assert.equal(await read(), 12.35);
+            await field.fill('23.456');
+            await field.press('Enter');
+            await field.blur();
+            assert.equal(await read(), 23.46);
+            assert.equal(Number(await field.inputValue()), 23.46);
+            await page.evaluate(() => window.bootstrap.pcbApp.history.undo());
+            assert.equal(await read(), 12.35);
+            await page.evaluate(() => window.bootstrap.pcbApp.history.redo());
+            assert.equal(await read(), 23.46);
+            await field.fill('359.35');
+            await field.press('Enter');
+            await field.press('ArrowUp');
+            await field.blur();
+            assert.equal(await read(), 0.35, 'Up step wraps while preserving hundredths');
+            const box = await field.boundingBox();
+            await page.mouse.click(box.x + box.width - 6, box.y + box.height * 0.75);
+            await field.blur();
+            assert.equal(await read(), 359.35, 'Pointer down step wraps while preserving hundredths');
+        },
+    },
     ...['shape', 'track'].map(kind => ({
         name: `pcb-arc-bulge-spinner-follows-drag-${kind}`,
         async run(page, url) {
@@ -194,7 +241,10 @@ export const scenarios = [
                 } else {
                     await page.mouse.up();
                     const after = await read();
-                    assert.deepEqual(after.point, during.preview);
+                    assert.deepEqual(after.point, {
+                        x: Number(during.preview.x.toFixed(3)), y: Number(during.preview.y.toFixed(3)),
+                    }, 'Drop commits the rounded preview position');
+                    await assertFields(after.point);
                     assert.equal(after.undo, before.undo + 1);
                     await page.evaluate(() => window.bootstrap.pcbApp.history.undo());
                     assert.deepEqual((await read()).point, before.point);
@@ -259,7 +309,7 @@ export const scenarios = [
         },
     },
     {
-        name: 'pcb-position-spinner-pointer-uses-exact-coordinate',
+        name: 'pcb-position-spinner-pointer-uses-committed-coordinate',
         async run(page, url) {
             await openPcb(page, url);
             await page.evaluate(async () => {
@@ -279,12 +329,12 @@ export const scenarios = [
             const box = await field.boundingBox();
             await page.mouse.click(box.x + box.width - 6, box.y + box.height * 0.75);
             await page.waitForTimeout(700);
-            assert.equal(await page.evaluate(() => window.bootstrap.pcbApp.pcbDocument.pads[0].x), 12.192,
-                'Down arrow commits the exact grid point');
-            assert.equal(await field.inputValue(), '12.192', 'The arrow steps from the exact value, not the rounded display');
+            assert.equal(await page.evaluate(() => window.bootstrap.pcbApp.pcbDocument.pads[0].x), 12.065,
+                'Down arrow steps from the committed three-decimal coordinate');
+            assert.equal(await field.inputValue(), '12.065');
             await page.mouse.click(box.x + box.width - 6, box.y + box.height * 0.25);
-            await page.waitForFunction(() => window.bootstrap.pcbApp.pcbDocument.pads[0].x === 12.319);
-            assert.equal(await field.inputValue(), '12.319');
+            await page.waitForFunction(() => window.bootstrap.pcbApp.pcbDocument.pads[0].x === 12.192);
+            assert.equal(await field.inputValue(), '12.192');
             await field.fill('12.34567');
             await field.click({ position: { x: 8, y: 8 } });
             assert.equal(await field.inputValue(), '12.34567', 'Clicking preserves an in-progress typed edit');
@@ -570,7 +620,7 @@ export const scenarios = [
             const y = await stepSpinnerOneRun(page, '#pcbPropShapeY', 3, read);
             assert.ok(y.start.point.y - y.during.preview.y > 0.3, 'each fractional Y step moves the outline preview');
             await page.waitForFunction(depth => window.bootstrap.pcbApp.history.undoStack.length === depth + 1, y.start.undo);
-            assert.ok(Math.abs((await read()).point.y - y.during.preview.y) < 1e-8, 'the full Y preview is committed');
+            assert.equal((await read()).point.y, pcbCoordinate(y.during.preview.y), 'the rounded Y preview is committed');
         },
     },
     {

@@ -16,6 +16,7 @@
  */
 
 import { IdAllocator } from '../core/id-allocator.js';
+import { pcbCoordinate } from '../shared/pcb/position.js';
 
 /**
  * @typedef {{x: number, y: number}} Point
@@ -43,8 +44,22 @@ import { IdAllocator } from '../core/id-allocator.js';
  */
 
 const viaIds = new IdAllocator('via');
-/** @param {number} value */
-const round4 = value => Math.round(value * 10000) / 10000;
+
+/**
+ * @param {Partial<ViaState>} state
+ * @param {Partial<ViaState>} [before]
+ */
+export function roundedViaDimensions(state, before) {
+    const result = { ...state };
+    for (const key of /** @type {const} */ (['diameter', 'drill'])) {
+        const value = state[key];
+        if (typeof value !== 'number' || (before && value === before[key])) continue;
+        const rounded = pcbCoordinate(value);
+        if (value > 0 && rounded === 0) throw new Error(`Cannot apply PCB via: ${key} rounds to zero.`);
+        result[key] = rounded;
+    }
+    return result;
+}
 
 /** Reset the via ID counter (for testing / new-document). */
 export function resetViaIdCounter() {
@@ -165,14 +180,15 @@ export class Via {
     /** Serialise to compact JSON. */
     /** @returns {ViaJSON} */
     toJSON() {
+        const dimensions = roundedViaDimensions(this.captureState());
         /** @type {ViaJSON} */
         const out = {
             type: 'via',
             id: this.id,
             x: Number(this.x.toFixed(3)),
             y: Number(this.y.toFixed(3)),
-            d: round4(this.diameter),
-            dr: round4(this.drill),
+            d: /** @type {number} */ (dimensions.diameter),
+            dr: /** @type {number} */ (dimensions.drill),
         };
         if (this.net) out.n = this.net;
         if (this.locked) out.lk = true;

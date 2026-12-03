@@ -1,6 +1,8 @@
 import { capturePlacementOverride } from './PcbPlacementState.js';
 import { updatePlacementPadPositions, repositionPadConnectedNodes,
     applyPlacementSide, disconnectIncompatiblePadNodes } from './pcb-placement-geometry.js';
+import { pcbCoordinate, pcbPosition } from '../shared/pcb/position.js';
+import { pcbAngle } from '../shared/pcb/angle.js';
 
 /** @typedef {import('./PcbPlacementState.js').PcbPlacementState} PcbPlacementState */
 /** @typedef {import('./PcbPlacementState.js').PlacementOverride} PlacementOverride */
@@ -22,7 +24,7 @@ function initialPlacement(placementState, compId, initial) {
 /** @param {PlacementPatchCommand} command @param {PlacementPatch} patch */
 function applyPatch(command, patch) {
     const current = command.placementState.overrides.get(command.compId) || command.initial;
-    return command.placementState.record(command.compId, { ...current, ...patch });
+    return command.placementState.record(command.compId, { ...current, ...patch }, { preserveReferenceDimensions: true });
 }
 
 /** @param {PlacementPoseCommand} command @param {PlacementPatch} patch */
@@ -32,6 +34,8 @@ function resolvePose(command, patch) {
     const current = command.placementState.overrides.get(command.compId) || command.initial;
     const placement = { ...capturePlacementOverride({ ...current, ...patch }),
         padOffsets: footprint.padOffsets, pasteOffsets: footprint.pasteOffsets, pads: new Map() };
+    Object.assign(placement, pcbPosition(placement));
+    placement.rotation = pcbAngle(placement.rotation);
     updatePlacementPadPositions(placement);
     // Independent schematic history may remove the component before PCB undo.
     // Retain geometry for copper/pose history without recreating that component.
@@ -46,7 +50,7 @@ function resolvePose(command, patch) {
 function applyPose(command, patch) {
     const placement = resolvePose(command, patch);
     const tracks = repositionPadConnectedNodes(command.project.pcbDocument.tracks, command.compId, placement.pads);
-    return { pose: command.placementState.record(command.compId, placement), pads: placement.pads, tracks };
+    return { pose: command.placementState.record(command.compId, placement, { preserveReferenceDimensions: true }), pads: placement.pads, tracks };
 }
 
 export class MovePlacementCommand {
@@ -57,7 +61,7 @@ export class MovePlacementCommand {
         this.compId = compId;
         this.initial = initialPlacement(this.placementState, compId, initial);
         this.from = { x: fromX, y: fromY };
-        this.to = { x: toX, y: toY };
+        this.to = pcbPosition({ x: toX, y: toY });
     }
     /** @param {{x:number,y:number}} point */
     _apply(point) { return applyPose(this, point); }
@@ -74,7 +78,7 @@ export class RotatePlacementCommand {
         this.compId = compId;
         this.initial = initialPlacement(this.placementState, compId, initial);
         this.from = ((fromDeg % 360) + 360) % 360;
-        this.to = ((toDeg % 360) + 360) % 360;
+        this.to = pcbAngle(toDeg);
     }
     /** @param {number} rotation */
     _apply(rotation) { return applyPose(this, { rotation }); }
@@ -148,7 +152,7 @@ export class SetPlacementSideCommand {
         const boardTracks = this.project.pcbDocument.tracks;
         for (const track of disconnectIncompatiblePadNodes(boardTracks, this.compId, placement.padOffsets)) tracks.add(track);
         for (const track of repositionPadConnectedNodes(boardTracks, this.compId, placement.pads)) tracks.add(track);
-        return { pose: this.placementState.record(this.compId, placement), pads: placement.pads, tracks };
+        return { pose: this.placementState.record(this.compId, placement, { preserveReferenceDimensions: true }), pads: placement.pads, tracks };
     }
     lockTargets() { return [{ kind: 'component', object: this.compId }]; }
     execute() { this._apply(this.after); }
@@ -195,7 +199,7 @@ export class MoveRefTextCommand {
         this.compId = compId;
         this.initial = initialPlacement(placementState, compId, initial);
         this.from = { refDx: fromDx, refDy: fromDy };
-        this.to = { refDx: toDx, refDy: toDy };
+        this.to = { refDx: pcbCoordinate(toDx), refDy: pcbCoordinate(toDy) };
     }
     /** @param {{refDx:number,refDy:number}} offset */
     _apply(offset) { return applyPatch(this, offset); }
@@ -211,7 +215,7 @@ export class RotateRefTextCommand {
         this.compId = compId;
         this.initial = initialPlacement(placementState, compId, initial);
         this.from = ((fromDeg % 360) + 360) % 360;
-        this.to = ((toDeg % 360) + 360) % 360;
+        this.to = pcbAngle(toDeg);
     }
     /** @param {number} refRot */
     _apply(refRot) { return applyPatch(this, { refRot }); }
@@ -226,8 +230,28 @@ export class SetRefStyleCommand {
         this.placementState = placementState;
         this.compId = compId;
         this.initial = initialPlacement(placementState, compId, initial);
-        this.before = { ...before };
-        this.after = { ...after };
+        /** @type {RefStylePatch} */
+        this.before = {};
+        /** @type {RefStylePatch} */
+        this.after = {};
+        for (const key of /** @type {const} */ (['refSize', 'refStrokeWidth', 'refRot'])) {
+            const value = after[key];
+            const original = before[key] ?? this.initial[key];
+            if (value === undefined || value === original) continue;
+            if (key !== 'refRot') {
+                if (!Number.isFinite(value) || value <= 0 || pcbCoordinate(value) <= 0) {
+                    throw new Error(`PCB ${key} must be a positive finite value after rounding.`);
+                }
+                const rounded = pcbCoordinate(value);
+                if (pcbCoordinate(original) === rounded) continue;
+                this.after[key] = rounded;
+            } else {
+                const rounded = pcbAngle(value);
+                if (pcbAngle(original) === rounded) continue;
+                this.after[key] = rounded;
+            }
+            this.before[key] = original;
+        }
     }
     /** @param {RefStylePatch} state */
     _apply(state) {

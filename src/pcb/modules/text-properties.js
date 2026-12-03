@@ -6,6 +6,7 @@
 import { noteEditSettled } from './refresh-state.js';
 import { pcbToolBlockNotice } from './tool-lifecycle.js';
 import { displayRotationDegrees } from '../../core/number-inputs.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
 import { TEXT_LAYERS, createPcbText } from '../../core/pcb-text.js';
 import { measureText as measureStrokeText } from '../../shared/pcb/stroke-font.js';
 import { textSymbolPickerField } from '../../shared/ui/text-symbol-autoreplace.js';
@@ -32,7 +33,7 @@ import { isEditorActive } from './pcb-editor-api.js';
 /** @typedef {{model:StrokeTextModel, spec:StrokeTextBindingSpec, affectsLayer:(layerId:string)=>boolean, readonly active:boolean, fields:(disabled?:boolean, hold?:any)=>PropertyField[], commit:()=>void, cancel:()=>boolean, dispose:()=>void}} StrokeTextBinding */
 
 /** @param {number} value */
-const wrapDegrees = value => ((Math.round(value) % 360) + 360) % 360;
+const wrapDegrees = pcbAngle;
 /** @param {number} min */
 const positive = min => /** @param {number} value */ value => Math.max(min, value);
 /** @param {number|undefined} min @param {(value:number)=>number} [normalize] */

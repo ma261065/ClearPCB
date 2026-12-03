@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { PcbDocument } from '../../src/core/PcbDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { capturePlacementOverride } from '../../src/core/PcbPlacementState.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 import { updatePlacementPadPositions } from '../../src/core/pcb-placement-geometry.js';
 import { Track } from '../../src/shapes/track.js';
 import { createRefTextSelectionAdapter } from '../../src/pcb/modules/ref-text-selection.js';
@@ -23,8 +24,8 @@ function fixture({ saved = true, rotation = 37, side = 'bottom', mirror = true }
         ['data-ref-anchor-y', '0.75'], ['data-ref-cy', '0'],
     ]), setAttribute(name, value) { this.attributes.set(name, String(value)); },
     getAttribute(name) { return this.attributes.get(name) ?? null; } };
-    const placement = { x: Math.PI, y: -Math.E, rotation, side, mirror,
-        refDx: 1.234567, refDy: -2.345678, refRot: 23.456789,
+    const placement = { x: 3.142, y: -2.718, rotation, side, mirror,
+        refDx: 1.235, refDy: -2.346, refRot: 23.46,
         reference: 'R1', bounds: { x: -2, y: -1, width: 4, height: 2 },
         padOffsets: [{ padId: '1', dx: 2, dy: 1, number: '1' }], pads: new Map() };
     setRefTextGeometryCache(placement, refElement, { bx: -1, by: -1, bw: 2, bh: 2, cx: 0, cy: 0 });
@@ -132,10 +133,12 @@ for (const saved of [false, true]) {
         { bx: -1, by: -1, bw: 2, bh: 2, cx: 0, cy: 0 }),
     'Reference drag keeps the crosshair on the rotated and mirrored baseline centre');
     const final = f.offsets();
+    const position = pcbPosition({ x: final.refDx, y: final.refDy });
     const beforeDrop = f.renders.length, beforeOverlays = f.overlays.length;
     f.adapter.endMove(true);
     assert.equal(f.crosshairs.at(-1), null, 'Dropping reference text hides the crosshair');
-    assert.deepEqual(f.renders.slice(beforeDrop), [final], 'Drop must render only the committed offsets, never a rollback');
+    assert.deepEqual(f.renders.slice(beforeDrop), [{ refDx: position.x, refDy: position.y }],
+        'Drop must render only the committed offsets, never a rollback');
     assert.equal(f.overlays.length - beforeOverlays, 1, 'The command owns the final overlay refresh');
     assert.equal(f.app.history.undoStack.length, 1);
     const committed = f.snapshot();

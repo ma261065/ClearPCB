@@ -1,3 +1,5 @@
+import { pcbCoordinate } from '../shared/pcb/position.js';
+
 /** @typedef {'trackWidth'|'clearance'|'viaDiameter'|'viaDrill'} PcbRoutingField */
 /** @typedef {{trackWidth: number, clearance: number, viaDiameter: number, viaDrill: number, units: string, router: string, excludeSameFootprintPadClearance: boolean}} PcbDesignValues */
 
@@ -57,6 +59,10 @@ export class PcbDesignSettings {
             if (!Number.isFinite(next[key]) || next[key] <= 0) {
                 throw new Error(`PCB ${key} must be a positive finite value in millimetres.`);
             }
+            next[key] = pcbCoordinate(next[key]);
+            if (next[key] <= 0) {
+                throw new Error(`PCB ${key} must be a positive finite value in millimetres.`);
+            }
             if (next[key] > PCB_DESIGN_MAX_MM[key]) {
                 throw new Error(`PCB ${key} must be no larger than ${PCB_DESIGN_MAX_MM[key]} mm.`);
             }
@@ -70,7 +76,7 @@ export class PcbDesignSettings {
         }
         const keys = /** @type {(keyof PcbDesignValues)[]} */ (Object.keys(this._values));
         const changed = keys.some(key => this._values[key] !== next[key]);
-        this._values = next;
+        if (changed) this._values = next;
         this.hasAppliedSettings = true;
         return changed;
     }
@@ -81,8 +87,6 @@ export class PcbDesignSettings {
     }
 
     serialize() {
-        const saved = this.values;
-        for (const key of PCB_ROUTING_FIELDS) saved[key] = Math.round(saved[key] * 10000) / 10000;
-        return saved;
+        return this.values;
     }
 }

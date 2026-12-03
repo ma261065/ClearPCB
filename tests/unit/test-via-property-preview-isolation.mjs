@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { ProjectDocument } from '../../src/core/ProjectDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 import { formatNumberInputValue } from '../../src/core/number-inputs.js';
 import { Via } from '../../src/shapes/via.js';
 import { Pad } from '../../src/shapes/pad.js';
@@ -51,7 +52,7 @@ const { ModalManager } = await import('../../src/core/ModalManager.js');
 function fixture(count = 1, unrelatedCount = 1) {
     const project = new ProjectDocument(), model = project.pcbDocument;
     const vias = Array.from({ length: count }, (_, index) => new Via({
-        x: Math.PI + index * 10, y: -Math.E, diameter: 1.234567891, drill: 0.456789123, net: 'GND',
+        x: 3.142 + index * 10, y: -2.718, diameter: 1.234567891, drill: 0.456789123, net: 'GND',
     }));
     const unrelated = Array.from({ length: unrelatedCount }, (_, index) => new Via({ x: 100 + index, net: 'OTHER' }));
     const attached = new Track({ points: [{ x: vias[0].x, y: vias[0].y }, { x: 0, y: 0 }], net: 'GND' });
@@ -502,7 +503,7 @@ for (const count of [1, 4]) for (const [axis, value] of [['X', -19], ['Y', 12]])
         flushFrames();
         assert.deepEqual(model.captureGeometry(), original, 'Position preview does not mutate authored vias or tracks');
         const node = [...app.tracks[0].nodes.values()][0];
-        assert.equal(node[axis.toLowerCase()], before[0][axis.toLowerCase()] + delta,
+        assert.ok(Math.abs(node[axis.toLowerCase()] - (before[0][axis.toLowerCase()] + delta)) < 1e-12,
             'The attached track follows the preview');
         assert.equal(app.tracks[0].id, attached.id);
         if (commit) {
@@ -510,9 +511,11 @@ for (const count of [1, 4]) for (const [axis, value] of [['X', -19], ['Y', 12]])
             flushSettledChanges();
             assert.equal(app.history.undoStack.length, 1);
             for (let i = 0; i < count; i++) {
-                assert.equal(vias[i][axis.toLowerCase()], before[i][axis.toLowerCase()] + delta);
+                const expected = pcbPosition({ x: axis === 'X' ? before[i].x + delta : before[i].x,
+                    y: axis === 'Y' ? before[i].y + delta : before[i].y });
+                assert.equal(vias[i][axis.toLowerCase()], expected[axis.toLowerCase()]);
             }
-            assert.equal([...attached.nodes.values()][0][axis.toLowerCase()], before[0][axis.toLowerCase()] + delta);
+            assert.equal([...attached.nodes.values()][0][axis.toLowerCase()], vias[0][axis.toLowerCase()]);
             const after = model.captureGeometry();
             app.history.undo();
             assert.deepEqual(model.captureGeometry(), original);

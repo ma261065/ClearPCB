@@ -9,6 +9,7 @@ import * as editorCommands from '../../src/pcb/modules/track-commands.js';
 import * as refEditorCommands from '../../src/pcb/modules/ref-text-selection.js';
 import { installFakeDom } from './helpers/fake-dom.mjs';
 import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
+import { pcbAngle } from '../../src/shared/pcb/angle.js';
 
 assert.equal(typeof document, 'undefined');
 assert.equal(typeof window, 'undefined');
@@ -23,12 +24,12 @@ const definition = {
 };
 const cases = [
     { name: 'MovePlacementCommand', physical: true,
-        args: p => [p.x, p.y, Math.PI, -Math.E], patch: () => ({ x: Math.PI, y: -Math.E }) },
+        args: p => [p.x, p.y, Math.PI, -Math.E], patch: () => ({ x: 3.142, y: -2.718 }) },
     { name: 'RotatePlacementCommand', physical: true,
-        args: p => [p.rotation, 90.125], patch: () => ({ rotation: 90.125 }) },
+        args: p => [p.rotation, 90.125], patch: () => ({ rotation: 90.13 }) },
     ...['H', 'V'].map(axis => ({ name: 'FlipPlacementCommand', physical: true,
         args: () => [axis], patch: p => ({
-            mirror: !p.mirror, rotation: axis === 'H' ? (360 - p.rotation) % 360 : (540 - p.rotation) % 360,
+            mirror: !p.mirror, rotation: pcbAngle(axis === 'H' ? 360 - p.rotation : 540 - p.rotation),
         }) })),
     { name: 'SetPlacementSideCommand', physical: true,
         args: p => [p.side === 'top' ? 'bottom' : 'top'],
@@ -36,12 +37,12 @@ const cases = [
     { name: 'SetPlacementLockedCommand', args: () => [true], patch: () => ({ locked: true }) },
     { name: 'SetPlacementRefVisibleCommand', args: () => [false], patch: () => ({ refVisible: false }) },
     { name: 'MoveRefTextCommand', args: p => [p.refDx, p.refDy, Math.PI, -Math.E],
-        patch: () => ({ refDx: Math.PI, refDy: -Math.E }) },
-    { name: 'RotateRefTextCommand', args: p => [p.refRot, 90.125], patch: () => ({ refRot: 90.125 }) },
+        patch: () => ({ refDx: 3.142, refDy: -2.718 }) },
+    { name: 'RotateRefTextCommand', args: p => [p.refRot, 90.125], patch: () => ({ refRot: 90.13 }) },
     { name: 'SetRefStyleCommand',
         args: p => [{ refSize: p.refSize, refStrokeWidth: p.refStrokeWidth },
             { refSize: Math.PI, refStrokeWidth: 0.123456789 }],
-        patch: () => ({ refSize: Math.PI, refStrokeWidth: 0.123456789 }) },
+        patch: () => ({ refSize: 3.142, refStrokeWidth: 0.123 }) },
 ];
 
 for (const saved of [false, true]) for (const mode of ['headless', 'stale-seed', 'editor']) for (const test of cases) {

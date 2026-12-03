@@ -4,9 +4,28 @@ import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { SetBoardOutlineCommand } from '../../src/core/pcb-outline-commands.js';
 import { defaultPcbStackup } from '../../src/core/project-format.js';
 import { getBoardOutline, rectangleBoardOutline, boardBoundary } from '../../src/shared/pcb/board-outline.js';
+import { pcbCoordinate } from '../../src/shared/pcb/position.js';
+import { pcbRectangleFramePoints } from '../../src/core/pcb-rectangle-frame.js';
 
 assert.equal(typeof document, 'undefined');
 assert.equal(typeof window, 'undefined');
+function assertRectangle(outline, width, height, radius) {
+    assert.equal(outline.kind, 'rect');
+    assert.equal(outline.cornerRadius, pcbCoordinate(radius));
+    const xs = outline.points.map(point => point.x), ys = outline.points.map(point => point.y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    assert.ok(Math.abs(maxX - minX - width) <= 0.0011);
+    assert.ok(Math.abs(maxY - minY - height) <= 0.0011);
+    assert.equal(outline.rectangleFrame.width, pcbCoordinate(width));
+    assert.equal(outline.rectangleFrame.height, pcbCoordinate(height));
+    assert.equal(outline.rectangleFrame.x, pcbCoordinate(outline.rectangleFrame.x));
+    assert.equal(outline.rectangleFrame.y, pcbCoordinate(outline.rectangleFrame.y));
+    assert.deepEqual(outline.points, pcbRectangleFramePoints(outline.rectangleFrame));
+}
+function withoutFrame(shape) {
+    const { rectangleFrame, ...rest } = shape;
+    return rest;
+}
 {
     const model = new PcbDocument();
     const before = { ...model.board };
@@ -20,7 +39,7 @@ assert.equal(typeof window, 'undefined');
     assert.deepEqual(getBoardOutline(model), expected, 'Explicit outline is captured independently of caller data');
     assert.deepEqual(model.board, { width: 40, height: 40, radius: 0 });
     command.undo();
-    assert.deepEqual(getBoardOutline(model), rectangleBoardOutline(before.width, before.height, before.radius));
+    assertRectangle(getBoardOutline(model), before.width, before.height, before.radius);
     command.execute();
     assert.deepEqual(getBoardOutline(model), expected);
 }
@@ -37,18 +56,18 @@ assert.equal(typeof window, 'undefined');
     assert.ok(outline, 'Explicit legacy dimensions produce a complete outline during preparation');
     assert.equal(outline.id, 'pshape_1', 'Normalization must not collide with an existing artwork ID');
     assert.equal(prepared.shapeIdCounter, 2);
-    assert.deepEqual(outline, { ...rectangleBoardOutline(47.123456, 29.234567, 1.234567), id: 'pshape_1' });
+    assertRectangle(outline, 47.123456, 29.234567, 1.234567);
     model.load(input, prepared);
     assert.equal(getBoardOutline(model), outline, 'Load adopts the prepared outline without rendering');
-    assert.equal(model.board.width, 47.123456);
-    assert.equal(model.board.height, 29.234567);
-    assert.equal(model.board.radius, 1.234567);
+    assert.ok(Math.abs(model.board.width - 47.123456) <= 0.0011);
+    assert.ok(Math.abs(model.board.height - 29.234567) <= 0.0011);
+    assert.equal(model.board.radius, 1.235);
     const saved = model.serialize();
     const copy = new PcbDocument();
     copy.load(saved);
     assert.deepEqual(copy.serialize(), saved, 'The normalized representation is stable across save/load');
     assert.equal(copy.boardShapes.filter(shape => shape.layer === 'board-outline').length, 1);
-    assert.equal(model.board.width, 47.123456, 'Serialization retains full live precision');
+    assert.ok(Math.abs(model.board.width - 47.123456) <= 0.0011, 'Serialization retains live dimensions');
     const custom = { id: 'custom', kind: 'circle', layer: 'board-outline', x: 20, y: -20, radius: 7 };
     model.load({ ...input, boardShapes: [artwork, custom] });
     for (const [key, value] of Object.entries(custom)) {
@@ -58,7 +77,7 @@ assert.equal(typeof window, 'undefined');
     assert.equal(model.boardShapes.length, 2);
     const beforeInvalid = model.serialize();
     assert.throws(() => model.load({ ...input, boardShapes: [],
-        board: { width: 0.000001, height: 0.000001, radius: 0 } }), /one closed rectangle, polygon, or circle/);
+        board: { width: 0.000001, height: 0.000001, radius: 0 } }), /rectangle|rounding/i);
     assert.deepEqual(model.serialize(), beforeInvalid, 'Invalid normalized geometry fails before model adoption');
     for (const data of [null, { stackup: defaultPcbStackup() },
         { stackup: defaultPcbStackup(), design: { trackWidth: 0.3 } }]) {
@@ -73,24 +92,25 @@ for (const legacy of [false, true]) {
     if (legacy) model.load({ stackup: defaultPcbStackup(), board: { width: 42.123456, height: 31.234567, radius: 2 } });
     const shapes = model.boardShapes, board = model.board;
     const original = { ...board };
+    const originalOutline = structuredClone(getBoardOutline(model));
     const artwork = { id: 'artwork', kind: 'circle', layer: 'top-silk', x: 5, y: -5, radius: 1 };
     shapes.push(artwork);
-    assert.deepEqual(getBoardOutline(model), legacy
-        ? rectangleBoardOutline(original.width, original.height, original.radius) : null);
+    if (legacy) assertRectangle(originalOutline, original.width, original.height, original.radius);
+    else assert.equal(originalOutline, null);
     const before = { ...board }, after = { width: 37.123456, height: 28.234567, radius: 1.234567 };
-    const expected = rectangleBoardOutline(after.width, after.height, after.radius);
     const command = new SetBoardOutlineCommand(model, before, after);
     before.width = after.width = 999;
     const history = new CommandHistory();
     history.execute(command);
     const outline = getBoardOutline(model);
-    assert.deepEqual(outline, expected, 'Setup creates complete authored geometry without a renderer');
-    assert.equal(model.serializeBoardDimensions().width, 37.1235);
-    assert.equal(outline.points[1].x, 37.123456, 'Saving never rounds live geometry');
+    assertRectangle(outline, 37.123456, 28.234567, 1.234567);
+    const expected = structuredClone(outline);
+    assert.ok(Math.abs(model.serializeBoardDimensions().width - 37.123456) <= 0.0011);
+    assert.equal(outline.rectangleFrame.width, 37.123, 'The frame retains canonical rectangle dimensions');
     for (let cycle = 0; cycle < 2; cycle++) {
         history.undo();
-        assert.deepEqual(outline, rectangleBoardOutline(original.width, original.height, original.radius),
-            'Initial setup undo retains the previous-dimension rectangle, matching existing editor behavior');
+        assertRectangle(outline, original.width, original.height, original.radius);
+        if (legacy) assert.deepEqual(outline, originalOutline, 'Undo restores the original outline');
         history.redo();
         assert.deepEqual(outline, expected);
         assert.equal(model.boardShapes, shapes);
@@ -104,7 +124,7 @@ for (const legacy of [false, true]) {
 for (const source of [
     { id: 'custom-circle', kind: 'circle', layer: 'board-outline', x: 35.123456, y: -23.456789, radius: 7.123456 },
     { ...rectangleBoardOutline(25, 18, 1), points: [
-        { x: 10, y: 10 }, { x: 30, y: 20 }, { x: 25, y: 30 }, { x: 5, y: 20 },
+        { x: 10, y: 10 }, { x: 30, y: 10 }, { x: 30, y: 30 }, { x: 10, y: 30 },
     ] },
     { id: 'custom-polygon', kind: 'polygon', layer: 'board-outline', lineWidth: 0.2,
         points: [{ x: 10, y: -20 }, { x: 30, y: -20 }, { x: 35, y: -5 }, { x: 10, y: 0 }],
@@ -112,14 +132,20 @@ for (const source of [
 ]) {
     const model = new PcbDocument();
     const expectedOriginal = structuredClone(source);
+    if (expectedOriginal.kind === 'circle') {
+        expectedOriginal.x = 35.123;
+        expectedOriginal.y = -23.457;
+        expectedOriginal.radius = 7.123;
+    }
+    if (expectedOriginal.nodeCornerRadii) expectedOriginal.nodeCornerRadii[2] = 0.346;
     const outline = model.setBoardOutline(source);
     assert.notEqual(outline, source);
     if (source.points) source.points[0].x = 999;
     else source.x = 999;
     if (source.segmentBulges) source.segmentBulges[0] = 999;
-    assert.deepEqual(outline, expectedOriginal, 'Installing an outline detaches nested caller data');
+    assert.deepEqual(withoutFrame(outline), expectedOriginal, 'Installing an outline detaches nested caller data');
     assert.equal(model.setBoardOutline(outline), outline, 'Self-adoption preserves the canonical object');
-    assert.deepEqual(outline, expectedOriginal);
+    assert.deepEqual(withoutFrame(outline), expectedOriginal);
     assert.equal(model.ensureBoardOutline(), outline, 'Initialization preserves nonrectangular and offset geometry');
     const board = model.board, shapes = model.boardShapes;
     const state = () => ({ outline: structuredClone(outline), board: { ...board } });
@@ -132,7 +158,7 @@ for (const source of [
         history.execute(new SetBoardOutlineCommand(model, { ...board }, dimensions));
         states.push(state());
     }
-    outline.points[0].x = 888;
+    outline.points = outline.points.map(point => ({ x: point.x + 888, y: point.y }));
     history.undo();
     assert.deepEqual(state(), states[1], 'Later live geometry cannot corrupt captured undo state');
     history.redo();
@@ -152,10 +178,10 @@ for (const source of [
     }
     history.undo();
     history.undo();
-    assert.deepEqual(outline, expectedOriginal, 'Undo removes obsolete rectangle fields and restores original IDs and metadata');
+    assert.deepEqual(withoutFrame(outline), expectedOriginal, 'Undo removes obsolete rectangle fields and restores original IDs and metadata');
     const bounds = boardBoundary(model);
-    assert.equal(board.width, bounds.w);
-    assert.equal(board.height, bounds.h);
+    assert.equal(board.width, pcbCoordinate(bounds.w));
+    assert.equal(board.height, pcbCoordinate(bounds.h));
 }
 
 {
@@ -163,7 +189,7 @@ for (const source of [
     const other = new PcbDocument();
     const otherBefore = other.serializeSection();
     const outline = model.ensureBoardOutline();
-    assert.deepEqual(outline, rectangleBoardOutline(100, 80));
+    assert.deepEqual(withoutFrame(outline), rectangleBoardOutline(100, 80));
     const snapshot = model.serialize();
     for (const invalid of [
         { ...outline, layer: 'top-copper' },

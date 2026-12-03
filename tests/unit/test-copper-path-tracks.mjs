@@ -4,6 +4,8 @@
  * Fill turns a closed loop back into a filled board shape.
  */
 import { PcbDocument } from '../../src/core/PcbDocument.js';
+import { CommandHistory } from '../../src/core/CommandHistory.js';
+import { createLockGuard } from '../../src/core/edit-guard.js';
 import { getShapeDraw } from '../../src/pcb/modules/board-shape-draw.js';
 import { setPcbInteraction } from '../../src/pcb/modules/pcb-interactions.js';
 import { installFakeDom } from './helpers/fake-dom.mjs';
@@ -152,6 +154,62 @@ const triangle = [{ x: 0, y: 0 }, { x: 5, y: 0 }, { x: 0, y: 5 }];
     expect('the filled shape is a rectangle that keeps net, width and radius', shape?.filled === true
         && shape.kind === 'rect' && shape.net === 'GND' && shape.lineWidth === 0.4 && shape.cornerRadius === 1
         && shape.copperMode === 'add' && shape.layer === 'top-copper');
+}
+
+{
+    const points = [{ x: 0, y: 0 }, { x: 8.001, y: 0 }, { x: 8.001, y: 5 }, { x: 0, y: 5 }];
+    const loop = trackFromBoardShape({ kind: 'rect', layer: 'top-copper', lineWidth: 0.2, points }, 'GND');
+    const connected = new Track({ net: 'GND', layer: 'top-copper', points: [points[1], { x: 10, y: -2 }] });
+    const unrelated = new Track({ net: 'OTHER', layer: 'top-copper', points: [points[1], { x: 10, y: -3 }] });
+    const app = appFor(loop);
+    app.tracks.push(connected, unrelated);
+    app.history = new CommandHistory();
+    expect('an axis-aligned loop is recognized as a rectangle', isTrackRectangleLoop(loop));
+    expect('an axis-aligned loop can be converted', fillTrackLoop(app, loop));
+    const shape = app.boardShapes[0];
+    expect('the connected endpoint follows the shifted rectangle corner',
+        shape.kind === 'rect' && (shape.points[1].x !== points[1].x || shape.points[1].y !== points[1].y)
+        && JSON.stringify(connected.nodes.get('n0')) === JSON.stringify(shape.points[1]));
+    expect('a different net is not moved', JSON.stringify(unrelated.nodes.get('n0')) === JSON.stringify(points[1]));
+    app.history.undo();
+    expect('undo restores the loop and the connected endpoint',
+        app.tracks.includes(loop) && !app.boardShapes.includes(shape)
+        && JSON.stringify(connected.nodes.get('n0')) === JSON.stringify(points[1]));
+    app.history.redo();
+    expect('redo restores the rectangle and the endpoint',
+        app.boardShapes.includes(shape) && JSON.stringify(connected.nodes.get('n0')) === JSON.stringify(shape.points[1]));
+
+    const blockedLoop = trackFromBoardShape({ kind: 'rect', layer: 'top-copper', lineWidth: 0.2, points }, 'GND');
+    const bonded = new Track({ net: 'GND', layer: 'top-copper', points: [points[1], { x: 10, y: -2 }] });
+    bonded.padConnections.set('n0', { componentId: 'R1', pinNumber: '1' });
+    const blockedApp = appFor(blockedLoop);
+    blockedApp.tracks.push(bonded);
+    let message = '';
+    blockedApp.alert = text => { message = text; };
+    expect('a pad-bonded endpoint blocks conversion without changing the model',
+        !fillTrackLoop(blockedApp, blockedLoop) && !!message && blockedApp.tracks.includes(blockedLoop)
+        && blockedApp.boardShapes.length === 0 && bonded.padConnections.has('n0'));
+
+    const lockedLoop = trackFromBoardShape({ kind: 'rect', layer: 'top-copper', lineWidth: 0.2, points }, 'GND');
+    const locked = new Track({ net: 'GND', layer: 'top-copper', points: [points[1], { x: 10, y: -2 }] });
+    locked.locked = true;
+    const lockedApp = appFor(lockedLoop);
+    lockedApp.tracks.push(locked);
+    lockedApp.history = new CommandHistory({ guard: createLockGuard(target => !!target.object.locked, () => 'Locked') });
+    let refused = false;
+    try { fillTrackLoop(lockedApp, lockedLoop); } catch (error) { refused = error.name === 'LockedEditError'; }
+    expect('a locked connected track blocks conversion atomically', refused && lockedApp.tracks.includes(lockedLoop)
+        && lockedApp.boardShapes.length === 0 && JSON.stringify(locked.nodes.get('n0')) === JSON.stringify(points[1]));
+}
+
+{
+    const points = [{ x: 0, y: 0 }, { x: 4, y: 3 }, { x: 1, y: 7 }, { x: -3, y: 4 }];
+    const track = trackFromBoardShape({ kind: 'polygon', layer: 'top-copper', lineWidth: 0.2, points });
+    const app = appFor(track);
+    expect('a rotated loop is not a rectangle', !isTrackRectangleLoop(track));
+    expect('filling a rotated loop keeps it as a polygon',
+        fillTrackLoop(app, track) && app.boardShapes[0].kind === 'polygon'
+        && JSON.stringify(app.boardShapes[0].points) === JSON.stringify(points));
 }
 
 {

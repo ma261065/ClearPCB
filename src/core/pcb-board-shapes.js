@@ -6,6 +6,8 @@ import { validBoardOutline } from '../shared/pcb/board-outline.js';
 import { normalizeShapeCopperMode, rectCornerRadius, polygonCornerRadius } from '../shared/pcb/board-shape-geometry.js';
 import { normalizePicturePoints, validatePicturePoints, PICTURE_LAYERS } from '../shared/pcb/picture-raster.js';
 import { encodePictureArtwork, decodePictureArtwork } from '../shared/pcb/picture-storage.js';
+import { canonicalPcbRectangleFrame, committedRectanglePoints, frameMatchesPoints, pcbRectangleFrameFromPoints } from './pcb-rectangle-frame.js';
+import { pcbCoordinate } from '../shared/pcb/position.js';
 
 /**
  * @typedef {import('./geometry.js').Point} Point
@@ -13,7 +15,7 @@ import { encodePictureArtwork, decodePictureArtwork } from '../shared/pcb/pictur
  * @typedef {'line'|'rect'|'polygon'|'arc'|'circle'|'image'} BoardShapeKind
  * @typedef {'add'|'remove-copper'|'remove-solder-mask'|'remove-copper-mask'} BoardShapeCopperMode
  * @typedef {{[key: string]: number}} BoardShapeNumberMap
- * @typedef {{points?: Point[], start?: Point, end?: Point, bulge?: Point, x?: number, y?: number, radius?: number, startWorld?: Point}} BoardShapeGeometry
+ * @typedef {{points?: Point[], frame?: import('./pcb-rectangle-frame.js').PcbRectangleFrame, start?: Point, end?: Point, bulge?: Point, x?: number, y?: number, radius?: number, startWorld?: Point}} BoardShapeGeometry
  * @typedef {{
  *   id: string,
  *   type?: string,
@@ -43,6 +45,7 @@ import { encodePictureArtwork, decodePictureArtwork } from '../shared/pcb/pictur
  *   height?: number,
  *   rotation?: number,
  *   reversed?: boolean,
+ *   rectangleFrame?: import('./pcb-rectangle-frame.js').PcbRectangleFrame,
  * }} BoardShapeBase
  * @typedef {BoardShapeBase & {kind: 'line', points: Point[], cornerRadius?: number}} BoardLineShape
  * @typedef {BoardShapeBase & {kind: 'rect', points: Point[], cornerRadius: number}} BoardRectShape
@@ -94,7 +97,48 @@ export function cloneShapeGeometry(shape) {
         return { start: { ...shape.start }, end: { ...shape.end }, bulge: { ...shape.bulge } };
     }
     if (shape.kind === 'circle') return { x: shape.x, y: shape.y, radius: shape.radius };
-    return { points: (shape.points || []).map(clonePoint) };
+    const points = (shape.points || []).map(clonePoint);
+    const frame = shape.kind === 'rect' || shape.kind === 'image' ? shape.rectangleFrame : undefined;
+    return frame && frameMatchesPoints(frame, points)
+        ? { points, frame: { ...frame } } : { points };
+}
+
+/**
+ * Store a frame as the only editable rectangle geometry. Preview copies receive
+ * ordinary mutable point arrays when the shape is spread or cloned.
+ * @param {BoardShape} shape
+ * @param {BoardShapeGeometry} geom
+ */
+export function commitShapeGeometry(shape, geom) {
+    if (shape.kind !== 'rect' && shape.kind !== 'image') {
+        if (Object.getOwnPropertyDescriptor(shape, 'points')?.get) delete shape.points;
+        delete shape.rectangleFrame;
+        applyShapeGeometry(shape, geom);
+        return;
+    }
+    const frame = geom.frame ? canonicalPcbRectangleFrame(geom.frame)
+        : pcbRectangleFrameFromPoints(geom.points || []);
+    const previous = shape.rectangleFrame;
+    if (previous && Object.getOwnPropertyDescriptor(shape, 'points')?.get
+        && frame.x === previous.x && frame.y === previous.y && frame.width === previous.width
+        && frame.height === previous.height && frame.rotation === previous.rotation
+        && !!frame.reversed === !!previous.reversed) return;
+    shape.rectangleFrame = Object.freeze(frame);
+    Object.defineProperty(shape, 'points', {
+        configurable: true,
+        enumerable: true,
+        get() {
+            return committedRectanglePoints(/** @type {import('./pcb-rectangle-frame.js').PcbRectangleFrame} */ (this.rectangleFrame));
+        },
+        set(points) {
+            if (this.kind === 'rect' || this.kind === 'image') {
+                this.rectangleFrame = Object.freeze(pcbRectangleFrameFromPoints(points));
+            } else {
+                delete this.rectangleFrame;
+                Object.defineProperty(this, 'points', { value: points.map(clonePoint), writable: true, enumerable: true, configurable: true });
+            }
+        },
+    });
 }
 
 /**
@@ -102,6 +146,10 @@ export function cloneShapeGeometry(shape) {
  * @param {BoardShapeGeometry} geom
  */
 export function applyShapeGeometry(shape, geom) {
+    if (Object.getOwnPropertyDescriptor(shape, 'points')?.get) {
+        commitShapeGeometry(shape, geom);
+        return;
+    }
     if (shape.kind === 'arc') {
         const arc = /** @type {BoardArcShape} */ (/** @type {unknown} */ (geom));
         delete shape.points;
@@ -176,33 +224,50 @@ export function serializeBoardShapes(state, { compactArtwork = true, roundGeomet
         const shape = s;
         /** @param {number} value */
         const number = value => roundGeometry && Number.isFinite(value) ? r4(value) : value;
+        /** @param {number} value @param {boolean} [allowSharp] */
+        const dimension = (value, allowSharp = false) => {
+            const rounded = roundGeometry && coordinateDigits === 3 ? pcbCoordinate(value) : number(value);
+            if (value > 0 && rounded === 0 && !allowSharp) throw new Error('Cannot save PCB geometry: rounding collapses a dimension.');
+            return rounded;
+        };
         /** @param {number} value */
         const coordinate = value => roundGeometry && Number.isFinite(value) ? Number(value.toFixed(coordinateDigits)) : value;
         /** @param {Point} value */
         const point = value => ({ x: coordinate(value.x), y: coordinate(value.y) });
         /** @param {Record<string, number>} values */
         const numbers = values => Object.fromEntries(Object.entries(values).map(([key, value]) => [key, number(value)]));
+        /** @param {Record<string, number>} values @param {boolean} [allowSharp] */
+        const dimensions = (values, allowSharp = false) => Object.fromEntries(
+            Object.entries(values).map(([key, value]) => [key, dimension(value, allowSharp)]));
+        /** @param {BoardImageShape|BoardRectShape} value */
+        const rectangle = value => {
+            const frame = cloneShapeGeometry(value).frame;
+            if (roundGeometry && coordinateDigits === 3) {
+                return frame ? canonicalPcbRectangleFrame(frame) : pcbRectangleFrameFromPoints(value.points);
+            }
+            return frame || rectangleFrameFromPoints(value.points, coordinateDigits);
+        };
         /** @type {BoardShapeBase} */
         const base = {
             id: shape.id,
             kind: shape.kind,
             layer: shape.layer,
-            lineWidth: number(/** @type {number} */ (shape.lineWidth)),
+            lineWidth: dimension(/** @type {number} */ (shape.lineWidth)),
             filled: !!shape.filled,
             copperMode: normalizeShapeCopperMode(shape.copperMode),
             plated: !!shape.plated,
             net: String(shape.net || ''),
         };
         if (shape.locked) base.locked = true;
-        if (Object.keys(shape.segmentWidths || {}).length) base.segmentWidths = numbers(/** @type {BoardShapeNumberMap} */ (shape.segmentWidths));
+        if (Object.keys(shape.segmentWidths || {}).length) base.segmentWidths = dimensions(/** @type {BoardShapeNumberMap} */ (shape.segmentWidths));
         if (Object.keys(shape.segmentBulges || {}).length) base.segmentBulges = numbers(/** @type {BoardShapeNumberMap} */ (shape.segmentBulges));
-        if (Object.keys(shape.nodeCornerRadii || {}).length) base.nodeCornerRadii = numbers(/** @type {BoardShapeNumberMap} */ (shape.nodeCornerRadii));
-        if (shape.kind === 'rect') base.cornerRadius = number(rectCornerRadius(shape));
-        else if (shape.kind === 'polygon' || shape.kind === 'line') base.cornerRadius = number(polygonCornerRadius(shape));
+        if (Object.keys(shape.nodeCornerRadii || {}).length) base.nodeCornerRadii = dimensions(/** @type {BoardShapeNumberMap} */ (shape.nodeCornerRadii), true);
+        if (shape.kind === 'rect') base.cornerRadius = dimension(rectCornerRadius(shape), true);
+        else if (shape.kind === 'polygon' || shape.kind === 'line') base.cornerRadius = dimension(polygonCornerRadius(shape), true);
         if (shape.kind === 'arc') return { ...base, start: point(shape.start), end: point(shape.end), bulge: point(shape.bulge) };
-        if (shape.kind === 'circle') return { ...base, x: coordinate(shape.x), y: coordinate(shape.y), radius: number(shape.radius) };
+        if (shape.kind === 'circle') return { ...base, x: coordinate(shape.x), y: coordinate(shape.y), radius: dimension(shape.radius) };
         if (shape.kind === 'image') {
-            const geometry = parametricRectangles ? rectangleFrameFromPoints(shape.points, coordinateDigits)
+            const geometry = parametricRectangles ? rectangle(shape)
                 : { points: shape.points.map(clonePoint) };
             if (!compactArtwork) return { ...base, name: shape.name, artwork: structuredClone(shape.artwork), ...geometry };
             const encoded = encodePictureArtwork(shape.artwork);
@@ -212,7 +277,9 @@ export function serializeBoardShapes(state, { compactArtwork = true, roundGeomet
             if (previous === undefined) artworkIndices.set(key, index);
             return { ...base, name: shape.name, artwork, ...geometry };
         }
-        if (shape.kind === 'rect' && parametricRectangles) return { ...base, ...rectangleFrameFromPoints(shape.points, coordinateDigits) };
+        if (shape.kind === 'rect' && parametricRectangles) return {
+            ...base, ...rectangle(shape),
+        };
         const saved = { ...base, points: (shape.points || []).map(point) };
         if (roundGeometry && shape.kind === 'polygon') {
             collapseRoundedPolygon(saved);

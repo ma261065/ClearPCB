@@ -1,4 +1,7 @@
 import { editTargets } from './edit-guard.js';
+import { pcbPosition } from '../shared/pcb/position.js';
+import { normalizeTrackPositions, normalizeTrackDimensions, roundedTrackDimensions, roundedTrackNodes } from './pcb-track-positions.js';
+import { roundedViaDimensions } from '../shapes/via.js';
 /** @typedef {import('./PcbDocument.js').PcbDocument} PcbDocument */
 /** @typedef {import('../shapes/track.js').Track} Track */
 /** @typedef {import('../shapes/via.js').Via} Via */
@@ -14,8 +17,14 @@ export class AddTrackCommand {
     }
     lockTargets() { return []; }
     execute() {
+        roundedTrackDimensions(this.track.captureState());
+        for (const via of this.vias) roundedViaDimensions({ diameter: via.diameter, drill: via.drill });
+        normalizeTrackPositions(this.track);
+        normalizeTrackDimensions(this.track);
         if (!this.document.tracks.includes(this.track)) this.document.tracks.push(this.track);
         for (const via of this.vias) {
+            Object.assign(via, pcbPosition(via));
+            Object.assign(via, roundedViaDimensions({ diameter: via.diameter, drill: via.drill }));
             if (!this.document.vias.includes(via)) this.document.vias.push(via);
         }
     }
@@ -47,7 +56,7 @@ export class ModifyTrackCommand {
     constructor(track, before, after) {
         this.track = track;
         this.before = { ...before };
-        this.after = { ...after };
+        this.after = roundedTrackDimensions(after, before);
     }
     /** @param {TrackState} state */
     _apply(state) {
@@ -65,7 +74,10 @@ export class MoveVertexCommand {
         this.track = track;
         this.nodeId = nodeId;
         this.from = { x: fromX, y: fromY };
-        this.to = { x: toX, y: toY };
+        const state = track.captureState();
+        const nodes = roundedTrackNodes({ ...state.nodes, [nodeId]: { x: toX, y: toY } },
+            state.edges, state.nodes);
+        this.to = nodes[nodeId];
         const connection = track.padConnections.get(nodeId);
         this.padConnection = connection ? { ...connection } : null;
     }
@@ -91,8 +103,13 @@ export class ModifyTrackGraphCommand {
     /** @param {Track} track @param {TrackState} before @param {TrackState} after */
     constructor(track, before, after) {
         this.track = track;
-        this.before = structuredClone(before);
-        this.after = structuredClone(after);
+        const current = track.captureState();
+        this.before = { ...structuredClone(current), ...structuredClone(before) };
+        this.after = roundedTrackDimensions({ ...this.before, ...after }, this.before);
+        if (this.after.nodes) {
+            this.after.nodes = roundedTrackNodes(this.after.nodes, this.after.edges || current.edges,
+                this.before.nodes || current.nodes);
+        }
     }
     /** @param {TrackState} state */
     _apply(state) { this.track.applyState(state); }
@@ -123,6 +140,29 @@ export class ReplaceRoutesCommand {
             ...removed(this.before.vias, this.after.vias).map(object => ({ kind: 'via', object })),
         ];
     }
-    execute() { this._apply(this.after); }
+    execute() {
+        for (const track of this.after.tracks) {
+            if (!this.before.tracks.includes(track)) {
+                const state = track.captureState();
+                roundedTrackNodes(state.nodes, state.edges);
+                roundedTrackDimensions(state);
+            }
+        }
+        for (const via of this.after.vias) {
+            if (!this.before.vias.includes(via)) roundedViaDimensions({ diameter: via.diameter, drill: via.drill });
+        }
+        for (const track of this.after.tracks) {
+            if (!this.before.tracks.includes(track)) {
+                normalizeTrackPositions(track);
+                normalizeTrackDimensions(track);
+            }
+        }
+        for (const via of this.after.vias) {
+            if (!this.before.vias.includes(via)) {
+                Object.assign(via, pcbPosition(via), roundedViaDimensions({ diameter: via.diameter, drill: via.drill }));
+            }
+        }
+        this._apply(this.after);
+    }
     undo() { this._apply(this.before); }
 }

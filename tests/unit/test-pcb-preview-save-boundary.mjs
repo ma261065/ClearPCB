@@ -40,6 +40,7 @@ function fixture() {
     }, { id: 'part' }));
     const placement = { x: 10, y: 10, rotation: 0, side: 'top',
         padOffsets: project.getPcbFootprint('part').padOffsets, pads: new Map() };
+    project.pcbDocument.placementState.record('part', placement);
     updatePlacementPadPositions(placement);
     const track = new Track({ points: [{ x: 12, y: 10 }, { x: 30, y: 10 }],
         padConnections: { n0: { componentId: 'part', pinNumber: '1' } } });

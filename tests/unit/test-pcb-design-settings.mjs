@@ -15,9 +15,9 @@ const model = new PcbDesignSettings();
 assert.equal(model.hasAppliedSettings, false);
 assert.throws(() => model.update({ clearance: 0 }), /positive finite/);
 assert.equal(model.hasAppliedSettings, false, 'Rejected settings must not suppress startup defaults');
-const precise = { trackWidth: 0.2, clearance: 0.1234, viaDiameter: 0.6, viaDrill: 0.3,
+const precise = { trackWidth: 0.2, clearance: 0.123, viaDiameter: 0.6, viaDrill: 0.3,
     units: 'mm', router: 'pathfinder', excludeSameFootprintPadClearance: false };
-const expectedRouting = { trackWidth: 0.2, clearance: 0.1234, viaDiameter: 0.6, viaDrill: 0.3 };
+const expectedRouting = { trackWidth: 0.2, clearance: 0.123, viaDiameter: 0.6, viaDrill: 0.3 };
 {
     const document = new PcbDocument();
     document.designSettings.update({ ...precise, excludeSameFootprintPadClearance: true });
@@ -55,13 +55,13 @@ for (const via of [
 assert.equal(viaDimensionError(0.8, 0.7), '', 'Exact minimum annular ring is allowed');
 assert.match(viaDimensionError(0.7999, 0.7), /at least 0.800 mm/);
 model.update({ clearance: 0.123456 });
-assert.equal(model.serialize().clearance, 0.1235);
-assert.equal(model.getRoutingParams().clearance, 0.123456, 'File rounding does not change routing precision');
+assert.equal(model.serialize().clearance, 0.123);
+assert.equal(model.getRoutingParams().clearance, 0.123, 'Routing uses canonical committed precision');
 
 const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 const { bindPcbControls } = await import('../../src/pcb/modules/controls.js');
 const { serializePcb, preparePcb } = await import('../../src/pcb/modules/project-state.js');
-const { refreshDesignSettings, commitSameFootprintPadClearanceExclusion } = await import('../../src/pcb/modules/design-settings.js');
+const { refreshDesignSettings, commitDesignValue, commitSameFootprintPadClearanceExclusion } = await import('../../src/pcb/modules/design-settings.js');
 const { normalizePcbSection } = await import('../../src/core/project-field-aliases.js');
 const ids = ['pcbTrackWidth', 'pcbClearance', 'pcbViaDiameter', 'pcbViaDrill'];
 const storage = new Map();
@@ -106,10 +106,10 @@ function fixture(prepareModel = () => {}) {
         model => { model.designSettings.update(loadedDesign); model.clear(); },
     ]) {
         const attached = fixture(prepareModel);
-        assert.deepEqual(attached.app.designSettings.values, loadedDesign,
+        assert.deepEqual(attached.app.designSettings.values, { ...loadedDesign, clearance: 0.123 },
             'Binding controls must not replace already supplied model settings with local defaults');
         assert.equal(attached.elements.get('pcbRouteUnits').value, 'inch');
-        assert.equal(attached.elements.get('pcbClearance').value, '0.0049');
+        assert.equal(attached.elements.get('pcbClearance').value, '0.0048');
         assert.deepEqual(attached.changes, { dirty: 0, fills: 0, halos: 0, board3d: 0 });
         if (attached.app.pcbDocument.settings) {
             assert.equal(attached.app.viewport, null);
@@ -129,7 +129,7 @@ for (const id of ids) {
 app.pcbDocument.load({ stackup: defaultPcbStackup(), design: precise });
 refreshDesignSettings(app);
 assert.equal(elements.get('pcbClearance').value, '0.123', 'Existing display precision is preserved');
-assert.equal(app.getRoutingParams().clearance, 0.1234, 'Routing uses exact loaded data, not displayed text');
+assert.equal(app.getRoutingParams().clearance, 0.123, 'Routing uses canonical loaded data');
 assert.equal(changes.dirty, 0, 'Loading is not an edit');
 const updateDesign = app.designSettings.update;
 app.designSettings.update = () => assert.fail('Presentation refresh must not adopt or rewrite model data');
@@ -170,7 +170,7 @@ assert.equal(field.reports, 5);
 field.value = '0.2345';
 field.fire('input');
 assert.equal(field.validationMessage, '');
-assert.equal(app.getRoutingParams().trackWidth, 0.2345);
+assert.equal(app.getRoutingParams().trackWidth, 0.235);
 assert.deepEqual(changes, { dirty: 101, fills: 1, halos: 1, board3d: 1 });
 elements.get('pcbRouterMode').value = 'maze';
 elements.get('pcbRouterMode').fire('change');
@@ -270,6 +270,24 @@ for (const units of ['mm', 'inch']) {
     assert.ok(Math.abs(Number(diameter.min) * (units === 'inch' ? 25.4 : 1) - 0.8) < 1e-9);
 }
 storage.clear();
+{
+    const { app, changes, elements } = fixture();
+    const field = elements.get('pcbTrackWidth');
+    field.value = '0.0004';
+    field.fire('input');
+    assert.match(field.validationMessage, /positive finite/);
+    assert.equal(app.getRoutingParams().trackWidth, 0.2);
+    assert.equal(changes.dirty, 0);
+    let message = '';
+    const rejected = commitDesignValue(app, 'clearance', 0.0004, 'mm', value => { message = value; });
+    assert.equal(rejected.ok, false);
+    assert.match(message, /positive finite/);
+    app.designSettings.update({ viaDiameter: 0.3, viaDrill: 0.15 });
+    assert.equal(commitDesignValue(app, 'viaDrill', 0.20049).ok, true, 'Validate via ring after rounding');
+    assert.equal(app.getRoutingParams().viaDrill, 0.2);
+    assert.equal(commitDesignValue(app, 'viaDrill', 0.20051).ok, false);
+    assert.equal(app.getRoutingParams().viaDrill, 0.2);
+}
 console.log('PASS canonical PCB design settings, precision, atomic Via validation and dirty/refresh routing');
 
 const { app: tools, elements: ribbon } = fixture();

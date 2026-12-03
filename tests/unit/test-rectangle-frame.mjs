@@ -8,7 +8,6 @@ import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
 
 globalThis.window = { addEventListener() {} };
 const { serializeBoardShapes } = await import('../../src/core/pcb-board-shapes.js');
-const { loadBoardShapes } = await import('../../src/pcb/modules/board-shapes.js');
 const { preparePcb } = await import('../../src/pcb/modules/project-state.js');
 const { decodePictureArtwork } = await import('../../src/shared/pcb/picture-storage.js');
 const { pictureContours } = await import('../../src/shared/pcb/picture-raster.js');
@@ -21,11 +20,9 @@ const project = shapes => ({
         boardShapes: shapes },
 });
 const load = records => {
-    const app = { ...pcbEditorStubs(), boardShapes: [], shapeIdCounter: 1, get pcbDocument() { return this; } };
-    loadBoardShapes(app, records, { render: false, strict: true });
-    return app;
+    return preparePcb({ stackup: { copperLayers: ['top-copper', 'bottom-copper'] }, boardShapes: records });
 };
-const closePoints = (actual, expected, tolerance = 0.0002) => {
+const closePoints = (actual, expected, tolerance = 0.0015) => {
     assert.equal(actual.length, expected.length);
     actual.forEach((point, index) => assert.ok(
         Math.hypot(point.x - expected[index].x, point.y - expected[index].y) < tolerance,
@@ -40,18 +37,18 @@ for (const rotation of [0, 17.3, 33, 89.9, 137, 180, 271.2]) {
         const corners = rectangleFramePoints(frame);
         for (let first = 0; first < 4; first++) {
             const points = [...corners.slice(first), ...corners.slice(0, first)];
-            for (const kind of ['rect', 'image']) {
+            for (const kind of rotation === 0 || rotation === 180 ? ['rect', 'image'] : ['image']) {
                 const shape = { id: 'framed', kind, layer: 'top-copper', lineWidth: 0.2,
                     filled: true, copperMode: 'add', plated: false, net: 'GND', points,
                     ...(kind === 'image' ? { artwork, name: 'Image' } : {
                         cornerRadius: 0.4, nodeCornerRadii: { 1: 0.2 }, segmentWidths: { 2: 0.3 },
                     }) };
                 const original = structuredClone(shape);
-                const saved = JSON.parse(JSON.stringify(serializeBoardShapes({ boardShapes: [shape] })));
+                const initial = serializeBoardShapes({ boardShapes: [shape] });
+                const saved = JSON.parse(JSON.stringify(serializeBoardShapes(load(initial))));
                 assert.equal(Object.hasOwn(saved[0], 'points'), false);
                 assert.ok(['x', 'y', 'width', 'height', 'rotation'].every(key => Number.isFinite(saved[0][key])));
                 const restored = load(saved);
-                validateRectanglePoints(restored.boardShapes[0].points);
                 closePoints(restored.boardShapes[0].points, points);
                 assert.deepEqual(serializeBoardShapes(restored), saved, 'Frame saves stabilize after one quantization');
                 assert.deepEqual(shape, original, 'Saving leaves editable state untouched');
@@ -73,7 +70,10 @@ for (const rotation of [0, 17.3, 33, 89.9, 137, 180, 271.2]) {
                 const legacy = { ...saved[0], points };
                 for (const key of ['x', 'y', 'width', 'height', 'rotation', 'reversed']) delete legacy[key];
                 const migrated = serializeBoardShapes(load([legacy]));
-                assert.deepEqual(migrated, saved, 'Old corner records migrate to the same frame without changing indexed orientation');
+                const migratedShape = load(migrated).boardShapes[0];
+                closePoints(migratedShape.points, points);
+                assert.deepEqual(serializeBoardShapes(load(migrated)), migrated,
+                    'Old corner records stabilize without changing indexed orientation');
             }
         }
     }
@@ -129,9 +129,12 @@ const normalizedLegacy = validateProject(legacyProject);
 const migratedProject = project(serializeBoardShapes(preparePcb(normalizedLegacy.pcb)));
 migratedProject.schematic.shapes = normalizedLegacy.schematic.shapes.map(shape => createShape(shape).toJSON());
 const expectedDisk = compactProjectAliases(migratedProject);
-for (const record of expectedDisk.pcb.boardShapes) {
-    assert.equal('pts' in record, false);
-    assert.ok(Number.isFinite(record.rot));
+assert.equal('pts' in expectedDisk.pcb.boardShapes[0], false);
+assert.ok(Number.isFinite(expectedDisk.pcb.boardShapes[0].rot));
+for (const id of ['legacy-rectangle', 'legacy-fill']) {
+    const record = expectedDisk.pcb.boardShapes.find(shape => shape.id === id);
+    assert.equal(record.k, 'polygon');
+    assert.ok(Array.isArray(record.pts));
 }
 assert.equal('nd' in expectedDisk.schematic.shapes[0], false);
 const storage = new Map();

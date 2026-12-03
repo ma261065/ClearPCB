@@ -2,6 +2,31 @@ import assert from 'node:assert/strict';
 import { openPcb } from './helpers/editor-helpers.mjs';
 
 export const scenarios = [{
+    name: 'pcb-layer-dropdown-arrow-matches-grid',
+    async run(page, url) {
+        await openPcb(page, url);
+        const grid = page.locator('#pcbGridSize');
+        const arrow = page.locator('#pcbLayerTrigger .pcb-layer-arrow');
+        for (const theme of ['dark', 'light']) {
+            await page.evaluate(async theme => {
+                const { applyTheme } = await import('/src/shared/ui/theme.js');
+                applyTheme(theme);
+            }, theme);
+            const gridImage = await grid.evaluate(element => getComputedStyle(element).backgroundImage);
+            const arrowStyle = await arrow.evaluate(element => {
+                const style = getComputedStyle(element);
+                const rect = element.getBoundingClientRect();
+                return { image: style.backgroundImage, opacity: style.opacity, width: rect.width, height: rect.height };
+            });
+            assert.notEqual(gridImage, 'none');
+            assert.deepEqual(arrowStyle, { image: gridImage, opacity: '1', width: 8, height: 4 });
+        }
+        await page.mouse.move(10, 300);
+        const trigger = await page.locator('#pcbLayerTrigger').boundingBox();
+        await page.mouse.move(trigger.x + 20, trigger.y + 5);
+        await page.locator('#pcbLayerPanel').waitFor({ state: 'visible' });
+    },
+}, {
     name: 'locked-selected-layer-values-are-grey-across-drawing-properties',
     async run(page, url) {
         await openPcb(page, url);

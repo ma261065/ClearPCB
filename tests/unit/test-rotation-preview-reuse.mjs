@@ -136,6 +136,8 @@ for (const kind of ['text', 'pad']) {
 }
 globalThis.window = { addEventListener() {} };
 const { pictureShape } = await import('../../src/shared/pcb/picture-raster.js');
+const { cloneShapeGeometry, commitShapeGeometry } = await import('../../src/core/pcb-board-shapes.js');
+const { exactPcbRectanglePoints } = await import('../../src/core/pcb-rectangle-frame.js');
 const { createBoardShapeSelectionAdapter } = await import('../../src/pcb/modules/board-shapes.js');
 const { rotatedImagePoints } = await import('../../src/pcb/modules/rotation-handle.js');
 for (const layer of ['top-silk', 'bottom-copper']) {
@@ -143,11 +145,13 @@ for (const layer of ['top-silk', 'bottom-copper']) {
         { widthMm: 8, layer, center: { x: Math.PI, y: -Math.E } });
     shape.id = `image-${layer}`;
     shape.points = rotatedImagePoints(shape.points, { x: Math.PI, y: -Math.E }, 12.3456789);
+    commitShapeGeometry(shape, cloneShapeGeometry(shape));
     const initialPoints = structuredClone(shape.points);
-    const center = { x: (shape.points[0].x + shape.points[2].x) / 2,
-        y: (shape.points[0].y + shape.points[2].y) / 2 };
-    const startingRotation = ((-Math.atan2(shape.points[1].y - shape.points[0].y,
-        shape.points[1].x - shape.points[0].x) * 180 / Math.PI) % 360 + 360) % 360;
+    const exactPoints = exactPcbRectanglePoints(shape.rectangleFrame, shape.points);
+    const center = { x: (exactPoints[0].x + exactPoints[2].x) / 2,
+        y: (exactPoints[0].y + exactPoints[2].y) / 2 };
+    const startingRotation = ((-Math.atan2(exactPoints[1].y - exactPoints[0].y,
+        exactPoints[1].x - exactPoints[0].x) * 180 / Math.PI) % 360 + 360) % 360;
     const pointFor = rotation => {
         const radians = (startingRotation - rotation) * Math.PI / 180;
         return { x: center.x + 10 * Math.cos(radians), y: center.y + 10 * Math.sin(radians) };
@@ -196,7 +200,7 @@ for (const layer of ['top-silk', 'bottom-copper']) {
         assert.equal(app.history.canUndo(), false);
         for (let angle = 90; angle < 190; angle++) {
             adapter.updateAnchorDrag(pointFor(angle));
-            assert.deepEqual(adapter.object.points, rotatedImagePoints(initialPoints, center, angle - startingRotation),
+            assert.deepEqual(adapter.object.points, rotatedImagePoints(exactPoints, center, angle - startingRotation),
                 'Each preview is calculated from the original points without accumulating drift');
             assert.equal(input.value, String(angle));
         }
@@ -210,8 +214,8 @@ for (const layer of ['top-silk', 'bottom-copper']) {
         assert.equal(input.value, '190');
         adapter.updateAnchorDrag(pointFor(359.6));
         assert.equal(input.value, '0');
-        const committedPoints = structuredClone(adapter.object.points);
         adapter.endAnchorDrag(true);
+        const committedPoints = structuredClone(shape.points);
         assert.equal(isRotationHandleDragActive(app), false);
         assert.equal(app.history.undoStack.length, 1);
         app.history.undo();

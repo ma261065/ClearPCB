@@ -221,7 +221,7 @@ export function createPcbRibbonDescription(app) {
                         E('div', { id: 'pcbLayerTrigger', className: 'pcb-layer-trigger' }, [
                             E('span', { id: 'pcbLayerSwatch', className: 'pcb-layer-swatch' }),
                             E('span', { id: 'pcbLayerLabel' }, 'Layers'),
-                            E('span', { className: 'pcb-layer-arrow' }, '▾'),
+                            E('span', { className: 'pcb-layer-arrow', attrs: { 'aria-hidden': 'true' } }),
                         ]),
                         E('div', { id: 'pcbLayerPanel', className: 'pcb-layer-panel' }),
                     ]),

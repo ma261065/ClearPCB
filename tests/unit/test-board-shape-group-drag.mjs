@@ -122,7 +122,9 @@ for (const test of cases) {
         endBoardShapeDrag(app, commit);
         flushTimers();
         expect(`${test.name} refreshes only after authored completion`, refreshes, commit ? [false] : []);
-        expect(`${test.name} finishes with the expected geometry`, cloneShapeGeometry(shape),
+        const settled = cloneShapeGeometry(shape);
+        delete settled.frame;
+        expect(`${test.name} finishes with the expected geometry`, settled,
             commit ? translateShapeGeometry(before, 5, -3) : before);
 
         refreshes.length = 0;
@@ -138,7 +140,9 @@ for (const test of cases) {
         else cancelGroupDrag(app);
         flushTimers();
         expect(`${test.name} group refreshes only after authored completion`, refreshes, commit ? [false] : []);
-        expect(`${test.name} group finishes with expected geometry`, cloneShapeGeometry(shape),
+        const groupSettled = cloneShapeGeometry(shape);
+        if (commit) delete groupSettled.frame;
+        expect(`${test.name} group finishes with expected geometry`, groupSettled,
             commit ? translateShapeGeometry(groupBefore, 3, 4) : groupBefore);
         if (test.name === 'Line') {
             refreshes.length = 0;
@@ -273,8 +277,8 @@ for (const shape of [
         id: 'rotated-outline', kind: 'polygon', layer: 'board-outline', lineWidth: 0.2,
         points: structuredClone(points), cornerRadius: 1,
     };
-    expect('rotated four-sided board outline classifies as a rectangle',
-        [normalizeBoardPolylineKind(outline), outline.kind], [true, 'rect']);
+    expect('rotated four-sided board outline remains a polygon',
+        [normalizeBoardPolylineKind(outline), outline.kind], [false, 'polygon']);
     const app = { ...pcbEditorStubs(),
         boardShapes: [outline],
         _shapeElements: new Map(),
@@ -286,14 +290,14 @@ for (const shape of [
     startBoardShapeDrag(app, outline, points[0], 0);
     handleBoardShapeDrag(app, target);
     const displayed = getBoardShapeDrag(app).shape;
-    expect('rotated board-outline node drag preserves rectangle topology', {
+    expect('rotated board-outline node drag edits the polygon', {
         kind: displayed.kind,
         rectangular: pointsFormRectangle(displayed.points),
         moved: displayed.points[0],
         opposite: displayed.points[2],
     }, {
-        kind: 'rect',
-        rectangular: true,
+        kind: 'polygon',
+        rectangular: false,
         moved: target,
         opposite: points[2],
     });
@@ -330,15 +334,8 @@ for (const shape of [
     startBoardShapeDrag(app, outline, points[2], 2);
     handleBoardShapeDrag(app, { x: 0.001, y: 12.699 });
     const displayed = getBoardShapeDrag(app).shape;
-    expect('near-rectangular legacy outline node lands exactly on the displayed grid', {
-        kind: displayed.kind,
-        point: displayed.points[2],
-        rectangular: pointsFormRectangle(displayed.points),
-    }, {
-        kind: 'rect',
-        point: { x: 0, y: 12.7 },
-        rectangular: true,
-    });
+    expect('near-rectangular rotated outline remains a polygon when edited',
+        [displayed.kind, pointsFormRectangle(displayed.points)], ['polygon', false]);
     endBoardShapeDrag(app, false);
     expect('near-rectangle fitting remains preview-only when cancelled', outline.points, points);
 }

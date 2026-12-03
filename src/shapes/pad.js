@@ -1,9 +1,9 @@
-import { padOutline, padBounds, padHitTest } from './pad-geometry.js';
+import { padOutline, padBounds, padHitTest, standalonePadWidth } from './pad-geometry.js';
 import { IdAllocator } from '../core/id-allocator.js';
+import { pcbCoordinate } from '../shared/pcb/position.js';
+import { pcbAngle } from '../shared/pcb/angle.js';
 
 const padIds = new IdAllocator('pad');
-/** @param {number} value */
-const round4 = value => Math.round(value * 10000) / 10000;
 // Bounds are read by every pointer query's pre-filter; pads change by field assignment.
 const boundsCache = new WeakMap();
 
@@ -28,6 +28,23 @@ const boundsCache = new WeakMap();
 
 export const PAD_SHAPES = ['round', 'stadium', 'square', 'rectangle', 'oval'];
 export const PAD_LAYERS = ['top-copper', 'bottom-copper', 'both'];
+
+/**
+ * Round committed pad dimensions, leaving unchanged fields alone when a baseline is supplied.
+ * @param {Partial<PadState>} state
+ * @param {Partial<PadState>} [before]
+ */
+export function roundedPadDimensions(state, before) {
+    const result = { ...state };
+    for (const key of /** @type {const} */ (['size', 'drill'])) {
+        const value = state[key];
+        if (typeof value !== 'number' || (before && value === before[key])) continue;
+        const rounded = pcbCoordinate(value);
+        if (value > 0 && rounded === 0) throw new Error(`Cannot apply PCB pad: ${key} rounds to zero.`);
+        result[key] = rounded;
+    }
+    return result;
+}
 
 export function resetPadIdCounter() {
     padIds.reset();
@@ -61,7 +78,8 @@ export class Pad {
         );
         /** @type {number} */
         this.ratio = Number.isFinite(ratio) && ratio >= 1 ? ratio : 2;
-        this.rotation = ((Number(options.rotation) || 0) % 360 + 360) % 360;
+        const rotation = (Number(options.rotation) || 0) % 360;
+        this.rotation = rotation < 0 ? rotation + 360 : rotation;
         /** @type {string} */
         this.layers = typeof options.layers === 'string' && PAD_LAYERS.includes(options.layers) ? options.layers : 'both';
         this.net = typeof options.net === 'string' ? options.net : '';
@@ -70,8 +88,7 @@ export class Pad {
     }
 
     get width() {
-        return ['stadium', 'rectangle', 'oval'].includes(this.shape)
-            ? this.size * this.ratio : this.size;
+        return standalonePadWidth(this);
     }
 
     get height() {
@@ -124,14 +141,15 @@ export class Pad {
     }
 
     toJSON() {
+        const dimensions = roundedPadDimensions({ size: this.size, drill: this.drill });
         /** @type {SerializedPad} */
         const out = {
             type: 'pad', id: this.id, x: Number(this.x.toFixed(3)), y: Number(this.y.toFixed(3)),
-            sh: this.shape, s: round4(this.size), dr: round4(this.drill),
+            sh: this.shape, s: /** @type {number} */ (dimensions.size), dr: /** @type {number} */ (dimensions.drill),
             ls: this.layers,
         };
-        if (['stadium', 'rectangle', 'oval'].includes(this.shape)) out.ra = round4(this.ratio);
-        if (this.rotation) out.rot = round4(this.rotation);
+        if (['stadium', 'rectangle', 'oval'].includes(this.shape)) out.ra = this.ratio;
+        if (this.rotation) out.rot = pcbAngle(this.rotation);
         if (this.net) out.n = this.net;
         if (this.locked) out.lk = true;
         if (!this.visible) out.v = false;

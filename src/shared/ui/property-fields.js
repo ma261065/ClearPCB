@@ -241,6 +241,10 @@ class Row {
             if (!pointer && this.field.numberFormat === 'position' && this.control.value === display(this.field, this.field.value)) {
                 this.control.value = String(this.field.value);
             }
+            // The value attribute anchors the native step grid at the current fractional angle.
+            if (this.field.numberFormat === 'rotation' && Number.isFinite(this.control.valueAsNumber)) {
+                this.control.setAttribute('value', this.control.value);
+            }
             setAttr(this.control, 'step', this.field.step);
             this.steppingNumber = true;
             const hold = this.field.hold;
@@ -256,6 +260,7 @@ class Row {
                 if (this.release === release) this.release = null;
                 this.steppingNumber = false;
                 setAttr(this.control, 'step', 'any');
+                if (this.field.numberFormat === 'rotation') this.control.removeAttribute('value');
                 hold?.end();
             };
             this.release = release;

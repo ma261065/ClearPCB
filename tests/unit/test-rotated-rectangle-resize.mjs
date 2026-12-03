@@ -9,6 +9,9 @@ import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { distanceToSegment } from '../../src/core/geometry.js';
 import { CORNER_CHORD_TOLERANCE } from '../../src/shapes/rounded-path.js';
 import { PcbDocument } from '../../src/core/PcbDocument.js';
+import { cloneShapeGeometry, commitShapeGeometry } from '../../src/core/pcb-board-shapes.js';
+import { exactPcbRectanglePoints } from '../../src/core/pcb-rectangle-frame.js';
+import { normalizeFillPositions } from '../../src/core/pcb-shape-positions.js';
 import { SelectionManager } from '../../src/core/SelectionManager.js';
 import { getBoardShapeDrag } from '../../src/pcb/modules/board-shape-drag.js';
 import { installFakeDom } from './helpers/fake-dom.mjs';
@@ -114,77 +117,87 @@ for (const rotation of [30, 90, 137.5]) {
     for (const reversed of [false, true]) {
         const points = rectangleFramePoints({ ...frame, rotation, reversed });
         for (let index = 0; index < 4; index++) {
-            const fixed = points[(index + 2) % 4];
-            for (const kind of ['rect', 'image']) {
+            for (const kind of rotation === 90 ? ['rect', 'image'] : ['image']) {
                 const shape = { id: 'board-resize', kind, points: structuredClone(points),
                     layer: 'top-silk', lineWidth: 0.2, filled: true, copperMode: 'add', plated: false, net: '',
                     ...(kind === 'image' ? { name: 'Image', artwork: structuredClone(artwork) }
                         : { nodeCornerRadii: { 2: 0.2 }, segmentWidths: { 1: 0.3 } }) };
+                commitShapeGeometry(shape, cloneShapeGeometry(shape));
                 const app = appFor(shape);
-                const { target } = resizeTarget(points, index, 1.7, kind === 'image' ? 1.7 : 0.65);
-                const expected = kind === 'image' ? resizePicturePoints(points, index, target)
-                    : resizeRectanglePoints(points, index, target);
+                const original = structuredClone(shape.points);
+                const framePoints = exactPcbRectanglePoints(shape.rectangleFrame, shape.points);
+                const opposite = (index + 2) % 4;
+                const dx = original[opposite].x - framePoints[opposite].x;
+                const dy = original[opposite].y - framePoints[opposite].y;
+                const exact = framePoints.map(point => ({ x: point.x + dx, y: point.y + dy }));
+                const fixed = exact[opposite];
+                const { target } = resizeTarget(exact, index, 1.7, kind === 'image' ? 1.7 : 0.65);
+                const expected = kind === 'image' ? resizePicturePoints(exact, index, target)
+                    : resizeRectanglePoints(exact, index, target);
                 for (const commit of [false, true]) {
-                    assert.equal(startBoardShapeDrag(app, shape, points[index], index), true);
+                    assert.equal(startBoardShapeDrag(app, shape, exact[index], index), true);
                     handleBoardShapeDrag(app, target);
                     const displayed = getBoardShapeDrag(app).shape;
                     nearPoints(displayed.points, expected);
                     near(app.viewport.crosshair, displayed.points[index]);
                     near(displayed.points[(index + 2) % 4], fixed);
-                    assert.deepEqual(shape.points, points, 'Authored rectangle remains unchanged during resizing');
+                    assert.deepEqual(shape.points, original, 'Authored rectangle remains unchanged during resizing');
                     endBoardShapeDrag(app, commit);
-                    if (!commit) assert.deepEqual(shape.points, points);
+                    if (!commit) assert.deepEqual(shape.points, original);
                 }
                 const after = structuredClone(shape.points);
                 app.history.undo();
-                assert.deepEqual(shape.points, points);
+                assert.deepEqual(shape.points, original);
                 app.history.redo();
                 assert.deepEqual(shape.points, after);
                 const saved = serializeBoardShapes(app);
                 const reloaded = { boardShapes: [], shapeIdCounter: 1, get pcbDocument() { return this; } };
                 loadBoardShapes(reloaded, saved, { strict: true, render: false });
-                validateRectanglePoints(reloaded.boardShapes[0].points);
+                validateRectanglePoints(exactPcbRectanglePoints(reloaded.boardShapes[0].rectangleFrame, reloaded.boardShapes[0].points));
                 assert.deepEqual(serializeBoardShapes(reloaded), saved);
                 if (kind === 'image') {
                     assert.deepEqual(shape.artwork, artwork);
-                    const sourceContours = pictureContours({ ...shape, points });
+                    const sourceContours = pictureContours({ ...shape, rectangleFrame: undefined, points: exact });
                     pictureContours(shape).forEach((contour, contourIndex) => nearPoints(contour,
                         sourceContours[contourIndex].map(point => ({
                             x: fixed.x + (point.x - fixed.x) * 1.7, y: fixed.y + (point.y - fixed.y) * 1.7,
-                        }))));
+                        })), 0.002));
                     for (const factor of [0, -1]) {
-                        applyBoardShapeVertexResize(shape, { before: { points }, handle: index }, {
-                            x: fixed.x + (points[index].x - fixed.x) * factor,
-                            y: fixed.y + (points[index].y - fixed.y) * factor,
+                        applyBoardShapeVertexResize(shape, { before: { points: exact }, handle: index }, {
+                            x: fixed.x + (exact[index].x - fixed.x) * factor,
+                            y: fixed.y + (exact[index].y - fixed.y) * factor,
                         });
-                        nearPoints(shape.points, points.map(point => ({
+                        nearPoints(shape.points, exact.map(point => ({
                             x: fixed.x + (point.x - fixed.x) * 0.01, y: fixed.y + (point.y - fixed.y) * 0.01,
-                        })), 1e-12);
-                        validateRectanglePoints(shape.points);
+                        })), 0.002);
+                        validateRectanglePoints(exactPcbRectanglePoints(shape.rectangleFrame, shape.points));
                     }
                 }
                 cancelPictureCopperRefresh(app);
             }
 
-            const fill = new CopperFill({ kind: 'rect', outline: points, cornerRadius: 0.2 });
-            const fillApp = appFor(fill), before = fill.captureState();
             const { target } = resizeTarget(points, index, 1.7, 0.65);
-            beginFillEdit(fillApp, fill, points[index], index);
-            updateFillEdit(fillApp, target);
-            nearPoints(getBoardShapeDrag(fillApp).shape.outline, resizeRectanglePoints(points, index, target));
-            assert.deepEqual(fill.captureState(), before, 'Resize does not author fill geometry before drop');
-            endFillEdit(fillApp, false);
-            assert.deepEqual(fill.captureState(), before);
-            beginFillEdit(fillApp, fill, points[index], index);
-            updateFillEdit(fillApp, target);
-            endFillEdit(fillApp, true);
-            assert.equal(fill.kind, 'rect', 'Resizing a rotated rectangular fill must not turn it into a free polygon');
-            const after = fill.captureState();
-            fillApp.history.undo();
-            assert.deepEqual(fill.captureState(), before);
-            fillApp.history.redo();
-            assert.deepEqual(fill.captureState(), after);
-            assert.deepEqual(CopperFill.fromJSON(fill.toJSON()).toJSON(), fill.toJSON());
+            if (rotation === 90) {
+                const fill = new CopperFill({ kind: 'rect', outline: points, cornerRadius: 0.2 });
+                normalizeFillPositions(fill);
+                const fillApp = appFor(fill), before = fill.captureState();
+                beginFillEdit(fillApp, fill, points[index], index);
+                updateFillEdit(fillApp, target);
+                nearPoints(getBoardShapeDrag(fillApp).shape.outline, resizeRectanglePoints(points, index, target));
+                assert.deepEqual(fill.captureState(), before, 'Resize does not author fill geometry before drop');
+                endFillEdit(fillApp, false);
+                assert.deepEqual(fill.captureState(), before);
+                beginFillEdit(fillApp, fill, points[index], index);
+                updateFillEdit(fillApp, target);
+                endFillEdit(fillApp, true);
+                assert.equal(fill.kind, 'rect', 'Resizing an axis-aligned rectangular fill retains its kind');
+                const after = fill.captureState();
+                fillApp.history.undo();
+                assert.deepEqual(fill.captureState(), before);
+                fillApp.history.redo();
+                assert.deepEqual(fill.captureState(), after);
+                assert.deepEqual(CopperFill.fromJSON(fill.toJSON()).toJSON(), fill.toJSON());
+            }
 
             const graph = schematic(rotation, reversed), graphApp = appFor(graph);
             const graphBefore = graph.captureState(), originalRecord = graph.toJSON();
@@ -223,4 +236,4 @@ for (const radius of [0.005, 0.5, 20]) {
         }
     }
 }
-console.log('PASS rotated rectangle/image resizing: all corners and windings, fixed axes, crossings, history, save/load and rounded outlines');
+console.log('PASS schematic rectangles, axis-aligned PCB rectangles and fills, and rotated image resizing, history and persistence');

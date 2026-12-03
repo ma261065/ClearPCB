@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { PcbDocument } from '../../src/core/PcbDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { createPcbText } from '../../src/core/pcb-text.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 import { measureText } from '../../src/shared/pcb/stroke-font.js';
 import { cancelPictureCopperRefresh, pictureRefreshState } from '../../src/pcb/modules/picture-refresh.js';
 import { EditTextCommand, getTextPosePreviewTexts } from '../../src/pcb/modules/text-commands.js';
@@ -43,7 +44,7 @@ function authoredTextSnapshot(text) {
 }
 
 function fixture(options = {}) {
-    const text = createPcbText({ id: 'label', content: 'R12', x: Math.PI, y: -Math.E,
+    const text = createPcbText({ id: 'label', content: 'R12', x: 3.142, y: -2.718,
         size: 1.234567, strokeWidth: 0.1234567, rotation: 37.1234567, ...options });
     const inputs = new Map();
     const pcbDocument = new PcbDocument();
@@ -76,6 +77,7 @@ for (const [id, field, intermediate, final] of [
     try {
         const original = { ...text };
         const input = inputs.get(id);
+        const committed = field === 'rotation' ? final : Math.round(final * 1000) / 1000;
         input.fire('input', intermediate);
         input.fire('input', final);
         assert.equal(app.texts.get(text.id)[field], final, 'Input previews immediately');
@@ -84,19 +86,19 @@ for (const [id, field, intermediate, final] of [
         const beforeCommitRenders = renders.length;
         input.fire('change');
         assert.equal(app.history.undoStack.length, 1, 'One command per committed edit');
-        assert.equal(text[field], final);
-        assert.ok(renders.slice(beforeCommitRenders).every(state => state[field] === final),
+        assert.equal(text[field], committed);
+        assert.ok(renders.slice(beforeCommitRenders).every(state => state[field] === committed),
             'Commit must not repaint the temporary rollback');
         cancelPictureCopperRefresh(app);
-        assert.equal(textClearanceSnapshot(app, text)[field], final);
+        assert.equal(textClearanceSnapshot(app, text)[field], committed);
         app.history.undo();
         assert.deepEqual(text, original, 'Undo must restore the pre-preview state at full precision');
         assert.deepEqual(renders.at(-1), original, 'Undo refreshes presentation from the model');
         cancelPictureCopperRefresh(app);
         assert.deepEqual(textClearanceSnapshot(app, text), authoredTextSnapshot(original), 'Undo refreshes derived clearance');
         app.history.redo();
-        assert.equal(text[field], final);
-        assert.equal(renders.at(-1)[field], final);
+        assert.equal(text[field], committed);
+        assert.equal(renders.at(-1)[field], committed);
         assert.equal(app.pcbDocument.texts.get(text.id), text, 'History preserves model identity');
     } finally { cancelPictureCopperRefresh(app); }
 }
@@ -113,9 +115,9 @@ for (const rotation of [0, 37, 90]) {
             const oppositeSide = layer.startsWith('bottom-') !== next.startsWith('bottom-');
             const shift = oppositeSide ? measureText(original.content, original.size)
                 * (next.startsWith('bottom-') ? 1 : -1) : 0;
-            const expected = { ...original, layer: next,
+            const expected = { ...original, layer: next, ...pcbPosition({
                 x: original.x + shift * Math.cos(rotation * Math.PI / 180),
-                y: original.y - shift * Math.sin(rotation * Math.PI / 180) };
+                y: original.y - shift * Math.sin(rotation * Math.PI / 180) }) };
             assert.deepEqual(text, expected, 'Layer commit retains the existing anchor compensation');
             app.history.undo();
             assert.deepEqual(text, original, 'Undo restores layer and both anchor coordinates');

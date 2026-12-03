@@ -110,7 +110,8 @@ function roundedPolygonCorners(shape) {
     if (points.length < 3 || !hasRadius) return [];
     const radii = points.map((_, index) => boardShapeSegmentBulge(shape, (index + points.length - 1) % points.length)
         || boardShapeSegmentBulge(shape, index) ? 0 : boardShapeNodeCornerRadius(shape, index));
-    return roundedPathCorners(points, radii, shape.kind !== 'line');
+    const circular = boardShapeHasCircularCorners(shape);
+    return roundedPathCorners(points, radii, shape.kind !== 'line', circular, circular ? 0 : 0.01);
 }
 
 /** @param {BoardPathShape} shape @param {number} [segments] @returns {Point[]} */
@@ -494,10 +495,6 @@ export function boardShapeHitTest(shape, worldPos, tolerance = 0) {
  */
 export function shapePathD(shape, { close = false } = {}) {
     if (isBoardArcShape(shape) || isBoardCircleShape(shape)) return primitiveShapePath(/** @type {PrimitiveShape} */ (shape), close);
-    if (shape.kind === 'rect' && rectCornerRadius(shape) > 0
-        && !Object.keys(shape.nodeCornerRadii || {}).length) {
-        return primitiveShapePath(/** @type {PrimitiveShape} */ ({ ...shape, cornerRadius: rectCornerRadius(shape) }));
-    }
     if (isBoardPolylineShape(shape) && roundedPolygonCorners(shape).length) {
         return roundedPolygonPath(shape);
     }

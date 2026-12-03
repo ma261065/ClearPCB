@@ -15,15 +15,14 @@
  */
 
 import { closedShapeOutline } from './closed-outline.js';
-import { collapseRoundedPolygon } from './path-operations.js';
+import { collapseRoundedPolygon, pointsFormAxisAlignedRect } from './path-operations.js';
 import {
-    normalizeRectanglePoints,
-    pointsFormRectangle,
     rectangleFrameFromPoints,
     rectangleFramePoints,
-    RECTANGLE_CLASSIFICATION_TOLERANCE,
 } from './rectangle-frame.js';
 import { IdAllocator } from '../core/id-allocator.js';
+import { canonicalPcbRectangleFrame, frameMatchesPoints, pcbRectangleFrameFromPoints } from '../core/pcb-rectangle-frame.js';
+import { pcbCoordinate } from '../shared/pcb/position.js';
 
 const fillIds = new IdAllocator('fill');
 /** @param {number} value */
@@ -50,6 +49,7 @@ const outlineCache = new WeakMap();
  * @property {number|string} [radius]
  * @property {boolean} [locked]
  * @property {boolean} [visible]
+ * @property {import('../core/pcb-rectangle-frame.js').PcbRectangleFrame} [frame]
  */
 /** @typedef {{key:string, points:Point[], bounds:Bounds|null}} OutlineCacheEntry */
 /** @typedef {ReturnType<CopperFill['captureState']>} CopperFillState */
@@ -86,14 +86,8 @@ export function normalizeCopperFillKind(fill) {
     if (!fill || fill.kind === 'circle') return false;
     const before = fill.kind;
     const hasCurves = Object.values(fill.segmentBulges || {}).some(value => Math.abs(value) >= 1e-4);
-    const rectangle = pointsFormRectangle(fill.outline, { coordinateTolerance: RECTANGLE_CLASSIFICATION_TOLERANCE })
-        && !hasCurves;
+    const rectangle = pointsFormAxisAlignedRect(fill.outline) && !hasCurves;
     fill.kind = rectangle ? 'rect' : 'polygon';
-    if (rectangle && !pointsFormRectangle(fill.outline)) {
-        fill.outline = normalizeRectanglePoints(fill.outline, {
-            coordinateTolerance: RECTANGLE_CLASSIFICATION_TOLERANCE,
-        });
-    }
     return fill.kind !== before;
 }
 
@@ -121,6 +115,8 @@ export class CopperFill {
         this.outline = Array.isArray(options.outline)
             ? options.outline.map((p) => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 }))
             : [];
+        /** @type {import('../core/pcb-rectangle-frame.js').PcbRectangleFrame|undefined} */
+        this.rectangleFrame = options.frame ? { ...options.frame } : undefined;
         this.locked = !!options.locked;
         this.visible = options.visible !== undefined ? options.visible : true;
         /** @type {string} */
@@ -141,10 +137,7 @@ export class CopperFill {
             this.x += dx;
             this.y += dy;
         }
-        for (const p of this.outline) {
-            p.x += dx;
-            p.y += dy;
-        }
+        this.outline = this.outline.map(p => ({ x: p.x + dx, y: p.y + dy }));
     }
 
     /** Axis-aligned bounds of the outline, or null when empty. */
@@ -213,11 +206,15 @@ export class CopperFill {
 
     /** Capture state for undo/redo. */
     captureState() {
+        const outline = this.outline.map((p) => ({ x: p.x, y: p.y }));
+        const frame = this.kind === 'rect' && frameMatchesPoints(this.rectangleFrame, outline)
+            ? this.rectangleFrame : undefined;
         return {
             id: this.id,
             layer: this.layer,
             net: this.net,
-            outline: this.outline.map((p) => ({ x: p.x, y: p.y })),
+            outline,
+            frame: frame ? { ...frame } : undefined,
             locked: this.locked,
             visible: this.visible,
             kind: this.kind,
@@ -233,12 +230,15 @@ export class CopperFill {
     applyState(state) {
         if (state.layer === 'top-copper' || state.layer === 'bottom-copper') this.layer = state.layer;
         if (typeof state.net === 'string') this.net = state.net;
+        this.kind = typeof state.kind === 'string' && ['rect', 'circle'].includes(state.kind) ? state.kind : 'polygon';
         if (Array.isArray(state.outline)) {
-            this.outline = state.outline.map((p) => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 }));
+            if (this.kind === 'rect' && state.frame && frameMatchesPoints(state.frame, state.outline)
+                && Object.getOwnPropertyDescriptor(this, 'outline')?.get) {
+                this.rectangleFrame = Object.freeze(canonicalPcbRectangleFrame(state.frame));
+            } else this.outline = state.outline.map((p) => ({ x: Number(p.x) || 0, y: Number(p.y) || 0 }));
         }
         if (typeof state.locked === 'boolean') this.locked = state.locked;
         if (typeof state.visible === 'boolean') this.visible = state.visible;
-        this.kind = typeof state.kind === 'string' && ['rect', 'circle'].includes(state.kind) ? state.kind : 'polygon';
         this.cornerRadius = Math.max(0, Number(state.cornerRadius) || 0);
         this.nodeCornerRadii = { ...(state.nodeCornerRadii || {}) };
         this.segmentBulges = { ...(state.segmentBulges || {}) };
@@ -256,7 +256,8 @@ export class CopperFill {
             l: this.layer,
         };
         if (this.kind === 'rect') {
-            const frame = rectangleFrameFromPoints(this.outline, 3);
+            const frame = this.rectangleFrame && frameMatchesPoints(this.rectangleFrame, this.outline)
+                ? canonicalPcbRectangleFrame(this.rectangleFrame) : pcbRectangleFrameFromPoints(this.outline);
             Object.assign(out, { x: frame.x, y: frame.y, w: frame.width, h: frame.height, rot: frame.rotation });
             if (frame.reversed) out.rev = true;
         } else out.pts = this.outline.map((p) => [Number(p.x.toFixed(3)), Number(p.y.toFixed(3))]);
@@ -264,12 +265,12 @@ export class CopperFill {
         if (this.locked) out.lk = true;
         if (!this.visible) out.v = false;
         out.kind = this.kind;
-        if (this.cornerRadius) out.cornerRadius = round4(this.cornerRadius);
+        if (this.cornerRadius) out.cornerRadius = pcbCoordinate(this.cornerRadius);
         for (const field of /** @type {Array<'nodeCornerRadii'|'segmentBulges'>} */ (['nodeCornerRadii', 'segmentBulges'])) {
             if (Object.keys(this[field]).length) out[field] = Object.fromEntries(
-                Object.entries(this[field]).map(([key, value]) => [key, round4(value)]));
+                Object.entries(this[field]).map(([key, value]) => [key, field === 'nodeCornerRadii' ? pcbCoordinate(value) : round4(value)]));
         }
-        if (this.kind === 'circle') Object.assign(out, { x: Number(this.x.toFixed(3)), y: Number(this.y.toFixed(3)), radius: round4(this.radius) });
+        if (this.kind === 'circle') Object.assign(out, { x: Number(this.x.toFixed(3)), y: Number(this.y.toFixed(3)), radius: pcbCoordinate(this.radius) });
         if (this.kind === 'polygon') {
             const path = { ...out, points: (out.pts || []).map(([x, y]) => ({ x, y })) };
             if (collapseRoundedPolygon(path)) {

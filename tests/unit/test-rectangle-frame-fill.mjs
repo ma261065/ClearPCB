@@ -12,7 +12,7 @@ const nearPoints = (actual, expected, tolerance = 1e-9) => {
 const base = { type: 'fill', id: 'fill_42', kind: 'rect', l: 'bottom-copper', n: 'GND', lk: true, v: false };
 const metadata = { cornerRadius: 0.5, nodeCornerRadii: { 0: 0.25, 2: 0.75 }, segmentBulges: { 1: 0.2, 3: -0.15 } };
 
-for (const rotation of [0, 17.3, 90, 137, 271.2, 359.9999]) for (const reversed of [false, true]) {
+for (const rotation of [0, 17.3, 90, 137, 271.2, 359.99]) for (const reversed of [false, true]) {
     const frame = { x: 20.125, y: -14.375, width: 12.5, height: 7.25, rotation, reversed };
     const points = rectangleFramePoints(frame);
     const fill = new CopperFill({
@@ -67,6 +67,8 @@ for (const rotation of [0, 17.3, 90, 137, 271.2, 359.9999]) for (const reversed 
 }
 
 const canonical = { ...base, x: 10, y: -8, w: 6, h: 4, rot: 33 };
+const preciseFrameFill = CopperFill.fromJSON({ ...base, x: 10, y: -8, w: 8.12349, h: 4, rot: 0 });
+assert.equal(preciseFrameFill.toJSON().w, 8.123, 'Frame dimensions round directly to three decimals');
 const legacyPoints = rectangleFramePoints({ x: 10, y: -8, width: 6, height: 4, rotation: 33 })
     .map(point => [Math.round(point.x * 10000) / 10000, Math.round(point.y * 10000) / 10000]);
 const migrated = CopperFill.fromJSON({ ...base, pts: legacyPoints });
@@ -130,11 +132,11 @@ const precise = new CopperFill({ kind: 'rect',
 const beforeSnapshot = precise.captureState();
 const geometry = precise.getOutline();
 const savedPrecise = precise.toJSON();
-assert.equal(savedPrecise.cornerRadius, 0.3457);
-assert.deepEqual(savedPrecise.nodeCornerRadii, { 0: 0.4568 });
+assert.equal(savedPrecise.cornerRadius, 0.346);
+assert.deepEqual(savedPrecise.nodeCornerRadii, { 0: 0.457 });
 assert.deepEqual(savedPrecise.segmentBulges, { 1: 0.2346 });
 assert.deepEqual(CopperFill.fromJSON(savedPrecise).toJSON(), savedPrecise,
-    'Full-precision live geometry saves as a stable four-decimal frame');
+    'Full-precision live geometry saves as a stable frame with canonical corner dimensions');
 const snapshot = await prepareFabricationSnapshot({ ...pcbEditorStubs(), placements: new Map(), tracks: [], vias: [], texts: new Map(),
     boardShapes: [precise], copperFills: [precise], board: { width: 100, height: 80 , radius: 0 }}, { computeFills: false });
 assert.deepEqual(snapshot.fills[0].outline, geometry, 'Fabrication keeps full-precision derived geometry');

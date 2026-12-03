@@ -32,6 +32,25 @@ import { flushSettledChanges } from '../shared/ui/settled-input.js';
  * }} ProjectView
  */
 
+/** @param {import('./PcbDocument.js').PcbPreparedData} pcb @param {Parameters<typeof extractComponents>[0]} schematic */
+function migrateRoundedPlacementBonds(pcb, schematic) {
+    const saved = pcb.data?.placements;
+    if (!saved) return;
+    const state = new PcbPlacementState();
+    state.load(saved);
+    const changed = new Set(Object.entries(saved).filter(([id, placement]) => {
+        const rotation = Number(placement?.rotation) || 0;
+        const rounded = state.overrides.get(id)?.rotation ?? 0;
+        const delta = ((rotation - rounded + 180) % 360 + 360) % 360 - 180;
+        return Math.abs(delta) > 1e-10;
+    }).map(([id]) => id));
+    if (!changed.size) return;
+    const components = extractComponents(schematic).filter(component => changed.has(component.id));
+    for (const [id, placement] of state.resolve(components)) {
+        repositionPadConnectedNodes(pcb.tracks, id, placement.pads);
+    }
+}
+
 /**
  * Neutral owner of the single ClearPCB project document.
  *
@@ -300,6 +319,7 @@ export class ProjectDocument {
             const pcbPrepared = this.pcb
                 ? await this.pcb.prepareSection?.(projectData.pcb || null)
                 : PcbDocument.prepare(projectData.pcb || null);
+            if (pcbPrepared && prepared) migrateRoundedPlacementBonds(pcbPrepared, prepared);
             this.fileManager.touch();
             try {
                 await this.schematic?.loadSection?.(projectData, /** @type {never} */ (prepared));

@@ -4,6 +4,7 @@ import { Component } from '../../src/components/Component.js';
 import { Track } from '../../src/shapes/track.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { createPcbText } from '../../src/core/pcb-text.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 import { capturePlacementOverride } from '../../src/core/PcbPlacementState.js';
 import { setPcbSelection, getPcbSelection } from '../../src/pcb/modules/selection-registry.js';
 import { beginGroupDrag, updateGroupDrag, scheduleGroupDrag } from '../../src/pcb/modules/box-select.js';
@@ -47,7 +48,7 @@ function fixture(mixed) {
     project.pcbDocument.tracks.push(track);
     const texts = ['top-silk', 'bottom-copper', 'bottom-document'].map((layer, index) =>
         createPcbText({ id: `text${index}`, content: `Group ${index}`, layer, border: true,
-            x: 10 * index + Math.PI, y: 3 * index - Math.E, rotation: 37.123456789,
+            x: 10 * index + 3.142, y: 3 * index - 2.718, rotation: 37.123456789,
             size: 1.23456789, strokeWidth: 0.123456789 }));
     for (const text of texts) project.pcbDocument.texts.set(text.id, text);
     const groups = new Map(['top-silk', 'bottom-copper', 'bottom-document', 'top-copper'].map(id => [id, element()]));
@@ -133,10 +134,11 @@ for (const mixed of [false, true]) for (const deferred of [false, true]) {
                 assert.equal(app.history.undoStack.length, 1);
                 const committed = texts.map(text => ({ ...text }));
                 for (let index = 0; index < 2; index++) {
-                    assert.equal(texts[index].x, before[index].x + 7.123456789);
-                    assert.equal(texts[index].y, before[index].y - 8.123456789);
+                    assert.deepEqual({ x: texts[index].x, y: texts[index].y },
+                        pcbPosition({ x: before[index].x + 7.123456789, y: before[index].y - 8.123456789 }));
                 }
-                assert.equal(app.placements.get('part').x, pose.x + (mixed ? 7.123456789 : 0));
+                assert.equal(app.placements.get('part').x,
+                    pcbPosition({ x: pose.x + (mixed ? 7.123456789 : 0), y: pose.y }).x);
                 for (let cycle = 0; cycle < 2; cycle++) {
                     app.history.undo();
                     assert.deepEqual(texts, before);

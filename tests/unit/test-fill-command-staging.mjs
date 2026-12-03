@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { PcbDocument } from '../../src/core/PcbDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
+import { AddFillCommand } from '../../src/core/pcb-fill-commands.js';
 import { CopperFill } from '../../src/shapes/copper-fill.js';
 import { getComputedFill, setComputedFill } from '../../src/pcb/modules/computed-fill-cache.js';
 import { installFakeDom } from './helpers/fake-dom.mjs';
@@ -18,7 +19,7 @@ function fixture(options = {}) {
         cornerRadius: 0.123456789, net: 'GND', ...options,
     });
     const model = new PcbDocument();
-    model.boardShapes.push(fill);
+    new AddFillCommand(model, fill).execute();
     // The model collections and layer groups an editor gives the pour recompute it triggers.
     const app = { ...pcbEditorStubs(), pcbDocument: model, boardShapes: model.boardShapes, placements: new Map(),
         tracks: model.tracks, vias: model.vias, pads: model.pads, texts: model.texts,
@@ -76,7 +77,8 @@ for (const mode of ['changed', 'no-op', 'invalid', 'command-failure']) {
     } else if (mode === 'changed') {
         assert.equal(commitFillEdit(app, fill, mutate), true);
         const after = fill.captureState();
-        assert.equal(fill.cornerRadius, 0.987654321);
+        assert.equal(fill.cornerRadius, 0.988);
+        assert.equal(fill.nodeCornerRadii[1], 0.457);
         assert.equal(app.history.undoStack.length, 1);
         app.history.undo();
         assert.deepEqual(fill.captureState(), before);

@@ -6,6 +6,7 @@ import { flushSettledChanges } from '../../src/shared/ui/settled-input.js';
 import { installFakeDom } from './helpers/fake-dom.mjs';
 import { clearanceOverlayState } from '../../src/pcb/modules/clearance-overlay.js';
 import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
+import { exactPcbRectanglePoints } from '../../src/core/pcb-rectangle-frame.js';
 
 installFakeDom();
 const { renderPropertyFields, propertyField } = await import('../../src/shared/ui/property-fields.js');
@@ -31,13 +32,14 @@ const settleChange = (field, value) => {
     field.change(value);
     flushSettledChanges();
 };
-const { cloneShapeGeometry } = await import('../../src/core/pcb-board-shapes.js');
+const { cloneShapeGeometry, commitShapeGeometry } = await import('../../src/core/pcb-board-shapes.js');
 const { createBoardShapeSelectionAdapter } = await import('../../src/pcb/modules/board-shapes.js');
 const { showBoardShapeProperties } = await import('../../src/pcb/modules/board-shape-properties.js');
 const { setPcbSelection } = await import('../../src/pcb/modules/selection-registry.js');
 const { copperCutState } = await import('../../src/pcb/modules/copper-cuts.js');
 const image = { ...pictureShape({ width: 4, height: 2, rectangles: [{ x: 0, y: 0, width: 1, height: 2 }] },
     { widthMm: 4, layer: 'top-silk' }), id: 'pshape_1' };
+commitShapeGeometry(image, cloneShapeGeometry(image));
 const app = { ...pcbEditorStubs(), boardShapes: [image], placements: new Map(), tracks: [], vias: [], texts: new Map(),
     _shapeElements: new Map(), getLayerGroup() { return null; }, viewport: { scale: 10, setCrosshair() {}, hideCrosshair() {} },
     history: new CommandHistory(), openPropertyPanel(panel) { syncPanel(panel); return true; },
@@ -116,6 +118,14 @@ settleChange(fields.get('pcbPropImageRot'), '-15');
 assert.equal(fields.get('pcbPropImageRot').value, '345');
 settleChange(fields.get('pcbPropImageRot'), '375');
 assert.equal(fields.get('pcbPropImageRot').value, '15');
+settleChange(fields.get('pcbPropImageRot'), '15.234');
+assert.equal(image.rectangleFrame.rotation, 15.23, 'Fractional image rotation commits at hundredths of a degree');
+assert.equal(fields.get('pcbPropImageRot').value, '15.23');
+app.history.undo();
+assert.equal(image.rectangleFrame.rotation, 15);
+app.history.redo();
+assert.equal(image.rectangleFrame.rotation, 15.23);
+settleChange(fields.get('pcbPropImageRot'), '15');
 const rotated = cloneShapeGeometry(image);
 settleChange(fields.get('pcbPropImageRot'), '');
 assert.deepEqual(cloneShapeGeometry(image), rotated);
@@ -125,8 +135,8 @@ const historyDepth = app.history.undoStack.length;
 for (const angle of [30, 45, 60, 90, 345, 360, 15, 0, -15, 360, 375]) {
     spinner.input(String(angle));
     const displayed = adapter.object;
-    const actual = -Math.atan2(displayed.points[1].y - displayed.points[0].y,
-        displayed.points[1].x - displayed.points[0].x) * 180 / Math.PI;
+    const points = exactPcbRectanglePoints(displayed.rectangleFrame, displayed.points);
+    const actual = -Math.atan2(points[1].y - points[0].y, points[1].x - points[0].x) * 180 / Math.PI;
     assert.deepEqual(cloneShapeGeometry(image), rotated, 'Rotation input preserves authored geometry');
     const wrapped = ((angle % 360) + 360) % 360;
     const difference = ((actual - wrapped + 180) % 360 + 360) % 360 - 180;

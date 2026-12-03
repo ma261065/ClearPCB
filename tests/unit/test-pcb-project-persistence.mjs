@@ -11,6 +11,7 @@ assert.equal(typeof window, 'undefined');
 const blank = () => ({ type: 'clearpcb-project', version: '1.0', schematic: { shapes: [], components: [] } });
 const design = { trackWidth: 0.2345, clearance: 0.1234, viaDiameter: 0.6, viaDrill: 0.3,
     units: 'inch', router: 'pathfinder', excludeSameFootprintPadClearance: false };
+const canonicalDesign = { ...design, trackWidth: 0.235, clearance: 0.123 };
 const input = {
     ...blank(),
     schematic: {
@@ -58,12 +59,12 @@ for (const schematicView of [false, true]) {
         assert.equal(model.pads[0].id, 'pad_9');
         assert.equal(model.boardShapes[0].id, 'pshape_9');
         assert.equal(model.texts.size, 1, 'Headless loading does not regenerate panel notes');
-        assert.deepEqual(model.designSettings.values, design);
-        assert.deepEqual(model.board, input.pcb.board);
-        assert.deepEqual(model.panelization, input.pcb.panelization);
+        assert.deepEqual(model.designSettings.values, canonicalDesign);
+        assert.deepEqual(model.board, { width: 43.123, height: 27.235, radius: 2 });
+        assert.deepEqual(model.panelization, { ...input.pcb.panelization, rowSpacing: 2.123 });
         assert.deepEqual(model.settings, input.pcb.settings);
         assert.notEqual(model.settings, data.pcb.settings);
-        assert.equal(model.placementState.overrides.get('U1').x, 3.1234);
+        assert.equal(model.placementState.overrides.get('U1').x, 3.123);
         const saved = project.serialize();
         assert.deepEqual(saved.pcb, model.serialize(), 'Project saves use current PCB model state');
         assert.doesNotThrow(() => validateEditableProject(saved));
@@ -74,7 +75,7 @@ for (const schematicView of [false, true]) {
         saved.pcb.settings.gs = 999;
         saved.pcb.placements.U1.x = 999;
         assert.equal(model.settings.gridSize, 0.123456);
-        assert.equal(model.placementState.overrides.get('U1').x, 3.1234);
+        assert.equal(model.placementState.overrides.get('U1').x, 3.123);
         model.vias[0].x = 7.123456;
         assert.equal(project.serialize().pcb.vias[0].x, 7.123, 'Saves reflect model edits, not a cached PCB section');
     }
@@ -122,7 +123,7 @@ for (const schematicView of [false, true]) {
     await project.reset();
     assert.equal('pcb' in project.serialize(), false);
     assert.equal('pcb' in recovery, false, 'New recovery does not include old PCB data or preferences');
-    assert.deepEqual(project.pcbDocument.designSettings.values, design, 'Reset still retains last-used design defaults');
+    assert.deepEqual(project.pcbDocument.designSettings.values, canonicalDesign, 'Reset still retains last-used design defaults');
     assert.equal(project.fileManager.fileName, 'untitled.cpcb');
     assert.equal(project.fileManager.loading, false);
 }

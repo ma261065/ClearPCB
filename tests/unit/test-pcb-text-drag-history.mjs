@@ -7,6 +7,7 @@ import { cancelPictureCopperRefresh } from '../../src/pcb/modules/picture-refres
 import { areDragOverlaysDeferred, isPictureCopperRefreshPending, setDragOverlaysDeferred } from '../../src/pcb/modules/refresh-state.js';
 import { getTextDrag } from '../../src/pcb/modules/pcb-text-selection.js';
 import { pcbTextBaselineCenter } from '../../src/pcb/modules/pcb-text.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 
 globalThis.window = { addEventListener() {} };
 const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
@@ -65,7 +66,7 @@ function fixture(options = {}) {
         assert.equal(app.history.canUndo(), false);
         adapter.updateMove({ x: 16 - pickup.x, y: 28 - pickup.y });
         assert.equal(renders.length, 2, 'Entering another cell renders immediately');
-        const final = { ...adapter.object };
+        const final = { ...adapter.object, ...pcbPosition(adapter.object) };
         const beforeDrop = renders.length;
         adapter.endMove(true);
         assert.deepEqual(renders.slice(beforeDrop), [final],
@@ -157,7 +158,7 @@ for (const previousDefer of [false, true]) {
 }
 
 {
-    const { app, text, renders } = fixture({ x: Math.PI, y: -Math.E });
+    const { app, text, renders } = fixture({ x: 3.142, y: -2.718 });
     try {
         const original = { ...text };
         beginTextDrag(app, text, { x: 0, y: 0 });
@@ -166,18 +167,19 @@ for (const previousDefer of [false, true]) {
         assert.equal(final.x, original.x + 0.1234567, 'Shift disables snapping on a visible grid');
         assert.equal(final.y, original.y + 0.7654321);
         endTextDrag(app);
-        assert.deepEqual(renders, [final, final], 'Unsnapped drag also avoids the rollback repaint');
+        const committed = { ...final, ...pcbPosition(final) };
+        assert.deepEqual(renders, [final, committed], 'Unsnapped drag renders preview then committed position without rollback');
         app.history.undo();
-        assert.deepEqual(text, original, 'Undo preserves unrounded starting coordinates');
+        assert.deepEqual(text, original, 'Undo restores starting coordinates');
         app.history.redo();
-        assert.deepEqual(text, final, 'Redo preserves unrounded final coordinates');
+        assert.deepEqual(text, committed, 'Redo restores the committed position');
         beginTextDrag(app, text, { x: 0, y: 0 });
         handleTextDrag(app, { clientX: 1, clientY: 2, shiftKey: false });
         const snappedCrosshair = pcbTextBaselineCenter(app.texts.get(text.id));
         assert.equal(snappedCrosshair.x, Math.round(snappedCrosshair.x));
         assert.equal(snappedCrosshair.y, Math.round(snappedCrosshair.y));
         endTextDrag(app, false);
-        assert.deepEqual(text, final);
+        assert.deepEqual(text, committed);
     } finally { cancelPictureCopperRefresh(app); }
 }
 

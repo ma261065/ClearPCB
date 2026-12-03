@@ -79,6 +79,10 @@ export function validatePcbPadBonds(components, pcb) {
     if (!pcb?.tracks?.some(track => Object.keys(track.pdc || {}).length)) return;
     const state = new PcbPlacementState();
     state.load(pcb.placements);
+    for (const [id, saved] of Object.entries(pcb.placements || {})) {
+        const placement = state.overrides.get(id);
+        if (placement && typeof saved?.rotation === 'number') placement.rotation = saved.rotation;
+    }
     const placements = state.resolve(extractComponents({ components }), { persistAutoSlots: false });
     for (const [trackIndex, track] of pcb.tracks.entries()) {
         for (const [nodeId, connection] of Object.entries(track.pdc || {})) {

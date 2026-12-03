@@ -14,6 +14,7 @@
 
 import { beginDragSession, copperNets, refreshDragRatlines, releaseDragSession } from './drag-session.js';
 import { snapToViewportGrid } from '../../core/grid-snap.js';
+import { pcbDelta } from '../../shared/pcb/position.js';
 import {
     createBoxSelectElement,
     updateBoxSelectElement,
@@ -798,6 +799,8 @@ export function endGroupDrag(app) {
         if (g.pendingWorld) updateGroupDrag(app, g.pendingWorld);
         g.pendingWorld = null;
         if (getGroupDrag(app) !== g || !groupIsEditable(app, g)) return;
+        updateGroupPreview(app, { x: g.startWorld.x + pcbDelta(g.lastDx),
+            y: g.startWorld.y + pcbDelta(g.lastDy) }, false);
         const cmds = groupMoveCommands(app, g);
         if (!cmds.length) return;
         assertGroupTargets(app, g);

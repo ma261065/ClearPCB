@@ -26,7 +26,7 @@ function fixture(saved = true) {
         footprintShapes: ['PAD~RECT~2~0~1~1~1~both~1~0~0.5'],
     }, { id: 'part' }));
     const footprint = project.getPcbFootprint('part');
-    const placement = { x: Math.PI, y: -Math.E, rotation: 37, side: 'bottom', mirror: true,
+    const placement = { x: 3.142, y: -2.718, rotation: 37, side: 'bottom', mirror: true,
         padOffsets: footprint.padOffsets, pads: new Map() };
     updatePlacementPadPositions(placement);
     const pad = placement.pads.get('1');
@@ -146,8 +146,8 @@ for (const shared of [true, false]) {
     scheduleComponentDragUpdate(f.app, { clientX: 7.123456, clientY: -8.234567, shiftKey: false });
     f.adapter.endMove(true);
     assert.equal(frames.size, 0, 'Commit cancels the queued frame after flushing its position');
-    assert.equal(f.placement.x, original.x + 7.123456);
-    assert.equal(f.placement.y, original.y - 8.234567);
+    assert.equal(f.placement.x, 10.265);
+    assert.equal(f.placement.y, -10.953);
     assert.equal(f.app.history.undoStack.length, 1);
     const committed = f.snapshot();
     f.app.history.undo();

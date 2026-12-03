@@ -121,6 +121,16 @@ const ses = importSES(`(session fixture (routes (resolution mm 1000)
 assert.deepEqual(ses.tracks, [{ net: 'N1', layer: 'top', points: [{ x: 2, y: -3 }, { x: 8, y: -3 }] }]);
 assert.equal(Object.hasOwn(ses, 'traces'), false);
 assert.equal(tracksFromAutorouterResult(ses, { trackWidth: 0.234 }).tracks[0].width, 0.234);
+{
+    const result = tracksFromAutorouterResult({
+        tracks: [{ net: 'N', points: [{ x: 3.1423, y: -2.7183 }, { x: 8, y: -3 }],
+            vias: [{ x: 5.0001, y: 5.0001 }] }],
+        vias: [{ x: 5.0002, y: 5.0002 }],
+    }, { placements: new Map([['U1', { pads: new Map([['1', { x: 3.142, y: -2.718 }]]) }]]) });
+    assert.deepEqual(result.tracks[0].nodes.get('n0'), { x: 3.142, y: -2.718 });
+    assert.deepEqual(result.tracks[0].padConnections.get('n0'), { componentId: 'U1', pinNumber: '1' });
+    assert.equal(result.vias.length, 1, 'Router vias that round to one position are not duplicated');
+}
 
 const nodes = [];
 document.createElementNS = (_ns, tag) => {

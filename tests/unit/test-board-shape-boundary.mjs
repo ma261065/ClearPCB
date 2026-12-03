@@ -31,7 +31,7 @@ document.body.appendChild = element => {
 const { resolveBoardShapeGeometry, boardShapeHitTest, boardShapeBounds, shapePathD } =
     await import('../../src/shared/pcb/board-shape-geometry.js');
 const { getBoardShapeAnchors, loadBoardShapes, createBoardShapeSelectionAdapter, showBoardShapeContextMenu, setBoardShapeSegmentType, getBoardShapePropertyPreview } = await import('../../src/pcb/modules/board-shapes.js');
-const { serializeBoardShapes, cloneShapeGeometry } = await import('../../src/core/pcb-board-shapes.js');
+const { serializeBoardShapes, cloneShapeGeometry, commitShapeGeometry } = await import('../../src/core/pcb-board-shapes.js');
 const { startBoardShapeDrag, handleBoardShapeDrag, endBoardShapeDrag } = await import('../../src/pcb/modules/board-shape-drag.js');
 const { showBoardShapeProperties } = await import('../../src/pcb/modules/board-shape-properties.js');
 const { reconcileRatsnest } = await import('../../src/pcb/modules/ratsnest.js');
@@ -48,9 +48,8 @@ const { updateSelectionInteraction, finishSelectionInteraction, placeFloatingSel
     const { computeFillPolygons, loadClipper } = await import('../../src/pcb/modules/copper-fill-geom.js');
     const { pointInPolygon } = await import('../../src/core/geometry.js');
     const { exportGerbers } = await import('../../src/pcb/modules/gerber.js');
-    const shape = rectangleBoardOutline(20, 10, 1);
     const pcbDocument = new PcbDocument();
-    pcbDocument.boardShapes.push(shape);
+    const shape = pcbDocument.setBoardOutline(rectangleBoardOutline(20, 10, 1));
     const commands = [];
     const app = { ...pcbEditorStubs(), pcbDocument, boardShapes: pcbDocument.boardShapes, _shapeElements: new Map(), tracks: [], vias: [], placements: new Map(),
         texts: new Map(), viewport: { scale: 20, hideCrosshair() {}, setCrosshair() {} },
@@ -310,6 +309,7 @@ console.log('PASS standalone conversion uses native shape kinds, menus, properti
             ? [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]
             : [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 10 }];
         shape.segmentBulges = {};
+        if (kind === 'rect') commitShapeGeometry(shape, cloneShapeGeometry(shape));
         const original = cloneShapeGeometry(shape);
         const historyDepth = commands.length;
         showBoardShapeContextMenu(app, shape, 0, 0, { x: 3, y: 0 });
@@ -502,6 +502,7 @@ assert.deepEqual(serializeBoardShapes(reloaded), migrated);
 for (const commit of [false, true]) {
     const shape = { id: 'split', kind: 'rect', layer: 'top-silk', lineWidth: 3,
         points: [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 20, y: 16 }, { x: 0, y: 16 }] };
+    commitShapeGeometry(shape, cloneShapeGeometry(shape));
     const before = cloneShapeGeometry(shape);
     const commands = [];
     const app = { ...pcbEditorStubs(), ...shapeModel(shape), _shapeElements: new Map(), getLayerGroup() { return null; },
@@ -646,6 +647,32 @@ console.log('PASS centreline editing, symmetric hit tests, unchanged circles, mi
     cancelPictureCopperRefresh(app);
 }
 console.log('PASS read-only outline rendering and explicit preview/drag/load dimension synchronization');
+
+{
+    const { rectangleBoardOutline, boardBoundary } = await import('../../src/shared/pcb/board-outline.js');
+    const { CommandHistory } = await import('../../src/core/CommandHistory.js');
+    const model = new PcbDocument();
+    const outline = model.setBoardOutline(rectangleBoardOutline(37.1235, 21.2346));
+    let panel;
+    const app = { ...pcbEditorStubs(), pcbDocument: model, boardShapes: model.boardShapes,
+        tracks: [], vias: [], pads: [], texts: new Map(), placements: new Map(),
+        _shapeElements: new Map(), history: new CommandHistory(), getLayerGroup() { return null; },
+        viewport: { scale: 100, setCrosshair() {}, hideCrosshair() {} },
+        openPropertyPanel(next) { panel = next; return true; }, refreshPropertyPanel(next) { panel = next; } };
+    showBoardShapeProperties(app, outline);
+    const width = () => panel.fields.find(field => field.id === 'pcbPropOutlineWidth');
+    assert.equal(width().value, 37.124, 'The property uses the canonical frame dimension');
+    assert.equal(boardBoundary(model).w, width().value);
+    width().preview(45.1234);
+    assert.equal(model.board.width, 37.124, 'Preview does not change committed dimensions');
+    width().commit();
+    assert.equal(model.board.width, 45.123);
+    app.history.undo();
+    assert.equal(model.board.width, 37.124);
+    app.history.redo();
+    assert.equal(model.board.width, 45.123);
+    cancelPictureCopperRefresh(app);
+}
 
 const { pointInPolygon } = await import('../../src/core/geometry.js');
 const crossedPoints = [{ x: 0, y: 0 }, { x: 0, y: 16 }, { x: 20, y: 16 },

@@ -110,15 +110,15 @@ app.showMultiSelectionProperties = selected => {
 };
 for (const invoke of [key => handleKeyDown.call(app, { key }), key => runPcbNudgeAction(app, key)]) {
 for (const [key, dx, dy] of [
-    ['ArrowUp', 0, -0.0625], ['ArrowDown', 0, 0.0625],
-    ['ArrowLeft', -0.0625, 0], ['ArrowRight', 0.0625, 0],
+    ['ArrowUp', 0, -0.063], ['ArrowDown', 0, 0.063],
+    ['ArrowLeft', -0.063, 0], ['ArrowRight', 0.063, 0],
 ]) {
     const before = texts.map(text => [text.x, text.y]);
-    const after = before.map(([x, y]) => [x + dx, y + dy]);
+    const after = before.map(([x, y]) => [Number((x + dx).toFixed(3)), Number((y + dy).toFixed(3))]);
     propertyRefreshes = 0;
     assert.equal(invoke(key), true);
     assert.equal(propertyRefreshes, 1, 'Refresh Properties once after the movement command');
-    assert.deepEqual(texts.map(text => [text.x, text.y]), after, `${key}: one quarter-grid step`);
+    assert.deepEqual(texts.map(text => [text.x, text.y]), after, `${key}: rounded quarter-grid step`);
     assert.deepEqual(coordinates(), after, `${key}: selection handles follow`);
     app.history.undo();
     assert.deepEqual(texts.map(text => [text.x, text.y]), before, `${key}: one undo restores the group`);

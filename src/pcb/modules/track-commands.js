@@ -18,7 +18,7 @@ import { refreshTrackSelectionHalo, setHoverHighlight } from './copper-halos.js'
 import { getPcbSelection, invalidatePcbSelectionEntries, syncPcbSelection, togglePcbSelection } from './selection-registry.js';
 import { showPcbSelectionProperties } from './selection-interaction.js';
 import { batchDerivedUpdates, deferDerivedUpdate } from '../../core/DerivedUpdates.js';
-import { isPlacementMirrored } from '../../shared/pcb/board-geometry.js';
+import { isPlacementMirrored, placementPadPosition, placementPose } from '../../shared/pcb/board-geometry.js';
 import { scheduleDrc, setDrcRatlines, storedDrcRatlines } from './drc-state.js';
 import { drawBoardOutline, syncBoardOutlineInputs } from './board-outline-resize.js';
 export { isPlacementMirrored } from '../../shared/pcb/board-geometry.js';
@@ -528,6 +528,25 @@ export function renderPlacementPose(app, compId) {
     const halo = getPadHaloGroup(app, compId);
     if (halo) halo.setAttribute('transform', transform);
     const mirrored = isPlacementMirrored(pl);
+    const pose = placementPose(pl);
+    /** @param {Element} el */
+    const positionShift = el => {
+        const padIndex = el.getAttribute('data-fp-pad-index');
+        const pasteIndex = el.getAttribute('data-fp-paste-index');
+        const holeIndex = el.getAttribute('data-fp-hole-index');
+        const offset = padIndex !== null ? pl.padOffsets?.[Number(padIndex)]
+            : pasteIndex !== null ? pl.pasteOffsets?.[Number(pasteIndex)] : null;
+        const hole = holeIndex !== null ? pl.silks?.[Number(holeIndex)] : null;
+        const local = offset && typeof offset.dx === 'number' && typeof offset.dy === 'number'
+            ? { x: offset.dx, y: offset.dy }
+            : hole?.type === 'circle' ? { x: hole.cx, y: hole.cy }
+                : hole?.type === 'line' ? { x: (hole.x1 + hole.x2) / 2, y: (hole.y1 + hole.y2) / 2 } : null;
+        if (!local) return null;
+        const exact = pose.xf(local.x, local.y);
+        const rounded = placementPadPosition(pose, local.x, local.y);
+        const dx = rounded.x - exact.x, dy = rounded.y - exact.y;
+        return { x: (dx * pose.cos + dy * pose.sin) * pose.mx, y: -dx * pose.sin + dy * pose.cos };
+    };
     // Counter-mirror text inside the (possibly mirrored) footprint group:
     //  • Pad numbers stay readable in every orientation → counter the full
     //    visual mirror (`mirrored` = user-flip XOR bottom-side).
@@ -536,6 +555,14 @@ export function renderPlacementPose(app, compId) {
     //    bottom. The group already applies `mirrored`; countering by the
     //    user-flip flag alone leaves a net mirror of just (side === 'bottom').
     for (const el of (pl.elements || [])) {
+        for (const selector of ['[data-fp-pad-index]', '[data-fp-paste-index]', '[data-fp-hole-index]']) {
+            for (const child of el.querySelectorAll(selector)) {
+                if (child.classList?.contains('pcb-mirror-text')) continue;
+                const shift = positionShift(child);
+                if (shift && (shift.x || shift.y)) child.setAttribute('transform', `translate(${shift.x}, ${shift.y})`);
+                else child.removeAttribute('transform');
+            }
+        }
         for (const t of el.querySelectorAll('.pcb-mirror-text')) {
             const isRef = t.hasAttribute('data-fp-ref');
             const flip = isRef ? !!pl.mirror : mirrored;
@@ -556,6 +583,8 @@ export function renderPlacementPose(app, compId) {
                 const c = parseFloat(t.getAttribute('data-mx-center') || '0') || 0;
                 const cy = parseFloat(t.getAttribute('data-mx-cy') || '0') || 0;
                 const parts = [];
+                const shift = positionShift(t);
+                if (shift && (shift.x || shift.y)) parts.push(`translate(${shift.x}, ${shift.y})`);
                 // placementTransform applies the footprint rotation before its
                 // mirror. Applying the inverse rotation after the counter-mirror
                 // keeps the number upright for every pose combination.

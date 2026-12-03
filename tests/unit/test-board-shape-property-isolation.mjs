@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { ProjectDocument } from '../../src/core/ProjectDocument.js';
+import { exactPcbRectanglePoints } from '../../src/core/pcb-rectangle-frame.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { bulgeRatio } from '../../src/core/geometry.js';
 import { getBoardShapePropertyPreview, getBoardShapeRotationPreview, createBoardShapeSelectionAdapter, deleteBoardShapeVertex } from '../../src/pcb/modules/board-shapes.js';
@@ -83,10 +84,10 @@ function fixture(kind, count = 1, unrelatedCount = 1, shapeLayer = 'top-copper')
     const project = new ProjectDocument(), model = project.pcbDocument;
     const shapes = Array.from({ length: count }, (_, index) => {
         const shape = { id: shapeLayer === 'board-outline' ? 'board-outline' : `shape-${index}`,
-            kind: 'polygon', layer: shapeLayer, lineWidth: 0.23456789,
+            kind: 'polygon', layer: shapeLayer, lineWidth: 0.235,
             points: [{ x: 2, y: 3 }, { x: 12, y: 3 }, { x: 12, y: 9 }, { x: 2, y: 9 }],
-            filled: false, cornerRadius: 0.123456789, copperMode: 'add' };
-        if (kind === 'diameter') { shape.kind = 'circle'; delete shape.points; Object.assign(shape, { x: 7, y: 6, radius: 3.123456789 }); }
+            filled: false, cornerRadius: 0.123, copperMode: 'add' };
+        if (kind === 'diameter') { shape.kind = 'circle'; delete shape.points; Object.assign(shape, { x: 7, y: 6, radius: 3.123 }); }
         if (kind === 'arcBulge') {
             shape.kind = 'arc'; delete shape.points;
             Object.assign(shape, { start: { x: 2, y: 3 }, end: { x: 12, y: 3 }, bulge: { x: 7, y: 4.25 } });
@@ -424,7 +425,7 @@ console.log(`PASS ${checked} shape/image numeric ownership cases: isolation, lif
         assert.equal(app.boardShapes, projection);
         assert.equal(getBoardShapePropertyPreview(app).copies[0], copy);
     }
-    assert.equal(model.boardShapes[0].lineWidth, 0.23456789);
+    assert.equal(model.boardShapes[0].lineWidth, 0.235);
     const displayed = app.boardShapes[0];
     startBoardShapeDrag(app, displayed, shapes[0].points[0], 0);
     assert.equal(app.history.undoStack.length, 1);
@@ -556,8 +557,10 @@ for (const [kind, id, values] of [
     const before = model.captureGeometry();
     const input = fields.get(id), binding = getPropertyEditor(app, 'boardShape');
     input.focus();
-    const center = () => ({ x: (shapes[0].points[0].x + shapes[0].points[2].x) / 2,
-        y: (shapes[0].points[0].y + shapes[0].points[2].y) / 2 });
+    const center = () => {
+        const points = exactPcbRectanglePoints(shapes[0].rectangleFrame, shapes[0].points);
+        return { x: (points[0].x + points[2].x) / 2, y: (points[0].y + points[2].y) / 2 };
+    };
     const originalCenter = center();
     for (const value of values) {
         const key = { key: 'ArrowUp', target: document.activeElement };
@@ -571,7 +574,7 @@ for (const [kind, id, values] of [
         assert.equal(document.activeElement, input, `${kind}: repeated arrow keys retain focus`);
         assert.equal(getPropertyEditor(app, 'boardShape'), binding);
         assert.equal(getBoardShapePropertyPreview(app), undefined);
-        const points = shapes[0].points;
+        const points = exactPcbRectanglePoints(shapes[0].rectangleFrame, shapes[0].points);
         if (kind === 'imageRotation') {
             const actual = ((-Math.atan2(points[1].y - points[0].y,
                 points[1].x - points[0].x) * 180 / Math.PI) % 360 + 360) % 360;
@@ -904,7 +907,7 @@ for (const valid of [false, true]) {
     assert.equal(document.activeElement, radius, 'Deferred blur of a committed field must not steal the next field focus');
     assert.equal(fields.get('pcbPropShapeCornerRadius'), radius);
     assert.equal(getBoardShapePropertyPreview(app).copies[0].cornerRadius, 2, 'The next field retains its own pending preview');
-    assert.equal(shapes[0].cornerRadius, 0.123456789);
+    assert.equal(shapes[0].cornerRadius, 0.123);
     radius.fire('change');
     flushSettledChanges();
     assert.equal(shapes[0].cornerRadius, 2);
@@ -1019,7 +1022,7 @@ console.log('PASS image rotation through selection and real property bindings, s
     assert.equal(fields.get('pcbPropShapeX').value, '7.000', 'A circle shows its exact centre');
     fields.get('pcbPropShapeY').value = '-1'; fields.get('pcbPropShapeY').fire('change');
     flushSettledChanges();
-    assert.deepEqual([shapes[0].x, shapes[0].y, shapes[0].radius], [7, 1, 3.123456789]);
+    assert.deepEqual([shapes[0].x, shapes[0].y, shapes[0].radius], [7, 1, 3.123]);
     cancelPictureCopperRefresh(app);
 }
 {

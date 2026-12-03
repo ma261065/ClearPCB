@@ -13,6 +13,7 @@ import { getPcbSelectionEntries, isPcbSelected } from './selection-registry.js';
 import { schedulePictureCopperRefresh } from './picture-refresh.js';
 import { deferDerivedUpdate } from '../../core/DerivedUpdates.js';
 import { removeTextElement, renderText } from './pcb-text-render.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../core/pcb-text.js').PcbText} PcbText */
 /** @typedef {import('../../core/pcb-text-commands.js').PcbTextPatch} PcbTextPatch */
@@ -299,7 +300,7 @@ export class EditTextCommand extends ModelEditTextCommand {
         }
         if ('rotation' in patch && isPcbSelected(this.app, 'text', t)) {
             const input = /** @type {HTMLInputElement|null} */ (document.getElementById('pcbPropTextRot'));
-            if (input) input.value = String(Math.round(t.rotation) % 360);
+            if (input) input.value = String(pcbAngle(t.rotation));
         }
     }
 }

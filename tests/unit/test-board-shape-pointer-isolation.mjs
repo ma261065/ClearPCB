@@ -28,8 +28,8 @@ const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 
 function fixture(mode, deferred = false, unrelatedCount = 1) {
     const project = new ProjectDocument(), model = project.pcbDocument;
-    const points = [{ x: 2.123456789, y: 3.234567891 }, { x: 12, y: 3.234567891 },
-        { x: 12, y: 13 }, { x: 2.123456789, y: 13 }];
+    const points = [{ x: 2.124, y: 3.234 }, { x: 12, y: 3.234 },
+        { x: 12, y: 13 }, { x: 2.124, y: 13 }];
     let shape = { id: 'shape', kind: 'rect', layer: 'top-silk', lineWidth: 0.2, filled: false,
         copperMode: 'add', points, segmentWidths: { 2: 0.4 }, nodeCornerRadii: { 2: 0.1 } };
     let handle = 0, start = { ...points[0] }, target = { x: -2, y: 1 };
@@ -39,7 +39,11 @@ function fixture(mode, deferred = false, unrelatedCount = 1) {
     if (mode === 'line-split') shape.kind = 'line';
     if (mode === 'midpoint') { handle = 'mid:0'; start = { x: (points[0].x + points[1].x) / 2, y: points[0].y }; target = { x: start.x, y: 1 }; }
     if (mode === 'bulge') { shape.kind = 'polygon'; shape.segmentBulges = { 0: 0.25 }; handle = 'bulge:0'; start = { x: 7, y: 4.5 }; target = { x: 7, y: 1 }; }
-    if (mode === 'outline') { shape.layer = 'board-outline'; shape = model.setBoardOutline(shape); }
+    if (mode === 'outline') {
+        shape.layer = 'board-outline';
+        shape = model.setBoardOutline(shape);
+        start = { ...shape.points[0] };
+    }
     else model.boardShapes.push(shape);
     if (mode === 'circle') {
         shape.kind = 'circle'; delete shape.points;

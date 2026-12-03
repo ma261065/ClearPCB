@@ -111,6 +111,16 @@ const app = Object.assign(Object.create(null, {
 app.designSettings.update({ ...app.getRoutingParams(), router: 'pathfinder' });
 const originalOutline = structuredClone(app.boardShapes);
 const layout = buildPanelLayout(app, PANEL_DEFAULTS);
+{
+    const draft = { ...PANEL_DEFAULTS, columnSpacing: 2.123456, verticalTabOffset: 0.123456 };
+    const preview = buildPanelLayout(app, draft);
+    assert.equal(preview.settings.columnSpacing, draft.columnSpacing);
+    assert.equal(preview.instances[1].dx, 22.123456);
+    const command = new SetPanelizationCommand(app, draft);
+    assert.equal(command.after.columnSpacing, 2.123);
+    assert.equal(command.after.verticalTabOffset, 0.123);
+    assert.equal(draft.columnSpacing, 2.123456, 'Preview and commit leave the draft unchanged');
+}
 assert.equal(layout.instances.length, 4);
 assert.deepEqual(layout.instances.map(({ dx, dy }) => [dx, dy]), [[0, 0], [22, 0], [0, 12], [22, 12]]);
 assert.deepEqual(layout.bounds, { x: 0, y: -17, w: 42, h: 36 });

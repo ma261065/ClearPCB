@@ -211,8 +211,11 @@ export function updateRefTextDrag(app, worldPos) {
             y: raw.y + localSnapped.y - localCrosshair.y,
         };
         if (magnetized) {
-            snap.x = Number(snap.x.toFixed(12));
-            snap.y = Number(snap.y.toFixed(12));
+            const zeroCrosshair = refBaselineCenterWorld({ ...placement, refDx: 0, refDy: 0 }, box, baseY);
+            if (!zeroCrosshair) throw new Error('Reference text baseline is unavailable.');
+            const localZero = worldToPlacementLocal(zeroCrosshair, placement);
+            snap.x = Number((localSnapped.x - localZero.x).toFixed(12));
+            snap.y = Number((localSnapped.y - localZero.y).toFixed(12));
         }
         if (snappedOrigin.x === drag.startDx && snappedOrigin.y === drag.startDy) {
             snap.x = drag.startDx;

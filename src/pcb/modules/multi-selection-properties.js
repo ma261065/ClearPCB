@@ -11,9 +11,11 @@ import { normalizeShapeCopperMode } from '../../shared/pcb/board-shape-geometry.
 import { REF_DEFAULT_SIZE, REF_DEFAULT_STROKE } from '../../shared/pcb/footprint.js';
 import { PICTURE_LAYERS } from '../../shared/pcb/picture-raster.js';
 import { measureText as measureStrokeText } from '../../shared/pcb/stroke-font.js';
+import { pcbCoordinate } from '../../shared/pcb/position.js';
 import { sortByPropertyOrder } from '../../shared/ui/property-order.js';
 import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { applyShapeSnapshot, captureBoardShapeState } from '../../core/pcb-board-shapes.js';
+import { exactPcbRectanglePoints } from '../../core/pcb-rectangle-frame.js';
 import { refreshBoxSelectionHighlights } from './box-select.js';
 import { pcbSelectionDeleteActions } from './editor-actions.js';
 import { shapeKindLabel } from './board-shapes.js';
@@ -133,19 +135,16 @@ export function multiPropertyCapabilities(app, entry) {
         const currentWidth = () => placement.refStrokeWidth || REF_DEFAULT_STROKE;
         const currentRotation = () => placement.refRot || 0;
         capabilities.size = number('Text Size (mm)', currentSize,
-            value => new SetRefStyleCommand(app, object,
-                { refSize: currentSize(), refStrokeWidth: currentWidth(), refRot: currentRotation() },
-                { refSize: value, refStrokeWidth: currentWidth(), refRot: currentRotation() }),
+            value => pcbCoordinate(value) === pcbCoordinate(currentSize()) ? null : new SetRefStyleCommand(app, object,
+                { refSize: currentSize() }, { refSize: value }),
             0.1, 0.1);
         capabilities.rotation = number('Rotation (°)', currentRotation,
-            value => new SetRefStyleCommand(app, object,
-                { refSize: currentSize(), refStrokeWidth: currentWidth(), refRot: currentRotation() },
-                { refSize: currentSize(), refStrokeWidth: currentWidth(), refRot: value }),
+            value => currentRotation() === value ? null : new SetRefStyleCommand(app, object,
+                { refRot: currentRotation() }, { refRot: value }),
             -Infinity, 1);
         capabilities.lineWidth = number('Line Width (mm)', currentWidth,
-            value => new SetRefStyleCommand(app, object,
-                { refSize: currentSize(), refStrokeWidth: currentWidth(), refRot: currentRotation() },
-                { refSize: currentSize(), refStrokeWidth: value, refRot: currentRotation() }),
+            value => pcbCoordinate(value) === pcbCoordinate(currentWidth()) ? null : new SetRefStyleCommand(app, object,
+                { refStrokeWidth: currentWidth() }, { refStrokeWidth: value }),
             0.01, 0.05);
         for (const capability of Object.values(capabilities)) capability.disabled = locked;
     } else if (kind === 'fill') {
@@ -292,19 +291,23 @@ export function multiPropertyCapabilities(app, entry) {
                 ? layer.id !== 'board-outline' : PICTURE_LAYERS.includes(layer.id)))
                 .map(layer => [layer.id, layer.name]));
         if (object.kind === 'image') {
-            const imageSize = (target = object) => ({
-                width: Math.hypot(target.points[1].x - target.points[0].x, target.points[1].y - target.points[0].y),
-                height: Math.hypot(target.points[3].x - target.points[0].x, target.points[3].y - target.points[0].y),
-            });
+            const imageSize = (target = object) => {
+                const points = exactPcbRectanglePoints(target.rectangleFrame, target.points);
+                return {
+                    width: Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y),
+                    height: Math.hypot(points[3].x - points[0].x, points[3].y - points[0].y),
+                };
+            };
             /** @param {'width'|'height'} dimension @param {number} value */
             const resize = (dimension, value) => shapeCommand(target => {
                 const current = imageSize(target);
                 const base = current[dimension];
                 if (value === base) return;
                 const factor = value / base;
-                const center = { x: (target.points[0].x + target.points[2].x) / 2,
-                    y: (target.points[0].y + target.points[2].y) / 2 };
-                target.points = target.points.map(/** @param {{x: number, y: number}} point */ point => ({
+                const points = exactPcbRectanglePoints(target.rectangleFrame, target.points);
+                const center = { x: (points[0].x + points[2].x) / 2,
+                    y: (points[0].y + points[2].y) / 2 };
+                target.points = points.map(/** @param {{x: number, y: number}} point */ point => ({
                     x: center.x + (point.x - center.x) * factor,
                     y: center.y + (point.y - center.y) * factor,
                 }));
@@ -313,18 +316,20 @@ export function multiPropertyCapabilities(app, entry) {
                 value => resize('width', value), 0.1, 0.1, 500);
             capabilities.height = number('Height (mm)', () => imageSize().height,
                 value => resize('height', value), 0.1, 0.1, 500);
-            capabilities.rotation = number('Rotation (°)', () => (
-                (-Math.atan2(object.points[1].y - object.points[0].y,
-                    object.points[1].x - object.points[0].x) * 180 / Math.PI) % 360 + 360
-            ) % 360, value => shapeCommand(target => {
-                const current = (-Math.atan2(target.points[1].y - target.points[0].y,
-                    target.points[1].x - target.points[0].x) * 180 / Math.PI + 360) % 360;
+            capabilities.rotation = number('Rotation (°)', () => {
+                const points = exactPcbRectanglePoints(object.rectangleFrame, object.points);
+                return ((-Math.atan2(points[1].y - points[0].y,
+                    points[1].x - points[0].x) * 180 / Math.PI) % 360 + 360) % 360;
+            }, value => shapeCommand(target => {
+                const points = exactPcbRectanglePoints(target.rectangleFrame, target.points);
+                const current = (-Math.atan2(points[1].y - points[0].y,
+                    points[1].x - points[0].x) * 180 / Math.PI + 360) % 360;
                 if (value === current) return;
                 const radians = -(value - current) * Math.PI / 180;
                 const cosine = Math.cos(radians), sine = Math.sin(radians);
-                const center = { x: (target.points[0].x + target.points[2].x) / 2,
-                    y: (target.points[0].y + target.points[2].y) / 2 };
-                target.points = target.points.map(/** @param {{x: number, y: number}} point */ point => ({
+                const center = { x: (points[0].x + points[2].x) / 2,
+                    y: (points[0].y + points[2].y) / 2 };
+                target.points = points.map(/** @param {{x: number, y: number}} point */ point => ({
                     x: center.x + (point.x - center.x) * cosine - (point.y - center.y) * sine,
                     y: center.y + (point.x - center.x) * sine + (point.y - center.y) * cosine,
                 }));

@@ -4,16 +4,21 @@ import { normalizePcbSection, compactProjectAliases } from './project-field-alia
 import { assertSupportedPcb, defaultPcbStackup } from './project-format.js';
 import { createShape } from '../shapes/index.js';
 import { Track } from '../shapes/track.js';
-import { Via, resetViaIdCounter, updateViaIdCounter } from '../shapes/via.js';
-import { Pad, resetPadIdCounter, updatePadIdCounter } from '../shapes/pad.js';
-import { createPcbText, serializePcbText } from './pcb-text.js';
-import { isBoardShape, loadBoardShapeData, serializeBoardShapes } from './pcb-board-shapes.js';
+import { Via, resetViaIdCounter, roundedViaDimensions, updateViaIdCounter } from '../shapes/via.js';
+import { Pad, resetPadIdCounter, roundedPadDimensions, updatePadIdCounter } from '../shapes/pad.js';
+import { createPcbText, pcbTextDimensions, serializeCanonicalPcbText } from './pcb-text.js';
+import { cloneShapeGeometry, commitShapeGeometry, isBoardShape, loadBoardShapeData, serializeBoardShapes } from './pcb-board-shapes.js';
 import { capturePcbGeometry } from './pcb-geometry-snapshot.js';
-import { validBoardOutline, getBoardOutline, rectangleBoardOutline, boardBoundary } from '../shared/pcb/board-outline.js';
+import { validBoardOutline, getBoardOutline, rectangleBoardOutline, boardBoundary, boardOutlineRectangleSize } from '../shared/pcb/board-outline.js';
 import { hasRectangleFrame, rectangleFramePoints } from '../shapes/rectangle-frame.js';
 import { updateFillIdCounter } from '../shapes/copper-fill.js';
 import { isCopperPathShape, trackFromBoardShape } from '../shared/pcb/copper-path-tracks.js';
 import { panelSettings } from './pcb-panelization.js';
+import { pcbCoordinate, pcbPosition } from '../shared/pcb/position.js';
+import { normalizeTrackDimensions, normalizeTrackPositions } from './pcb-track-positions.js';
+import { applyRoundedShapeDimensions, convertRotatedRectangleToPolygon, normalizeFillPositions, roundedShapeDimensions, roundedShapeGeometry } from './pcb-shape-positions.js';
+import { collapseRoundedPolygon } from '../shapes/path-operations.js';
+import { pcbAngle } from '../shared/pcb/angle.js';
 
 /** @typedef {import('./project-field-aliases.js').JsonRecord} JsonRecord */
 /** @typedef {import('./pcb-board-shapes.js').BoardShape} BoardShape */
@@ -23,8 +28,6 @@ import { panelSettings } from './pcb-panelization.js';
 /** @typedef {JsonRecord & {boardShapes?: Array<BoardShapeEntry|JsonRecord>, board?: {width?: number, height?: number, radius?: number}, tracks?: Array<Parameters<typeof createShape>[0]|JsonRecord>, vias?: Array<Parameters<typeof Via.fromJSON>[0]|JsonRecord>, pads?: Array<ConstructorParameters<typeof Pad>[0]|JsonRecord>, texts?: Array<Parameters<typeof createPcbText>[0]|JsonRecord>, panelization?: Parameters<typeof panelSettings>[0]|JsonRecord, design?: Record<string, unknown>, settings?: JsonRecord, placements?: Parameters<PcbPlacementState['load']>[0]}} PcbData */
 /** @typedef {{boardShapes: BoardShapeEntry[], shapeIdCounter: number, data: PcbData|null|undefined, tracks: Track[], vias: Via[], pads: Pad[], texts: PcbText[], panelization: ReturnType<typeof panelSettings>|null}} PcbPreparedData */
 
-/** @param {number} value */
-const round4 = value => Number.isFinite(value) ? Math.round(value * 10000) / 10000 : value;
 const DEFAULT_BOARD_DIMENSIONS = Object.freeze({ width: 100, height: 80, radius: 0 });
 
 /** Authoritative PCB data and loaded preferences; live viewport settings remain view-owned. */
@@ -81,6 +84,23 @@ export class PcbDocument {
             if (stage.boardShapes.some(shape => shape.id === outline.id)) outline.id = `pshape_${stage.shapeIdCounter++}`;
             stage.boardShapes.push(outline);
         }
+        for (const shape of stage.boardShapes) {
+            applyRoundedShapeDimensions(shape);
+            if (shape.kind === 'rect') convertRotatedRectangleToPolygon(shape);
+            if (shape.kind === 'polygon') {
+                const path = { kind: shape.kind, id: shape.id, points: shape.points.map(pcbPosition),
+                    cornerRadius: shape.cornerRadius, nodeCornerRadii: shape.nodeCornerRadii, segmentBulges: shape.segmentBulges,
+                    ...(isBoardShape(shape) ? { lineWidth: shape.lineWidth, segmentWidths: shape.segmentWidths } : {}) };
+                if (collapseRoundedPolygon(path, 'load')) {
+                    shape.points = path.points;
+                    shape.nodeCornerRadii = { ...path.nodeCornerRadii };
+                    shape.segmentBulges = { ...path.segmentBulges };
+                    if (isBoardShape(shape)) shape.segmentWidths = { ...path.segmentWidths };
+                }
+            }
+            if (isBoardShape(shape)) commitShapeGeometry(shape, roundedShapeGeometry(shape.kind, cloneShapeGeometry(shape)));
+            else normalizeFillPositions(shape);
+        }
         const outlines = stage.boardShapes.filter(isBoardShape).filter(shape => shape.layer === 'board-outline');
         if (outlines.length > 1 || outlines.some(shape => !validBoardOutline(shape))) {
             throw new Error('The board outline must be one closed rectangle, polygon, or circle.');
@@ -99,11 +119,20 @@ export class PcbDocument {
             stage.boardShapes = stage.boardShapes.filter(shape => !(isBoardShape(shape) && isCopperPathShape(shape) && copperPathSet.has(shape)));
             tracks.push(...copperPaths.map(shape => trackFromBoardShape(shape)));
         }
+        for (const track of tracks) {
+            normalizeTrackPositions(track);
+            normalizeTrackDimensions(track);
+        }
         const prepared = { ...stage, data, tracks, vias: (data?.vias || []).map(item => Via.fromJSON(/** @type {Parameters<typeof Via.fromJSON>[0]} */ (item))),
             pads: (data?.pads || []).map(item => new Pad(item)),
-            texts: (data?.texts || []).map(item => createPcbText(item)),
+            texts: (data?.texts || []).map(item => pcbTextDimensions(createPcbText(item))),
             panelization: data?.panelization ? panelSettings(data.panelization) : null };
+        for (const via of prepared.vias) Object.assign(via, pcbPosition(via), roundedViaDimensions(via.captureState()));
+        for (const pad of prepared.pads) Object.assign(pad, pcbPosition(pad), roundedPadDimensions(pad.captureState()),
+            { rotation: pcbAngle(pad.rotation) });
+        for (const text of prepared.texts) Object.assign(text, pcbPosition(text), { rotation: pcbAngle(text.rotation) });
         if (data?.design) new PcbDesignSettings().update(clampDesignDimensions(data.design));
+        new PcbPlacementState().load(data?.placements);
         return prepared;
     }
 
@@ -131,6 +160,10 @@ export class PcbDocument {
      * @param {PcbPreparedData} [prepared]
      */
     loadContent(data, prepared = PcbDocument.prepare(data)) {
+        const loaded = prepared.data || data;
+        if (loaded?.design) new PcbDesignSettings().update({
+            ...this.designSettings.values, excludeSameFootprintPadClearance: false, ...clampDesignDimensions(loaded.design),
+        });
         this.clear();
         for (const track of prepared.tracks) this.tracks.push(track);
         for (const via of prepared.vias) {
@@ -147,7 +180,6 @@ export class PcbDocument {
             this.boardShapes.push(shape);
             if (shape.type === 'fill') updateFillIdCounter(shape.id);
         }
-        const loaded = prepared.data || data;
         this._loadedSection = !!loaded;
         this.settings = structuredClone(loaded?.settings);
         if (loaded?.design) this.designSettings.update({
@@ -165,10 +197,12 @@ export class PcbDocument {
     }
 
     syncBoardOutlineDimensions() {
+        const outline = getBoardOutline(this);
+        const rectangle = boardOutlineRectangleSize(outline);
         const bounds = boardBoundary(this);
-        this.board.width = bounds.w;
-        this.board.height = bounds.h;
-        this.board.radius = getBoardOutline(this)?.cornerRadius || 0;
+        this.board.width = pcbCoordinate(rectangle?.width ?? bounds.w);
+        this.board.height = pcbCoordinate(rectangle?.height ?? bounds.h);
+        this.board.radius = outline?.cornerRadius || 0;
     }
 
     /** @param {BoardShape} outline */
@@ -176,11 +210,19 @@ export class PcbDocument {
         if (!validBoardOutline(outline)) {
             throw new Error('The board outline must be one closed rectangle, polygon, or circle.');
         }
-        const snapshot = structuredClone(outline);
+        const geometry = cloneShapeGeometry(outline);
+        const snapshot = roundedShapeDimensions(structuredClone(outline));
+        if (snapshot.kind === 'rect' && convertRotatedRectangleToPolygon(snapshot)) {
+            commitShapeGeometry(snapshot, roundedShapeGeometry(snapshot.kind, cloneShapeGeometry(snapshot)));
+        } else commitShapeGeometry(snapshot, roundedShapeGeometry(snapshot.kind, geometry));
+        if (!validBoardOutline(snapshot)) {
+            throw new Error('Rounding leaves an invalid board outline.');
+        }
         const current = getBoardOutline(this);
         if (current) {
             for (const key of Object.keys(current)) delete current[key];
             Object.assign(current, snapshot);
+            commitShapeGeometry(current, cloneShapeGeometry(snapshot));
         } else {
             this.boardShapes.push(snapshot);
         }
@@ -204,7 +246,7 @@ export class PcbDocument {
     }
 
     serializeBoardDimensions() {
-        return { width: round4(this.board.width), height: round4(this.board.height), radius: round4(this.board.radius) };
+        return { width: pcbCoordinate(this.board.width), height: pcbCoordinate(this.board.height), radius: pcbCoordinate(this.board.radius) };
     }
 
     /** @param {Parameters<typeof panelSettings>[0]|ReturnType<typeof panelSettings>|null|undefined} value */
@@ -258,9 +300,9 @@ export class PcbDocument {
         return { boardShapes: serializeBoardShapes(this, { coordinateDigits: 3 }), tracks: this.tracks.map(track => track.toJSON()),
             vias: this.vias.map(via => via.toJSON()), pads: this.pads.map(pad => pad.toJSON()),
             texts: [...this.texts.values()].map(text => {
-                const saved = serializePcbText(text);
-                return { ...saved, x: Number(saved.x.toFixed(3)), y: Number(saved.y.toFixed(3)), size: round4(saved.size),
-                    rotation: round4(saved.rotation), strokeWidth: round4(saved.strokeWidth) };
+                const saved = serializeCanonicalPcbText(text);
+                return { ...saved, x: Number(saved.x.toFixed(3)), y: Number(saved.y.toFixed(3)),
+                    rotation: saved.rotation };
             }) };
     }
 }

@@ -26,17 +26,22 @@ dimensions and ID counters, merges design settings and loads saved placements;
 `loadPanelization()` installs the prepared panel settings. The editor uses these
 same phases around rendering rather than implementing its own data adoption.
 `serializeEntities()` returns the entity collections through the entity
-serializers, preserving topology, metadata and save-boundary precision.
-`captureGeometry()` is a separate full-precision, detached snapshot of tracks,
+serializers, preserving topology and metadata.
+`captureGeometry()` is a separate detached snapshot of tracks,
 vias, pads, text, board artwork and resolved fill boundaries. It works without
 an editor or DOM and contains data only, not track-query functions or computed
 pours. The lightweight `core/pcb-geometry-snapshot.js` helper also supports
 explicit-collection consumers without constructing a document or duplicating
-the entity-copying contract. File serialization keeps its save-boundary rounding.
+the entity-copying contract. Committed PCB positions, including derived
+rectangle corners, and committed linear dimensions are rounded to 0.001 mm.
+Rectangles, images and rectangular fills use an authoritative
+centre/size/rotation frame; rotations use two decimal places. PCB rectangles are axis-aligned; legacy rotated
+rectangles load as polygons, preserving circular corners with arc segments.
+Rotated images remain frame-backed images.
 `clear()` empties entity collections and placement overrides in place, resets
 dimensions and panelization, discards loaded viewport preferences, and preserves
 the last-used design settings used by New. Missing design sections also preserve
-those settings; partial sections merge without rounding. Collection and submodel
+those settings; partial sections merge with dimensional rounding. Collection and submodel
 identities are preserved.
 
 Standalone pad add/remove/move/modify operations live in
@@ -44,7 +49,7 @@ Standalone pad add/remove/move/modify operations live in
 property commands operate directly on its `Pad` entities, without an editor or
 DOM. Pad removal changes the collection in place, and undo retains the same pad
 objects. Movement coordinates and flat property snapshots are copied at command
-creation, preserving full precision and insulating history from caller edits.
+creation, quantizing committed positions and insulating history from caller edits.
 `pcb/modules/pad-commands.js` provides presentation adapters for SVG updates,
 selection cleanup and deferred refresh cadence.
 A pad's drill may be 0, meaning no hole (test pads): it has no bore in 2D, no
@@ -55,7 +60,7 @@ Standalone via add/remove/move/modify and batch-modify operations live in
 `core/pcb-via-commands.js`. Collection commands take `PcbDocument`; property and
 movement commands operate on its `Via` entities without rendering or changing
 track geometry. Scalar property snapshots and batch membership are copied at
-construction, preserving IDs, full precision and diameter/drill normalization.
+construction, preserving IDs and diameter/drill normalization.
 `pcb/modules/track-commands.js` exports editor adapters. Batch
 edits apply every via's state before rendering any of them, then refresh derived
 state once. Compound batching and drag-time overlay deferral are preserved.
@@ -67,7 +72,7 @@ Track add/remove/scalar-edit/node-move/graph-edit operations live in
 operate on its `Track` entities. Route creation owns a copy of its associated-via
 list and installs the complete route before the editor renders it. Undo removes
 the listed vias; removing an existing track alone leaves standalone vias intact.
-Graph commands deeply own full-precision snapshots, including topology, edge
+Graph commands deeply own snapshots, including topology, edge
 attributes, node radii, pad connections and source-shape metadata. Node moves
 resolve the current node by ID on every operation, so they survive graph undo
 recreating node objects. Missing targets throw explicitly rather than recording
@@ -364,8 +369,8 @@ redraw/projection work. The dimensions dialog remains command-only. Loading
 restores dimension-only boards, while an outline's bounds and corner radius
 override saved dimension metadata. Clearing restores the 100 x 80 mm, zero-radius
 defaults without replacing
-the dimension object. `serializeBoardDimensions()` rounds only the saved copy to
-four decimals. `boardBoundary()` also accepts the neutral model directly.
+the dimension object. Board dimensions use three decimal places.
+`boardBoundary()` also accepts the neutral model directly.
 Outline drawing, viewport fitting and property-panel presentation remain in the
 editor. `pcb/modules/board-outline-resize.js` owns the editor-side drawn and
 selected flags in a WeakMap, exports the draw/select/sync helpers used by load,
@@ -419,7 +424,7 @@ as well as deferred geometry drags, rather than exporting cancellable previews.
 Track-to-pad connection records are copied along with their maps before any
 asynchronous pour preparation; snapshot and live metadata cannot mutate each other.
 Standalone text capture reuses the neutral `serializePcbText()` snapshot rather
-than cloning the entire live object. Authored text fields retain full precision;
+than cloning the entire live object. Authored text fields retain their committed values;
 editor metadata is neither copied nor traversed. The model's omitted false-border default produces the same fabrication geometry as
 `false`. Worker transfer and Gerber output are consumer-owned.
 
@@ -658,7 +663,10 @@ every move.
   shapes. Line/polygon/rectangle are editing modes read from the track's
   topology: a rectangular loop (`isTrackRectangleLoop()`) resizes with the
   opposite corner fixed and rounds with circular corners, and Fill turns a
-  closed loop into a filled board shape that keeps its net
+  closed loop into a filled board shape that keeps its net. When frame rounding
+  shifts a corner, connected track nodes move in the same undoable conversion;
+  pad-bonded, cross-layer or via-attached corners block unsafe moves. Moving a
+  shape normally does not move touching tracks
   (`fillTrackLoop()`; `test-copper-path-tracks`, `test-track-rectangle-editing`).
   Track Properties always represents additive copper: its Layer menu contains
   only Top Copper and Bottom Copper, with the same enabled choices for every

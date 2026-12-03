@@ -9,6 +9,7 @@ import { schedulePictureCopperRefresh } from './picture-refresh.js';
 import { EditTextCommand, MoveTextCommand, previewTextPose, finishTextPosePreview } from './text-commands.js';
 import { getPropertyEditor } from './property-editors.js';
 import { getPcbInteraction, setPcbInteraction } from './pcb-interactions.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../core/pcb-text.js').PcbText} PcbText */
 /** @typedef {{x:number,y:number}} Point */
@@ -154,7 +155,7 @@ export function createPcbTextSelectionAdapter(app, text, id) {
             schedulePictureCopperRefresh(app, current());
             app.refreshText(text.id);
             const input = /** @type {HTMLInputElement|null} */ (document.getElementById('pcbPropTextRot'));
-            if (input) input.value = String(Math.round(rotation) % 360);
+            if (input) input.value = String(pcbAngle(rotation));
         },
         /** @param {boolean} commit */
         endAnchorDrag(commit) {

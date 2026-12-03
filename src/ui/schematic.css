@@ -791,6 +791,13 @@ body {
 }
 
 .ribbon-group-items select,
+.ribbon-shape-options select,
+.pcb-layer-trigger .pcb-layer-arrow {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='4'%3E%3Cpath d='M0 0 L4 4 L8 0' fill='none' stroke='%23999' stroke-width='1.2'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+}
+
+.ribbon-group-items select,
 .ribbon-shape-options select {
     -webkit-appearance: none;
     appearance: none;
@@ -801,8 +808,6 @@ body {
     border-radius: 3px;
     font-size: 11px;
     cursor: pointer;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='4'%3E%3Cpath d='M0 0 L4 4 L8 0' fill='none' stroke='%23999' stroke-width='1.2'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
     background-position: right 5px center;
     transition: border-color 0.15s;
 }
@@ -2941,8 +2946,9 @@ body {
 
 .pcb-layer-trigger .pcb-layer-arrow {
     margin-left: auto;
-    font-size: 8px;
-    opacity: 0.6;
+    width: 8px;
+    height: 4px;
+    flex-shrink: 0;
 }
 
 .pcb-layer-panel {

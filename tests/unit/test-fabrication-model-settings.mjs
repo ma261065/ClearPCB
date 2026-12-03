@@ -6,6 +6,7 @@ globalThis.window = { addEventListener() {} };
 const { prepareFabricationSnapshot, prepareSnapshotFills } = await import('../../src/pcb/modules/fabrication-snapshot.js');
 const { exportGerbers } = await import('../../src/pcb/modules/gerber.js');
 const routing = { trackWidth: 0.23456789, clearance: 0.12345678, viaDiameter: 0.65432198, viaDrill: 0.32109876 };
+const committedRouting = { trackWidth: 0.235, clearance: 0.123, viaDiameter: 0.654, viaDrill: 0.321 };
 const dimensions = { width: 23.45678901, height: 17.23456789, radius: 0.45678901 };
 function fixture(panel = false, explicitOutline = false) {
     const model = new PcbDocument();
@@ -36,7 +37,7 @@ for (const panel of [false, true]) for (const explicitOutline of [false, true]) 
     const legacy = {
         placements: app.placements, tracks: app.tracks, vias: app.vias, pads: app.pads, texts: app.texts,
         boardShapes: app.boardShapes, copperFills: app.copperFills, netlist: [],
-        getRoutingParams: () => ({ ...routing }), panelization: beforePanel,
+        getRoutingParams: () => ({ ...committedRouting }), panelization: beforePanel,
         board: { width: beforeBoard.width, height: beforeBoard.height, radius: beforeBoard.radius },
     };
     const pending = prepareFabricationSnapshot(app, { computeFills: false });
@@ -44,7 +45,7 @@ for (const panel of [false, true]) for (const explicitOutline of [false, true]) 
     model.board.width = 99;
     if (model.panelization) model.panelization.rows = 4;
     const snapshot = await pending;
-    assert.deepEqual(snapshot.params, routing, 'Routing settings come from the canonical model before asynchronous work');
+    assert.deepEqual(snapshot.params, committedRouting, 'Routing settings come from the canonical model before asynchronous work');
     assert.equal(snapshot.boardWidth, beforeBoard.width);
     assert.equal(snapshot.boardHeight, beforeBoard.height);
     assert.equal(snapshot.boardRadius, beforeBoard.radius);

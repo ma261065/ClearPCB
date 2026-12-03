@@ -1,3 +1,5 @@
+import { pcbPosition } from '../shared/pcb/position.js';
+
 /** @typedef {{x: number, y: number}} Point */
 /** @typedef {{x: number, y: number, width: number, height: number, rotation: number, reversed?: boolean}} RectangleFrame */
 
@@ -127,6 +129,112 @@ export function pointsFormRectangle(points, options = {}) {
 }
 
 /**
+ * Find an exact rectangle whose corners round to the given millimetre positions.
+ * The feasible edge components on each coordinate axis form a convex polygon.
+ * @param {Point[]} points
+ * @returns {Point[]|null}
+ */
+export function rectangleFromRoundedPoints(points) {
+    if (!Array.isArray(points) || points.length !== 4
+        || points.some(point => !point || !Number.isFinite(point.x) || !Number.isFinite(point.y))) return null;
+    const coordinates = ['x', 'y'].map(axis => {
+        const values = points.map(point => point[/** @type {'x'|'y'} */ (axis)] * 1000);
+        if (values.some(value => !Number.isSafeInteger(Math.round(value))
+            || Math.abs(value - Math.round(value)) > 1e-7)) return null;
+        const origin = Math.round(values[0]);
+        return values.map(value => Math.round(value) - origin);
+    });
+    if (coordinates.some(values => !values)) return null;
+    const [xs, ys] = /** @type {number[][]} */ (coordinates);
+    if (new Set(points.map(point => `${point.x},${point.y}`)).size !== 4) return null;
+
+    /** @param {number[]} values */
+    function feasibleEdges(values) {
+        const [a, b, , d] = values;
+        // The upper rounding boundary is exclusive.
+        const upper = 0.5 - 1e-9;
+        const lower = -0.5;
+        const extent = upper - lower;
+        let polygon = [
+            { x: b - a - extent, y: d - a - extent },
+            { x: b - a + extent, y: d - a - extent },
+            { x: b - a + extent, y: d - a + extent },
+            { x: b - a - extent, y: d - a + extent },
+        ];
+        const coefficients = [{ x: 0, y: 0 }, { x: -1, y: 0 }, { x: -1, y: -1 }, { x: 0, y: -1 }];
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+            const dx = coefficients[i].x - coefficients[j].x;
+            const dy = coefficients[i].y - coefficients[j].y;
+            const limit = values[j] - values[i] + extent;
+            /** @param {Point} point */
+            const distance = point => dx * point.x + dy * point.y - limit;
+            /** @type {Point[]} */
+            const next = [];
+            for (let k = 0; k < polygon.length; k++) {
+                const start = polygon[k], end = polygon[(k + 1) % polygon.length];
+                const ds = distance(start), de = distance(end);
+                if (ds <= 0) next.push(start);
+                if ((ds < 0 && de > 0) || (ds > 0 && de < 0)) {
+                    const t = ds / (ds - de);
+                    next.push({ x: start.x + t * (end.x - start.x), y: start.y + t * (end.y - start.y) });
+                }
+            }
+            polygon = next;
+            if (!polygon.length) return null;
+        }
+        /** @type {Point[]} */
+        const candidates = [...polygon];
+        for (let i = 0; i < polygon.length; i++) {
+            const start = polygon[i], end = polygon[(i + 1) % polygon.length];
+            const dx = end.x - start.x, dy = end.y - start.y;
+            if (dx * dy === 0) continue;
+            const t = -(start.x * dy + start.y * dx) / (2 * dx * dy);
+            if (t > 0 && t < 1) candidates.push({ x: start.x + t * dx, y: start.y + t * dy });
+        }
+        candidates.sort((left, right) => left.x * left.y - right.x * right.y);
+        return { min: candidates[0], max: candidates[candidates.length - 1] };
+    }
+
+    const x = feasibleEdges(xs), y = feasibleEdges(ys);
+    if (!x || !y) return null;
+    const min = Math.max(x.min.x * x.min.y, -y.max.x * y.max.y);
+    const max = Math.min(x.max.x * x.max.y, -y.min.x * y.min.y);
+    if (min > max) return null;
+    const target = min + (max - min) / 2;
+    /** @param {{min:Point,max:Point}} edges @param {number} value */
+    function interpolate(edges, value) {
+        let low = 0, high = 1;
+        for (let i = 0; i < 64; i++) {
+            const t = (low + high) / 2;
+            const u = edges.min.x + t * (edges.max.x - edges.min.x);
+            const v = edges.min.y + t * (edges.max.y - edges.min.y);
+            if (u * v < value) low = t;
+            else high = t;
+        }
+        const t = (low + high) / 2;
+        return { x: edges.min.x + t * (edges.max.x - edges.min.x),
+            y: edges.min.y + t * (edges.max.y - edges.min.y) };
+    }
+    /** @param {number[]} values @param {Point} edges @param {number} origin */
+    function corners(values, edges, origin) {
+        const offsets = [0, edges.x, edges.x + edges.y, edges.y];
+        const lower = Math.max(...values.map((value, i) => value - 0.5 - offsets[i]));
+        const upper = Math.min(...values.map((value, i) => value + 0.5 - 1e-9 - offsets[i]));
+        if (lower > upper) return null;
+        const base = (lower + upper) / 2;
+        return offsets.map(value => (origin + base + value) / 1000);
+    }
+    const cx = corners(xs, interpolate(x, target), Math.round(points[0].x * 1000));
+    const cy = corners(ys, interpolate(y, -target), Math.round(points[0].y * 1000));
+    if (!cx || !cy) return null;
+    const fitted = cx.map((value, i) => ({ x: value, y: cy[i] }));
+    return pointsFormRectangle(fitted) && fitted.every((point, index) => {
+        const rounded = pcbPosition(point);
+        return rounded.x === points[index].x && rounded.y === points[index].y;
+    }) ? fitted : null;
+}
+
+/**
  * @param {Point[]} points
  * @param {{coordinateTolerance?: number}} [options]
  */
@@ -168,18 +276,33 @@ export function normalizeRectanglePoints(points, options = {}) {
 }
 
 /** Fit only rectangular corners, allowing the bounded noise in legacy four-decimal records. */
-/** @param {Point[]} points @param {number} [coordinateDigits] */
-export function rectangleFrameFromPoints(points, coordinateDigits = 4) {
+/** @param {Point[]} points @returns {RectangleFrame} */
+export function exactRectangleFrameFromPoints(points) {
     const normalized = normalizeRectanglePoints(points, { coordinateTolerance: 0.0001 });
     const horizontal = { x: normalized[1].x - normalized[0].x, y: normalized[1].y - normalized[0].y };
     const vertical = { x: normalized[3].x - normalized[0].x, y: normalized[3].y - normalized[0].y };
     const frame = {
-        x: Number(points.reduce((sum, point) => sum + point.x / 4, 0).toFixed(coordinateDigits)),
-        y: Number(points.reduce((sum, point) => sum + point.y / 4, 0).toFixed(coordinateDigits)),
-        width: round4(Math.hypot(horizontal.x, horizontal.y)),
-        height: round4(Math.hypot(vertical.x, vertical.y)),
-        rotation: round4(((-Math.atan2(horizontal.y, horizontal.x) * 180 / Math.PI) % 360 + 360) % 360) % 360,
+        x: points.reduce((sum, point) => sum + point.x / 4, 0),
+        y: points.reduce((sum, point) => sum + point.y / 4, 0),
+        width: Math.hypot(horizontal.x, horizontal.y),
+        height: Math.hypot(vertical.x, vertical.y),
+        rotation: ((-Math.atan2(horizontal.y, horizontal.x) * 180 / Math.PI) % 360 + 360) % 360,
         ...(horizontal.x * vertical.y - horizontal.y * vertical.x < 0 ? { reversed: true } : {}),
+    };
+    rectangleFramePoints(frame);
+    return frame;
+}
+
+/** @param {Point[]} points @param {number} [coordinateDigits] */
+export function rectangleFrameFromPoints(points, coordinateDigits = 4) {
+    const exact = exactRectangleFrameFromPoints(points);
+    const frame = {
+        ...exact,
+        x: Number(exact.x.toFixed(coordinateDigits)),
+        y: Number(exact.y.toFixed(coordinateDigits)),
+        width: round4(exact.width),
+        height: round4(exact.height),
+        rotation: round4(exact.rotation) % 360,
     };
     rectangleFramePoints(frame);
     return frame;

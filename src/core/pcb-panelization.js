@@ -1,3 +1,5 @@
+import { pcbCoordinate } from '../shared/pcb/position.js';
+
 /** @typedef {{id: string, generatedContent: string, detached?: boolean}} PanelNoteText */
 /**
  * @typedef {object} PanelSettings
@@ -29,15 +31,24 @@ export const PANEL_DEFAULTS = Object.freeze({
 
 /**
  * @param {Partial<PanelSettings>|unknown} value
+ * @param {{canonical?: boolean}} [options]
  * @returns {PanelSettings}
  */
-export function panelSettings(value) {
+export function panelSettings(value, { canonical = true } = {}) {
     if (!value || typeof value !== 'object') throw new Error('Invalid panel settings.');
     const source = /** @type {Partial<PanelSettings>} */ (value);
     /** @type {PanelSettings} */
     const settings = { ...PANEL_DEFAULTS };
     for (const key of /** @type {PanelSettingKey[]} */ (Object.keys(settings))) {
         if (source[key] !== undefined) settings[key] = /** @type {never} */ (source[key]);
+    }
+    for (const key of /** @type {NumericPanelSettingKey[]} */ ([
+        'rowSpacing', 'columnSpacing', 'railTop', 'railBottom', 'railLeft', 'railRight',
+        'tabWidth', 'holeDiameter', 'holePitch', 'verticalTabOffset', 'horizontalTabOffset',
+    ])) {
+        const value = settings[key];
+        if (canonical && typeof value === 'number' && Number.isFinite(value) && (value >= 0
+            || key === 'verticalTabOffset' || key === 'horizontalTabOffset')) settings[key] = pcbCoordinate(value);
     }
     for (const key of /** @type {NumericPanelSettingKey[]} */ (['rows', 'columns'])) {
         if (!Number.isInteger(settings[key]) || settings[key] < 1 || settings[key] > 20) {

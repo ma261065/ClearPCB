@@ -1,3 +1,5 @@
+import { pcbAngle } from '../shared/pcb/angle.js';
+
 /** @param {number} value */
 export function formatNumberInputValue(value) {
     return value.toFixed(2);
@@ -13,10 +15,10 @@ export function formatPositionInputValue(value) {
     return (Math.abs(value) < 0.0005 ? 0 : value).toFixed(3);
 }
 
-/** Whole degrees shown by `data-number-format="rotation"` inputs. */
+/** PCB degrees shown by `data-number-format="rotation"` inputs. */
 /** @param {number} rotation */
 export function displayRotationDegrees(rotation) {
-    return Math.round(rotation) % 360;
+    return pcbAngle(rotation);
 }
 
 /** @param {Element} input */

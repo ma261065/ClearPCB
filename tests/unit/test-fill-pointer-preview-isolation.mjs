@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { installFakeDom } from './helpers/fake-dom.mjs';
 import { PcbDocument } from '../../src/core/PcbDocument.js';
+import { AddFillCommand } from '../../src/core/pcb-fill-commands.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { CopperFill } from '../../src/shapes/copper-fill.js';
 import { beginFillEdit, updateFillEdit, endFillEdit } from '../../src/pcb/modules/copper-fill-edit.js';
@@ -65,7 +66,7 @@ function fixture(mode, deferred) {
         x: 5, y: 5, radius: 3,
         segmentBulges: mode === 'bulge' ? { 0: 0.15 } : {},
     });
-    model.boardShapes.push(fill);
+    new AddFillCommand(model, fill).execute();
     const layer = new Element();
     const poured = [{ outer: fill.getOutline(), holes: [] }];
     setComputedFill(fill, poured);

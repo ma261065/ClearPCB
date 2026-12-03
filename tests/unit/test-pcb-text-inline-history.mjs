@@ -46,8 +46,7 @@ function authoredTextSnapshot(text) {
 
 function fixture({ isNew = false, content = 'Original' } = {}) {
     const text = createPcbText({ id: 'label', content: isNew ? '' : content,
-        x: Math.PI, y: -Math.E, size: 1.234567, strokeWidth: 0.123456, rotation: 37.123456 });
-    const original = { ...text };
+        x: 3.142, y: -2.718, size: 1.234567, strokeWidth: 0.123456, rotation: 37.123456 });
     const pcbDocument = new PcbDocument();
     const renders = [], removals = [], historyChanges = [];
     let destroyed = 0, inputRemoved = 0, cleared = 0, exited = 0;
@@ -75,6 +74,7 @@ function fixture({ isNew = false, content = 'Original' } = {}) {
         app.texts.set(text.id, text);
         renderText(app, text);
     }
+    const original = { ...text };
     setPcbSelection(app, [{ kind: 'text', object: text }]);
     const state = {
         text: beginTextContentPreview(app, text.id), originalContent: text.content, isNewPlacement: isNew, options: {},
@@ -132,7 +132,7 @@ for (const commit of [false, true]) {
         f.renders.length = 0;
         f.finish(commit);
         assert.equal(f.text.content, 'Original');
-        assert.equal(f.text.size, 2.345678, 'Content completion preserves a separately committed style edit');
+        assert.equal(f.text.size, 2.346, 'Content completion preserves a separately committed style edit');
         assert.ok(f.renders.length > 0 && f.renders.every(text => text.content === 'Original'));
         assert.equal(f.app.history.undoStack.length, 1, 'Cancel and unchanged content add no history');
         f.verifyTeardown();

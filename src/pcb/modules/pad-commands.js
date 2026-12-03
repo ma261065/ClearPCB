@@ -5,7 +5,8 @@ import {
 import { renderPad, removePadElements, updatePadHighlightGeometry } from './pad.js';
 import { clearPcbSelection, isPcbSelected } from './selection-registry.js';
 import { schedulePictureCopperRefresh } from './picture-refresh.js';
-import { Pad } from '../../shapes/pad.js';
+import { Pad, roundedPadDimensions } from '../../shapes/pad.js';
+import { pcbCoordinate } from '../../shared/pcb/position.js';
 import { beginRotationHandleDrag, endRotationHandleDrag } from './rotation-handle.js';
 import { getViaDrag } from './terminal-drag.js';
 import { reconcileRatsnest } from './ratsnest.js';
@@ -83,21 +84,38 @@ export function beginPadPropertyPreview(app, pads) {
  * Clear the projection before committing; restore untouched artwork on every exit.
  * @param {PcbEditor} app
  * @param {((changes: PadChange[]) => void)|null|undefined} commit
+ * @param {'size'|'drill'|null} [dimension]
  */
-export function finishPadPropertyPreview(app, commit = null) {
+export function finishPadPropertyPreview(app, commit = null, dimension = null) {
     const preview = padPropertyPreviews.get(app);
     if (!preview) return;
     padPropertyPreviews.delete(app);
-    const changes = [];
+    /** @type {PadChange[]} */
+    const records = [];
     for (const [pad, copy] of preview.copies) {
         removePadElements(copy);
         const before = /** @type {PadState} */ (preview.before.get(pad)), after = copy.captureState();
-        if (Object.keys(before).some(key => before[/** @type {keyof PadState} */ (key)] !== after[/** @type {keyof PadState} */ (key)])) {
-            changes.push({ pad, before, after });
-        }
+        records.push({ pad, before, after });
     }
+    /** @param {PadChange} change */
+    const differs = ({ before, after }) => Object.keys(before).some(key => before[/** @type {keyof PadState} */ (key)] !== after[/** @type {keyof PadState} */ (key)]);
+    /** @type {PadChange[]} */
+    let changes = [];
     let committed = false;
     try {
+        if (commit && dimension && records.some(differs)) {
+            const minSize = dimension === 'drill' ? Math.min(...records.map(({ after }) => after.size)) : Infinity;
+            const roundedSize = pcbCoordinate(minSize);
+            const maxDrill = roundedSize <= minSize ? roundedSize : pcbCoordinate(roundedSize - 0.001);
+            for (const { after } of records) {
+                const rounded = /** @type {number} */ (roundedPadDimensions({ [dimension]: after[dimension] })[dimension]);
+                if (dimension === 'drill' && rounded > maxDrill && maxDrill <= 0) {
+                    throw new Error('Cannot apply PCB pad: drill rounds to zero.');
+                }
+                after[dimension] = Math.min(rounded, maxDrill);
+            }
+        }
+        changes = records.filter(differs);
         if (commit && changes.length) {
             const available = new Set(app.pcbDocument.pads);
             if ([...preview.copies.keys()].some(pad => !available.has(pad))) {

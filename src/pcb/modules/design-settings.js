@@ -2,6 +2,7 @@ import { refreshBoardView } from './refresh-state.js';
 import { PCB_DESIGN_MAX_MM, clampDesignDimensions, viaDimensionError } from '../../core/PcbDesignSettings.js';
 import { areClearancesVisible } from './clearance-overlay.js';
 import { scheduleDrc } from './drc-state.js';
+import { pcbCoordinate } from '../../shared/pcb/position.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../core/PcbDesignSettings.js').PcbRoutingField} PcbRoutingField */
 /** @typedef {string} DesignUnits */
@@ -74,7 +75,8 @@ function readDesignValue(app, key, rawValue, units) {
             ? `Enter a value no larger than ${Number((maximum / 25.4).toFixed(4))} in.`
             : `Enter a value no larger than ${maximum} mm.`;
     }
-    const clamped = Math.min(value, maximum);
+    const clamped = pcbCoordinate(Math.min(value, maximum));
+    if (!message && clamped <= 0) message = 'Enter a positive finite number.';
     if (!message && (key === 'viaDiameter' || key === 'viaDrill')) {
         const current = app.designSettings.values;
         message = viaDimensionError(key === 'viaDiameter' ? clamped : current.viaDiameter,

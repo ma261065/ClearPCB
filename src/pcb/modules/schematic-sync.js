@@ -210,10 +210,7 @@ export function placeFootprints(app, placements) {
         if (!placement) continue;
         if (placement.side === 'bottom') renderPlacementSide(app, compId, 'bottom');
         if (placement.refVisible === false) applyPlacementRefVisible(app, compId, false);
-        if (placement.mirror || placement.side === 'bottom' || placement.rotation
-            || placement.refDx || placement.refDy || placement.refRot) {
-            renderPlacementPose(app, compId);
-        }
+        renderPlacementPose(app, compId);
         if (placement.refSize !== REF_DEFAULT_SIZE || placement.refStrokeWidth !== REF_DEFAULT_STROKE) {
             app.rerenderRef(compId);
         }

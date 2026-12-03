@@ -14,22 +14,22 @@ const placement = { x: Math.PI, y: -1 / 3, rotation: 37, locked: true, mirror: t
     refSize: 1.234567, refStrokeWidth: 0.234567, element: artwork, pads: new Map(), reference: 'R1' };
 state.record('part', placement);
 assert.notEqual(overrides.get('part'), placement, 'Saved state does not retain the generated placement');
-assert.equal(overrides.get('part').x, Math.PI, 'Recording never rounds live geometry');
+assert.equal(overrides.get('part').x, 3.142, 'Recording rounds committed positions');
 assert.equal(overrides.get('part').refRot, 270);
 const saved = state.serialize();
 assert.deepEqual(saved, { part: {
     x: 3.142, y: -0.333, rotation: 37, locked: true, mirror: true, side: 'bottom',
-    refVisible: false, refDx: 2.3457, refDy: -4.5679, refRot: 270,
-    refSize: 1.2346, refStrokeWidth: 0.2346,
+    refVisible: false, refDx: 2.346, refDy: -4.568, refRot: 270,
+    refSize: 1.235, refStrokeWidth: 0.235,
 } }, 'Persistence keeps existing precision/fields and excludes artwork, pads and schematic references');
 assert.doesNotThrow(() => JSON.stringify(saved));
-assert.equal(overrides.get('part').x, Math.PI, 'Serialization never rounds the live model');
+assert.equal(overrides.get('part').x, 3.142, 'Serialization does not mutate the live model');
 const reloaded = new PcbPlacementState();
 reloaded.load(saved);
 assert.deepEqual(reloaded.serialize(), saved);
 saved.part.x = 99;
 placement.x = 88;
-assert.equal(overrides.get('part').x, Math.PI, 'Neither generated artwork nor serialized copies alias saved state');
+assert.equal(overrides.get('part').x, 3.142, 'Neither generated artwork nor serialized copies alias saved state');
 assert.equal(reloaded.overrides.get('part').x, 3.142);
 state.load({ minimal: { x: '2.5', y: '-3', refRot: '-450' }, skipped: null });
 assert.equal(state.overrides, overrides, 'Loading preserves the map used by the editor');

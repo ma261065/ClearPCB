@@ -152,8 +152,8 @@ the next component edit derives attachment from the label's current position.
 
 `serialize(settings)` assembles the complete authored PCB section: stackup,
 dimensions, design settings, optional panelization, entities and saved placements.
-It applies compact aliases and save-boundary precision, returning a
-detached snapshot without rounding live data. Viewport preferences are an explicit
+It applies compact aliases and save-boundary precision, returning a detached
+snapshot; committed PCB positions already use 0.001 mm precision. Viewport preferences are an explicit
 optional argument; the adapter's `serializePcb()` supplies them from the viewport,
 but no editor-owned authored aliases are read. With no explicit preferences it
 uses a detached snapshot retained during loading, preserving absent settings

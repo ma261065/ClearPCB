@@ -68,20 +68,27 @@ A project always has a schematic envelope. `ProjectDocument` adds the optional
   Structural section names such as `schematic`, `pcb`, `boardShapes`, and
   `placements` remain readable. Long-form record aliases are input-only.
 - Defaults are usually omitted.
-- PCB X/Y positions and path vertices are rounded to three decimal places in
-  saved files and autosaves. They remain JSON numbers; trailing display zeros
-  are not significant in storage. Older two-decimal coordinates load silently.
-  Schematic coordinates and PCB dimensions use four decimal places.
-  Via diameters, board-shape radii and stroke widths follow this convention. Images
+- Committed PCB X/Y positions, path vertices and linear dimensions use three decimal places in
+  the model, saved files and autosaves. They remain JSON numbers; trailing
+  display zeros are not significant in storage.
+  Schematic coordinates and dimensions use four decimal places. Images
   and rectangles save centre/size/rotation parameters instead of independently
-  rounded corners. Text sizes and stroke widths, footprint rotations and
-  reference-text offsets, board dimensions, and routing design dimensions also
-  use four decimals.
-  Image source artwork remains lossless. Save-time rounding does not
-  mutate live geometry or apply to detached fabrication snapshots.
-- For PCB polygons (including board outlines), polygon copper fills and simple
-  closed schematic polygons, adjacent vertices that round to identical
-  coordinates are merged on the save copy. Runs and the closing edge are
+  rounded corners. Committed PCB object rotations use two decimal places in
+  degrees; dimensionless ratios and derived geometry retain their existing
+  precision. Imported footprint source
+  data retains its precision; its generated board dimensions are rounded after
+  conversion to millimetres.
+  When a legacy component rotation is rounded on load, bonded track endpoints
+  follow the resulting pad centres.
+  Image source artwork remains lossless. Committed PCB rectangles, images and
+  rectangular fills keep the frame as their authoritative geometry; their
+  derived corners are rounded to three decimals. Rectangular board dimensions
+  follow the frame; physical outline bounds use the rounded corners. Preview
+  transforms can temporarily use extra precision.
+- For PCB polygons (including board outlines) and polygon copper fills,
+  adjacent vertices that round to identical coordinates are merged when
+  loading; simple closed schematic polygons are cleaned on the save copy.
+  PCB serialization also cleans detached save copies. Runs and the closing edge are
   included. Surviving edge/corner metadata is remapped; schematic edge IDs,
   directions and surviving node IDs are preserved. Cleanup must leave a valid
   closed outline; ordinary artwork retains even-odd crossings, while board
@@ -762,21 +769,34 @@ rectangles, and rectangular copper fills use this common saved geometry:
 | `rot` (`rotation`) | Rotation in degrees, positive visually counterclockwise; saves normalize to `[0,360)`. |
 | `rev` (`reversed`) | Optional reversed corner winding; default `false`. Preserves existing source-corner and indexed-metadata order. |
 
-Centre, dimensions and rotation are rounded to four decimal places on save.
-The corners are reconstructed from perpendicular axes, so independent corner
-rounding cannot distort the rectangle. With `a = (cos(-rot), sin(-rot))` and
+PCB centre coordinates and dimensions are rounded to three decimal places and
+PCB rotation to two; schematic centres, dimensions and rotation use four decimals.
+The exact corners are reconstructed from perpendicular axes. PCB corners are
+then rounded to three decimals and may be slightly non-perpendicular. With
+`a = (cos(-rot), sin(-rot))` and
 `b = (-a.y, a.x)` (angles converted to radians), the ordered corners are
 `centre - w*a/2 - h*b/2`, `centre + w*a/2 - h*b/2`,
 `centre + w*a/2 + h*b/2`, `centre - w*a/2 + h*b/2`.
 When `rev` is true, negate `b`. This flag preserves winding; it does not toggle
 the artwork's horizontal/vertical flip settings.
 
+PCB board shapes, outlines and copper fills are recognized as rectangles only
+when their sides are axis-aligned. Legacy rotated PCB rectangles load as
+polygons and subsequently save as polygons; rotated images remain images.
+Circular rounded corners are represented by polygon arc segments on conversion.
+Curved sides remain curved, with sharp corners at their endpoints. During
+conversion, circular corners with an effective radius of at most 0.001 mm
+become sharp. If a rounded corner's midpoint collapses, it becomes one arc
+when its adjoining widths match, or a sharp corner when they differ; the edge
+widths remain unchanged. If another arc would collapse, loading reports an
+error rather than silently changing the geometry.
+
 Frames must have all five finite numeric parameters and nonempty dimensions.
 Dimensions that round to zero are rejected rather than saved as degenerate frames.
 Partial frames or simultaneous frame and corner-coordinate representations
 are rejected. Corner-based images and rectangles remain readable for migration,
-but saves and autosaves use frames only. Application versions without frame
-support cannot read these records.
+but saves and autosaves use frames for rectangles and images. Application versions
+without frame support cannot read these records.
 
 #### Images
 

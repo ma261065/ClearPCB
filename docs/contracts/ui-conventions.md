@@ -422,18 +422,18 @@ a canvas drag. Directly typed coordinates may fall between grid steps; the grid
 increment constrains the spinner and Arrow keys, not number-field validity.
 PCB component, pad, via, track-node, board-shape, image and outline X/Y positions display
 exactly three decimal places, padded with zeros. They follow drag previews live.
-Clicking a position field preserves its formatted display, without rounding the
-underlying coordinate or replacing an in-progress typed edit.
+Clicking a position field preserves its formatted display without replacing an
+in-progress typed edit.
 Track-node position edits preview the connected segments without changing the
 saved graph until committed, and support cancellation and undo/redo. Moving a
 pad-connected node away disconnects its pad link, just like dragging it.
 PCB board-shape and track-arc Bulge spinners follow their dragged bulge handles
 live; cancellation and undo/redo restore the displayed value without extra edits.
-Spinner stepping retains the unrounded coordinate internally so fractional grid
-increments continue to advance despite the rounded display.
-PCB coordinates are rounded to 0.001 mm in autosaves and saved projects, without
-rounding live geometry. Older two-decimal numeric coordinates load silently.
-Via diameter retains up to four decimals when its drill sets a fractional minimum.
+Committed PCB positions use 0.001 mm precision in the model and saved projects.
+Drag previews may use temporary extra precision; group movement rounds one shared
+delta so connected objects remain coincident. Rotated footprint pad centres are
+rounded to the same precision as track endpoints.
+Committed via diameters and drills use three-decimal millimetre precision.
 
 Pop-up menus (context menus and the lock icon's unlock menu) come from
 `shared/ui/context-menu.js` in both editors: opened at the pointer, one per id,

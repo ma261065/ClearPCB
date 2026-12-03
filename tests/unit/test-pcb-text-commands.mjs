@@ -14,14 +14,14 @@ const state = () => [...model.texts.values()].map(serializePcbText);
 const states = [state()];
 const text = createPcbText({ id: 'headless-text', content: 'Original', x: 1.234567, y: -2.345678,
     size: 1.234567, strokeWidth: 0.123456, rotation: 12.345678, layer: 'bottom-copper', border: true });
-const original = serializePcbText(text);
 history.execute(new AddTextCommand(model, text));
+const original = serializePcbText(text);
 assert.equal(model.texts.get(text.id), text);
 assert.equal(history.getUndoDescription(), 'Add text "Original"');
 states.push(state());
 history.execute(new MoveTextCommand(model, text.id, text.x, text.y, Math.PI, -Math.E));
 assert.equal(model.texts.get(text.id), text, 'Movement preserves entity identity');
-assert.equal(text.x, Math.PI);
+assert.equal(text.x, 3.142);
 states.push(state());
 const patch = { content: 'Edited', rotation: 98.7654321, size: 2.3456789, border: false };
 const edit = new EditTextCommand(model, text.id, patch);

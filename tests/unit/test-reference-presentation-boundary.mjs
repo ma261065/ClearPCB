@@ -84,8 +84,8 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
         { refSize: placement.refSize, refStrokeWidth: placement.refStrokeWidth },
         { refSize: 2.345678, refStrokeWidth: 0.234567 }));
     verifyTransform();
-    assert.equal(reference.getAttribute('stroke-width'), '0.234567');
-    assert.equal(reference.getAttribute('data-ref-size'), '2.345678');
+    assert.equal(reference.getAttribute('stroke-width'), '0.235');
+    assert.equal(reference.getAttribute('data-ref-size'), '2.346');
     assert.ok(reference.children.length > 0 && reference.children.every(child => !oldGlyphs.includes(child)));
     assert.notEqual(cachedRefBox(placement), oldBox, 'Style edits replace the stale reference layout box');
     assert.ok(cachedRefBox(placement).bw > oldBox.bw && cachedRefBox(placement).bh > oldBox.bh,
