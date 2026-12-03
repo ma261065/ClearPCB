@@ -426,4 +426,26 @@ for (const kind of ['rect', 'image']) {
     assert.deepEqual(fill.rectangleFrame, restored.rectangleFrame);
 }
 
+{
+    const model = new PcbDocument();
+    const points = rectangleFramePoints({ x: 2, y: 3, width: 4, height: 2, rotation: 0 });
+    const moved = points.map(point => ({ x: point.x + 1, y: point.y }));
+    const shape = { id: 'accessor-shape', kind: 'rect', layer: 'top-silk', lineWidth: 0.2, points };
+    const fill = new CopperFill({ id: 'accessor-fill', kind: 'rect', layer: 'top-copper', outline: points });
+    new AddBoardShapeCommand(model, shape).execute();
+    new AddFillCommand(model, fill).execute();
+    shape.points = moved;
+    fill.outline = moved;
+    assert.deepEqual(shape.points, moved);
+    assert.deepEqual(fill.outline, moved);
+    shape.kind = 'polygon';
+    fill.kind = 'polygon';
+    shape.points = moved;
+    fill.outline = moved;
+    assert.equal(shape.rectangleFrame, undefined);
+    assert.equal(fill.rectangleFrame, undefined);
+    assert.deepEqual(shape.points, moved);
+    assert.deepEqual(fill.outline, moved);
+}
+
 console.log('PASS PCB rectangle frames: model, resize, image orientation, persistence and copper conversion');

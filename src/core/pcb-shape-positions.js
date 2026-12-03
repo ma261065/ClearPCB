@@ -209,12 +209,12 @@ export function commitFillState(fill, state) {
     Object.defineProperty(fill, 'outline', {
         configurable: true,
         enumerable: true,
-        get() { return committedRectanglePoints(/** @type {import('./pcb-rectangle-frame.js').PcbRectangleFrame} */ (this.rectangleFrame)); },
+        get() { return committedRectanglePoints(/** @type {import('./pcb-rectangle-frame.js').PcbRectangleFrame} */ (fill.rectangleFrame)); },
         set(points) {
-            if (this.kind === 'rect') this.rectangleFrame = Object.freeze(pcbRectangleFrameFromPoints(points));
+            if (fill.kind === 'rect') fill.rectangleFrame = Object.freeze(pcbRectangleFrameFromPoints(points));
             else {
-                delete this.rectangleFrame;
-                Object.defineProperty(this, 'outline', { value: points.map((/** @type {Point} */ point) => ({ ...point })),
+                delete fill.rectangleFrame;
+                Object.defineProperty(fill, 'outline', { value: points.map((/** @type {Point} */ point) => ({ ...point })),
                     writable: true, enumerable: true, configurable: true });
             }
         },

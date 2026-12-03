@@ -128,14 +128,14 @@ export function commitShapeGeometry(shape, geom) {
         configurable: true,
         enumerable: true,
         get() {
-            return committedRectanglePoints(/** @type {import('./pcb-rectangle-frame.js').PcbRectangleFrame} */ (this.rectangleFrame));
+            return committedRectanglePoints(/** @type {import('./pcb-rectangle-frame.js').PcbRectangleFrame} */ (shape.rectangleFrame));
         },
         set(points) {
-            if (this.kind === 'rect' || this.kind === 'image') {
-                this.rectangleFrame = Object.freeze(pcbRectangleFrameFromPoints(points));
+            if (shape.kind === 'rect' || shape.kind === 'image') {
+                shape.rectangleFrame = Object.freeze(pcbRectangleFrameFromPoints(points));
             } else {
-                delete this.rectangleFrame;
-                Object.defineProperty(this, 'points', { value: points.map(clonePoint), writable: true, enumerable: true, configurable: true });
+                Reflect.deleteProperty(shape, 'rectangleFrame');
+                Object.defineProperty(shape, 'points', { value: points.map(clonePoint), writable: true, enumerable: true, configurable: true });
             }
         },
     });

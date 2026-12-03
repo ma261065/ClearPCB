@@ -121,16 +121,18 @@ export const scenarios = [
                 const app = window.bootstrap.pcbApp;
                 if (kind === 'shape') {
                     const { editableShapeBulge } = await import('/src/pcb/modules/board-shapes.js');
+                    const { roundedShapeGeometry } = await import('/src/core/pcb-shape-positions.js');
                     const original = app.pcbDocument.boardShapes.find(shape => shape.id === 'bulge-spinner-arc');
                     const displayed = app.boardShapes.find(shape => shape.id === original.id);
                     return { originalRatio: editableShapeBulge(original), ratio: editableShapeBulge(displayed),
+                        committedRatio: editableShapeBulge({ ...displayed, ...roundedShapeGeometry('arc', displayed) }),
                         handle: { ...displayed.bulge }, undo: app.history.undoStack.length };
                 }
                 const { arcFromBulge } = await import('/src/shapes/arc-edge.js');
                 const original = app.pcbDocument.tracks.find(track => track.id === 'bulge-spinner-track');
                 const displayed = app.tracks.find(track => track.id === original.id);
                 const edge = displayed.edges.get('e0'), ratio = edge.bulge;
-                return { originalRatio: original.edges.get('e0').bulge, ratio,
+                return { originalRatio: original.edges.get('e0').bulge, ratio, committedRatio: ratio,
                     handle: arcFromBulge(displayed.nodes.get(edge.from), displayed.nodes.get(edge.to), ratio).bulgePoint,
                     undo: app.history.undoStack.length };
             }, kind);
@@ -156,7 +158,8 @@ export const scenarios = [
                 } else {
                     await page.mouse.up();
                     const after = await read();
-                    assert.ok(Math.abs(after.originalRatio - during.ratio) < 1e-9);
+                    assert.ok(Math.abs(after.originalRatio - during.committedRatio) < 1e-9,
+                        'Commit preserves the preview after PCB position rounding');
                     assert.equal(after.undo, before.undo + 1);
                     await page.evaluate(() => window.bootstrap.pcbApp.history.undo());
                     assert.equal(await field.inputValue(), before.ratio.toFixed(2), 'Undo restores the spinner');
@@ -242,7 +245,7 @@ export const scenarios = [
                     await page.mouse.up();
                     const after = await read();
                     assert.deepEqual(after.point, {
-                        x: Number(during.preview.x.toFixed(3)), y: Number(during.preview.y.toFixed(3)),
+                        x: pcbCoordinate(during.preview.x), y: pcbCoordinate(during.preview.y),
                     }, 'Drop commits the rounded preview position');
                     await assertFields(after.point);
                     assert.equal(after.undo, before.undo + 1);
@@ -390,7 +393,8 @@ export const scenarios = [
                         const circle = app.pcbDocument.boardShapes.find(shape => shape.id === 'drag-circle');
                         return { x: circle.x, y: circle.y, undo: app.history.undoStack.length };
                     });
-                    assert.notEqual(beforeClick.x, Number(beforeClick.x.toFixed(3)), 'The dragged circle retains off-grid precision');
+                    assert.equal(beforeClick.x, pcbCoordinate(beforeClick.x), 'The dragged circle uses committed PCB precision');
+                    assert.equal(beforeClick.y, pcbCoordinate(beforeClick.y), 'The dragged circle uses committed PCB precision');
                     for (const selector of [test.field, yField]) {
                         const field = page.locator(selector);
                         const displayed = await field.inputValue();
