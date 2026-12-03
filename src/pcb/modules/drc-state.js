@@ -57,7 +57,7 @@ export function getDrcPresentation(app) {
             getViewport: () => {
                 const vp = app.viewport;
                 return vp ? {
-                    viewBox: vp.viewBox, svg: vp.svg, scale: vp.scale,
+                    viewBox: vp.viewBox, svg: vp.svg, container: vp.container, scale: vp.scale,
                     worldToScreen: vp.worldToScreen ? point => vp.worldToScreen(point) : null,
                     updateViewBox: () => vp._updateViewBox?.(),
                     notifyViewChanged: () => vp._notifyViewChanged?.(),

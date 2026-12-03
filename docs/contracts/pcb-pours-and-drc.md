@@ -260,6 +260,9 @@ usable geometry is available; the full result remains pending.
 preview separate from the authoritative results/list/status. Closing, replacing
 results, deactivation and disposal cancel queued marker work. Pan/zoom uses the
 same preview marker and cannot resurrect a temporarily resolved conflict.
+The leader SVG lives outside the translated pan wrapper. Its endpoint uses
+world-to-screen coordinates relative to the fixed canvas host, and the viewport's
+pan-frame callback refreshes it without redrawing the board SVG.
 Normal DRC still rechecks the complete board after commit/cancel and pour
 settlement. Incomplete-connection markers retain their ratline-follow
 path; this does not perform whole-board DRC on every pointer event.

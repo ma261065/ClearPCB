@@ -12,6 +12,7 @@
  * @typedef {object} DrcViewport
  * @property {{x:number,y:number,width:number,height:number}} viewBox
  * @property {SVGElement} svg
+ * @property {HTMLElement} container Fixed canvas host, outside the translated pan wrapper.
  * @property {number} scale
  * @property {((point:{x:number,y:number}) => {x:number,y:number})|null} worldToScreen
  * @property {() => void} updateViewBox
@@ -613,7 +614,7 @@ export class DrcPresentation {
     ensureConnector() {
         if (this.disposed || this.suspended) return null;
         if (this.connectorSvg) return this.connectorSvg;
-        const container = this.capabilities.getViewport()?.svg?.parentElement?.parentElement; // .main-container
+        const container = this.capabilities.getViewport()?.container?.parentElement; // .main-container
         if (!container) return null;
         const NS = 'http://www.w3.org/2000/svg';
         const svg = this.dom.createElementNS(NS, 'svg');
@@ -660,12 +661,12 @@ export class DrcPresentation {
         const container = svg.parentElement;
         if (!container) return;
         const containerRect = container.getBoundingClientRect();
-        const vpSvg = viewport.svg;
         const sp = viewport.worldToScreen({ x: v.x, y: v.y });
-        const svgRect = vpSvg.getBoundingClientRect();
+        const canvasRect = viewport.container.getBoundingClientRect();
         // Marker position in container-local coordinates.
-        const ex = (svgRect.left - containerRect.left) + sp.x;
-        const ey = (svgRect.top - containerRect.top) + sp.y;        // Start point: right edge of the selected row so the leader meets the
+        const ex = (canvasRect.left - containerRect.left) + sp.x;
+        const ey = (canvasRect.top - containerRect.top) + sp.y;
+        // Start point: right edge of the selected row so the leader meets the
         // marker from the right side of the list. Clamp vertically to the
         // scrollable body so it never spills over the header/footer when the
         // row is scrolled out of view.

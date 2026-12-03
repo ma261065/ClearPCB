@@ -83,7 +83,7 @@ function fixture(extraCapabilities = {}) {
     let refreshes = 0, clears = 0, updates = 0, notifications = 0, ratlines = [];
     const viewBox = { x: 0, y: 0, width: 100, height: 60 };
     const viewport = {
-        viewBox, svg, scale: 10,
+        viewBox, svg, container: host, scale: 10,
         worldToScreen: ({ x, y }) => ({ x: (x - viewBox.x) * 10, y: (y - viewBox.y) * 10 }),
         updateViewBox: () => { updates++; }, notifyViewChanged: () => { notifications++; },
     };
@@ -113,6 +113,43 @@ const ratline = (id, x = 0, net = 'N') => ({
 const result = violations => ({ violations, ok: violations.length === 0,
     counts: { errors: violations.filter(v => v.severity === 'error').length,
         warnings: violations.filter(v => v.severity !== 'error').length } });
+
+{
+    const { owner, capabilities, container, viewBox } = fixture();
+    const viewport = capabilities.getViewport();
+    const host = viewport.container;
+    const wrapper = new Element();
+    host.removeChild(viewport.svg);
+    host.appendChild(wrapper);
+    wrapper.appendChild(viewport.svg);
+    host.rect = { ...host.rect, left: 40, top: 20 };
+    viewport.svg.rect = { ...viewport.svg.rect, left: 40, top: 20 };
+    owner.initialize();
+    owner.openPanel();
+    owner.adoptResult(result([violation('pan')]));
+    owner.selectViolation('pan');
+    assert.equal(owner.connectorSvg.parentElement, container, 'leader is outside the pan wrapper and canvas host');
+    const points = () => owner.connectorLine.getAttribute('points').split(' ').map(p => p.split(',').map(Number));
+    const before = points();
+    viewBox.x -= 8;
+    viewBox.y -= 4;
+    viewport.svg.rect.left += 80;
+    viewport.svg.rect.top += 40;
+    owner.updateConnector();
+    const during = points();
+    assert.deepEqual(during[0], before[0], 'the row anchor stays fixed during wrapper translation');
+    const center = [640 + 80, 320 + 40];
+    const delta = center.map((value, index) => value - during[0][index]);
+    const length = Math.hypot(...delta);
+    for (let index = 0; index < 2; index++) {
+        assert.ok(Math.abs(during[1][index] - (center[index] - delta[index] / length * 6)) < 1e-8,
+            'leader meets the ring without counting the wrapper translation twice');
+    }
+    viewport.svg.rect.left -= 80;
+    viewport.svg.rect.top -= 40;
+    owner.updateConnector();
+    assert.deepEqual(points(), during, 'committing the pan viewBox does not jump the leader');
+}
 
 {
     let excluded = false;

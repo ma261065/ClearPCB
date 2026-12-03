@@ -100,6 +100,12 @@ export function ensurePcbViewport(app) {
         if (peekDrcPresentation(app)?.selectedId) peekDrcPresentation(app)?.updateConnector();
     };
 
+    app.viewport.onPanMove = () => {
+        if (!isEditorActive(app)) return;
+        const drc = peekDrcPresentation(app);
+        if (drc?.selectedId) drc.updateConnector();
+    };
+
     app.bindViewportPanHooks();
     app.bindMouseEvents();
     app.viewport.svg.addEventListener('unlock-shape', (event) => {

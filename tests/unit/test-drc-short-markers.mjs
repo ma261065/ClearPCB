@@ -110,6 +110,7 @@ ui.viewport = {
     scale: 5,
     worldToScreen: p => ({ x: p.x * 5 + 100, y: p.y * 5 + 100 }),
     svg: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
+    container: { getBoundingClientRect: () => ({ left: 0, top: 0 }) },
 };
 let navigation;
 drc.ensurePointVisible = (x, y) => { navigation = { x, y }; };

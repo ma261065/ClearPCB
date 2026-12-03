@@ -1,7 +1,74 @@
 import assert from 'node:assert/strict';
-import { openPcb, waitForPage } from './helpers/editor-helpers.mjs';
+import { openPcb, waitForPage, viewportSettled } from './helpers/editor-helpers.mjs';
 
 export const scenarios = [{
+    name: 'drc-leader-follows-wrapper-pan-and-zoom',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.locator('#ribbonPCB [data-tab="pcb-design"]').click();
+        await waitForPage(page, async () => {
+            const { getDrcPresentation } = await import('/src/pcb/modules/drc-state.js');
+            return !getDrcPresentation(window.bootstrap.pcbApp).pending;
+        });
+        await page.locator('#pcbDrcStatus').click();
+        await page.evaluate(async () => {
+            const { getDrcPresentation } = await import('/src/pcb/modules/drc-state.js');
+            const app = window.bootstrap.pcbApp;
+            const vb = app.viewport.viewBox;
+            getDrcPresentation(app).adoptResult({
+                ok: false, counts: { errors: 1, warnings: 0 },
+                violations: [{ id: 'pan-probe', rule: 'track-width', severity: 'error',
+                    message: 'Pan marker', x: vb.x + vb.width * 0.6, y: vb.y + vb.height * 0.4,
+                    marker: { type: 'ring', r: 0.3 } }],
+            });
+        });
+        await page.locator('.drc-item[data-drc-id="pan-probe"]').click();
+        await viewportSettled(page, 'pcb');
+        const measure = () => page.evaluate(async () => {
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            const app = window.bootstrap.pcbApp;
+            const ring = app.getLayerGroup('drc-overlay').querySelector('circle').getBoundingClientRect();
+            const svg = document.querySelector('.drc-connector-svg');
+            const rect = svg.getBoundingClientRect();
+            const points = [...svg.querySelector('polyline').points].map(p => ({
+                x: p.x + rect.left, y: p.y + rect.top,
+            }));
+            const row = document.querySelector('.drc-item[data-drc-id="pan-probe"]').getBoundingClientRect();
+            return { points, row: { x: row.right - 16, y: row.top + row.height / 2 },
+                ring: { x: ring.left + ring.width / 2, y: ring.top + ring.height / 2, r: ring.width / 2 },
+                parent: svg.parentElement === app.viewport.container.parentElement };
+        });
+        const assertAttached = state => {
+            assert.ok(state.parent, 'leader overlay is outside the translated canvas');
+            const [start, end] = state.points;
+            assert.ok(Math.hypot(start.x - state.row.x, start.y - state.row.y) < 1,
+                'leader remains anchored to its issue row');
+            const dx = state.ring.x - start.x, dy = state.ring.y - start.y;
+            const distance = Math.hypot(dx, dy);
+            assert.ok(Math.hypot(end.x - (state.ring.x - dx / distance * state.ring.r),
+                end.y - (state.ring.y - dy / distance * state.ring.r)) < 1,
+            'leader ends at the rendered marker ring');
+        };
+        assertAttached(await measure());
+        const start = await page.evaluate(() => {
+            const rect = window.bootstrap.pcbApp.viewport.container.getBoundingClientRect();
+            return { x: rect.left + rect.width * 0.7, y: rect.top + rect.height * 0.7 };
+        });
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down({ button: 'right' });
+        for (const [dx, dy] of [[80, 40], [280, 140]]) {
+            await page.mouse.move(start.x + dx, start.y + dy, { steps: 5 });
+            assert.equal(await page.evaluate(() => window.bootstrap.pcbApp.viewport.isPanning), true);
+            assertAttached(await measure());
+        }
+        await page.mouse.up({ button: 'right' });
+        await viewportSettled(page, 'pcb');
+        assertAttached(await measure());
+        await page.mouse.wheel(0, -100);
+        await viewportSettled(page, 'pcb');
+        assertAttached(await measure());
+    },
+}, {
     name: 'drc-result-survives-ribbon-refresh',
     async run(page, url) {
         await openPcb(page, url);
