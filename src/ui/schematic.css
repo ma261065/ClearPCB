@@ -170,23 +170,25 @@ body {
     gap: 12px;
     flex-shrink: 0;
     padding: 6px 12px;
-    background: var(--bg-tertiary);
-    color: var(--text-primary);
+    background: #c9efcf;
+    color: #123c20;
     font-size: 13px;
+    font-weight: bold;
 }
 
 .update-banner[hidden] { display: none; }
 
 .update-banner button {
     padding: 3px 8px;
-    border: 1px solid var(--border-color);
+    border: 1px solid #6aa278;
     border-radius: 3px;
-    background: var(--bg-secondary);
-    color: var(--text-primary);
+    background: #ffffff;
+    color: #123c20;
+    font-weight: bold;
     cursor: pointer;
 }
 
-.update-banner button:hover { border-color: var(--accent-color); }
+.update-banner button:hover { background: #e8f8e9; }
 
 /* ── Mode bar (Schematic / PCB tabs) ── */
 .mode-bar {
