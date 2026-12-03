@@ -17,9 +17,11 @@
 import { Track } from '../../shapes/track.js';
 import { Via } from '../../shapes/via.js';
 import { viaDimensionError } from '../../core/PcbDesignSettings.js';
+import { pcbPosition } from '../../shared/pcb/position.js';
 
 /** @typedef {{x: number, y: number}} Point */
 /** @typedef {{componentId: string, pinNumber: string|number}} PadRef */
+/** @typedef {PadRef & Point} LocatedPad */
 /** @typedef {{net?: string, layer?: string, points?: Point[], vias?: Array<Point & {net?: string}>}} AutorouterTrack */
 /** @typedef {{tracks?: AutorouterTrack[], vias?: Array<Point & {net?: string}>}} AutorouterRouteResult */
 /** @typedef {{trackWidth?: number, viaDiameter?: number, viaDrill?: number, placements?: Map<string, {pads?: Map<string|number, Point>}>}} AutorouterAdapterOptions */
@@ -50,13 +52,13 @@ export function tracksFromAutorouterResult(routeResult, opts = {}) {
 
     // Build a position→pad lookup so we can re-attach endpoints to
     // component pads. Keyed by rounded (x,y) to absorb fp arithmetic.
-    /** @type {Map<string, PadRef>} */
+    /** @type {Map<string, LocatedPad>} */
     const padByPos = new Map();
     if (opts.placements instanceof Map) {
         for (const [componentId, pl] of opts.placements) {
             if (!pl?.pads) continue;
             for (const [pinNumber, pos] of pl.pads) {
-                padByPos.set(_posKey(pos.x, pos.y), { componentId, pinNumber });
+                padByPos.set(_posKey(pos.x, pos.y), { componentId, pinNumber, x: pos.x, y: pos.y });
             }
         }
     } else if (opts.placements !== undefined) {
@@ -66,11 +68,14 @@ export function tracksFromAutorouterResult(routeResult, opts = {}) {
         console.warn('tracksFromAutorouterResult: opts.placements must be a Map; pads will not link to components');
     }
 
-    // Dedupe vias by position (rounded to 4dp) so the per-track .vias arrays
+    // Dedupe vias at committed coordinate precision so the per-track .vias arrays
     // and top-level .vias array don't produce duplicates.
     const viaSeen = new Set();
     /** @param {number} x @param {number} y */
-    const key = (x, y) => `${Math.round(x * 10000)},${Math.round(y * 10000)}`;
+    const key = (x, y) => {
+        const point = pcbPosition({ x, y });
+        return `${point.x},${point.y}`;
+    };
 
     for (const track of sourceTracks) {
         if (!track || !Array.isArray(track.points) || track.points.length < 2) continue;
@@ -132,7 +137,7 @@ function _posKey(x, y) {
  * Build a single Track from a polyline. Nodes are issued sequentially
  * n0..n(N-1); edges e0..e(N-2). All edges land on the same layer.
  *
- * @param {{net: string, width: number, layer: string, points: Point[], padByPos: Map<string, PadRef>}} options
+ * @param {{net: string, width: number, layer: string, points: Point[], padByPos: Map<string, LocatedPad>}} options
  * @returns {Track|null}
  */
 function _buildSingleLayerTrack({ net, width, layer, points, padByPos }) {
@@ -150,7 +155,10 @@ function _buildSingleLayerTrack({ net, width, layer, points, padByPos }) {
         graphNodes[`n${i}`] = { x: points[i].x, y: points[i].y };
         if (padByPos) {
             const pad = padByPos.get(_posKey(points[i].x, points[i].y));
-            if (pad) padConnections[`n${i}`] = { ...pad };
+            if (pad) {
+                graphNodes[`n${i}`] = { x: pad.x, y: pad.y };
+                padConnections[`n${i}`] = { componentId: pad.componentId, pinNumber: pad.pinNumber };
+            }
         }
     }
     for (let i = 0; i < points.length - 1; i++) {

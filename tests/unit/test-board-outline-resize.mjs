@@ -227,14 +227,22 @@ console.log('PASS board resize handles, snapping, minimum dimensions, undo/redo,
         const command = new SetBoardOutlineCommand(view, originalDimensions, { width: 40, height: 30, radius: 2 });
         command.execute();
         const outline = getBoardOutline(pcbDocument);
-        assert.deepEqual(outline, rectangleBoardOutline(40, 30, 2));
+        assert.deepEqual(outline.points, rectangleBoardOutline(40, 30, 2).points);
+        assert.equal(outline.rectangleFrame.width, 40);
+        assert.equal(outline.rectangleFrame.height, 30);
+        assert.equal(outline.cornerRadius, 2);
         assert.deepEqual(stages, ['draw', 'inputs', 'fills']);
         assert.equal(outlineLayer.children.length, 1);
         assert.equal(fitCalls.length, geometry ? 0 : 1, 'Only the initial draw fits the viewport');
         assert.deepEqual(pcbDocument.board, { width: 40, height: 30, radius: 2 });
         command.undo();
-        assert.deepEqual(outline, original || rectangleBoardOutline(
-            originalDimensions.width, originalDimensions.height, originalDimensions.radius));
+        if (original) assert.deepEqual(outline, original);
+        else {
+            assert.equal(outline.kind, 'rect');
+            assert.equal(outline.rectangleFrame.width, originalDimensions.width);
+            assert.equal(outline.rectangleFrame.height, originalDimensions.height);
+            assert.equal(outline.cornerRadius, originalDimensions.radius);
+        }
         command.execute();
         assert.equal(getBoardOutline(pcbDocument), outline);
         assert.equal(outlineLayer.children.length, 1, 'History replaces outline SVG without duplicating it');
@@ -258,7 +266,8 @@ console.log('PASS board resize handles, snapping, minimum dimensions, undo/redo,
     assert.equal(isBoardOutlineDrawn(view), false);
     assert.equal(fitCalls.length, 0);
     const outline = pcbDocument.ensureBoardOutline();
-    assert.deepEqual(outline, rectangleBoardOutline(47.123456, 29.234567));
+    assert.equal(outline.rectangleFrame.width, 47.123);
+    assert.equal(outline.rectangleFrame.height, 29.235);
     pcbDocument.ensureBoardOutline = () => assert.fail('Rendering must not invoke model initialization');
     drawBoardOutline(view);
     const bounds = boardBoundary(pcbDocument);

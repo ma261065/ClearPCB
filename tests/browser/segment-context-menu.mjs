@@ -98,6 +98,8 @@ export const scenarios = [{
         await menu.waitFor();
         assert.equal(await menu.getByText('Delete point', { exact: true }).count(), 1,
             'The ordinary node target remains comfortably larger than an exact pixel');
+        assert.equal(await menu.locator('[role="menuitem"]').last().textContent(), 'Delete wire',
+            'Node menus finish with whole-wire deletion');
         await page.keyboard.press('Escape');
 
         assert.ok(Math.abs(setup.junctionDotRadiusPx - 100) < 1e-9,

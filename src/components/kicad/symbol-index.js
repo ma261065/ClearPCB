@@ -24,7 +24,6 @@ export async function searchSymbols(fetcher, query) {
     const cacheKey = `kicad_search_${query.toLowerCase()}`;
     const cachedResults = storageManager.get(cacheKey);
     if (cachedResults && Array.isArray(cachedResults) && cachedResults.length > 0) {
-        console.log(`Using cached KiCad search results for: ${query}`);
         return cachedResults;
     }
 
@@ -153,7 +152,6 @@ export async function ensureIndexLoaded(fetcher, onProgress) {
 
             if (cached.expired) {
                 // Serve stale data now — refresh silently in the background
-                console.log('KiCadFetcher: Serving stale index, refreshing in background...');
                 fetcher._refreshIndexInBackground();
             }
             return;
@@ -200,7 +198,6 @@ export function _useSymbolIndex(fetcher, symbols) {
      */
 export function _refreshIndexInBackground(fetcher) {
     fetcher._fetchFullSymbolIndex().then(() => {
-        console.log('KiCadFetcher: Background index refresh complete');
     }).catch(err => {
         console.warn('KiCadFetcher: Background index refresh failed:', err);
     });
@@ -363,8 +360,6 @@ export async function _fetchFullSymbolIndex(fetcher) {
                 fetcher._symdirCache.set(lib, symbols);
             }
 
-            console.log(`KiCadFetcher: Full index loaded — ${Object.keys(index).length} libraries, ` +
-                `${Object.values(index).reduce((n, a) => n + a.length, 0)} symbols`);
             fetcher._emitIndexProgress({
                 loaded: totalExpected || totalEntries,
                 total: totalExpected || totalEntries,

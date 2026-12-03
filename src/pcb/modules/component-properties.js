@@ -3,6 +3,9 @@ import { isLayerVisible } from './layers.js';
 import { isRefTextLocked } from './ref-text-selection.js';
 import { hasAny3DModel } from '../../components/model3d-source.js';
 import { textSymbolPickerField } from '../../shared/ui/text-symbol-autoreplace.js';
+import { formatPositionInputValue } from '../../core/number-inputs.js';
+import { pcbCoordinate } from '../../shared/pcb/position.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
 
 /**
  * @typedef {import('../../core/pcb-placement-geometry.js').Placement} Placement
@@ -15,9 +18,12 @@ import { textSymbolPickerField } from '../../shared/ui/text-symbol-autoreplace.j
  */
 
 /** @param {number} value */
-const wrapDegrees = value => ((value % 360) + 360) % 360;
+const wrapDegrees = value => {
+    const wrapped = value % 360;
+    return wrapped < 0 ? wrapped + 360 : wrapped;
+};
 /** @param {number} value */
-const roundDegrees = value => ((Math.round(value) % 360) + 360) % 360;
+const roundDegrees = pcbAngle;
 /**
  * @param {number|undefined} min
  * @param {(value: number) => number} [normalize]
@@ -36,6 +42,7 @@ const numberParse = (min, normalize = value => value) => text => {
  * @property {(kind: string, id: string) => boolean} isSelected
  * @property {(panel: PropertyPanel, owner?: object|null) => boolean} openPanel
  * @property {(panel: PropertyPanel) => void} refreshPanel
+ * @property {(kind: 'component'|'reftext', id: string) => PropertyActionGroup[]} deleteActions
  * @property {(layer: string) => string} layerLabel
  * @property {(model: Placement, spec: StrokeTextSpec) => StrokeTextBinding} bindStrokeText Existing field-binding helper.
  * @property {(id: string, before: number, after: number) => void} rotate
@@ -210,6 +217,7 @@ export class ComponentProperties {
                 { id: 'pcbPropShow3D', label: '\uD83E\uDDCA Show 3D', title: 'Show 3D model',
                     run: () => { if (current()) this.capabilities.open3D(compId); } },
             ] });
+            actions.push(...this.capabilities.deleteActions('component', compId));
             /** @type {PropertyPanel} */
             const panel = {
                 title: 'Component',
@@ -235,12 +243,12 @@ export class ComponentProperties {
                             refresh();
                         } },
                     { key: 'x', id: 'pcbPropCompX', type: 'number', label: 'X (mm)', value: live.x,
-                        step: this.capabilities.gridStep() || 0.1, disabled: locked,
+                        step: this.capabilities.gridStep() || 0.1, disabled: locked, numberFormat: 'position', format: formatPositionInputValue,
                         preview: value => { previewAxis('x', value); },
                         commit: value => commitAxis('x', value), cancel: cancelMove },
                     // Board Y grows downward; the field shows Y-up like the status bar.
                     { key: 'y', id: 'pcbPropCompY', type: 'number', label: 'Y (mm)', value: -live.y || 0,
-                        step: this.capabilities.gridStep() || 0.1, disabled: locked,
+                        step: this.capabilities.gridStep() || 0.1, disabled: locked, numberFormat: 'position', format: formatPositionInputValue,
                         preview: value => { previewAxis('y', -value); },
                         commit: value => commitAxis('y', -value), cancel: cancelMove },
                     { key: 'rotation', id: 'pcbPropCompRot', type: 'number', label: 'Rotation (\u00B0)',
@@ -284,8 +292,8 @@ export class ComponentProperties {
                 { key: 'fontSize', id: 'pcbPropRefSize', type: 'number', label: 'Text Size (mm)', field: 'refSize',
                     min: 0.2, step: 0.1, parse: numberParse(0.1), value: model => model.refSize || REF_DEFAULT_SIZE },
                 { key: 'rotation', id: 'pcbPropRefRot', type: 'number', label: 'Rotation (\u00B0)', field: 'refRot',
-                    step: 1, numberFormat: 'rotation', parse: numberParse(undefined, wrapDegrees), wrap: true,
-                    value: model => wrapDegrees(model.refRot || 0) },
+                    step: 1, numberFormat: 'rotation', parse: numberParse(undefined, pcbAngle), wrap: true,
+                    value: model => pcbAngle(model.refRot || 0) },
                 { key: 'lineWidth', id: 'pcbPropRefLW', type: 'number', label: 'Line Width (mm)', field: 'refStrokeWidth',
                     min: 0.05, step: 0.05, parse: numberParse(0.01), value: model => model.refStrokeWidth || REF_DEFAULT_STROKE },
             ],
@@ -302,10 +310,17 @@ export class ComponentProperties {
             commit: (model, snapshot) => {
                 const before = { refSize: snapshot.refSize, refStrokeWidth: snapshot.refStrokeWidth, refRot: snapshot.refRot };
                 const after = { refSize: model.refSize, refStrokeWidth: model.refStrokeWidth, refRot: model.refRot };
-                const changed = before.refSize !== after.refSize
-                    || before.refStrokeWidth !== after.refStrokeWidth
+                const changed = pcbCoordinate(before.refSize ?? REF_DEFAULT_SIZE) !== pcbCoordinate(after.refSize ?? REF_DEFAULT_SIZE)
+                    || pcbCoordinate(before.refStrokeWidth ?? REF_DEFAULT_STROKE) !== pcbCoordinate(after.refStrokeWidth ?? REF_DEFAULT_STROKE)
                     || before.refRot !== after.refRot;
-                if (!changed) return;
+                if (!changed) {
+                    if (before.refSize !== after.refSize || before.refStrokeWidth !== after.refStrokeWidth || before.refRot !== after.refRot) {
+                        restoreStyle(/** @type {RefStylePatch} */ (snapshot));
+                        this.capabilities.renderReference(compId);
+                        if (this.capabilities.isSelected('reftext', compId)) this.capabilities.drawReferenceOverlay(compId, false);
+                    }
+                    return;
+                }
                 Object.assign(model, before);
                 this.capabilities.setReferenceStyle(compId, before, after);
             },
@@ -317,6 +332,7 @@ export class ComponentProperties {
             /** @type {PropertyPanel} */
             const panel = {
                 title: 'Reference',
+                actions: this.capabilities.deleteActions('reftext', compId),
                 fields: [
                     { key: 'reference', id: 'pcbPropRefName', type: 'readout', label: 'Reference', value: placement.reference ?? '' },
                     ...(this.capabilities.activeTextEdit()?.text?.id === compId

@@ -8,7 +8,7 @@ const MENU_STYLE = 'position:fixed;z-index:10000;background:#2b2b2b;border:1px s
     + 'padding:2px 0;box-shadow:0 2px 8px rgba(0,0,0,0.4);min-width:120px;';
 const ITEM_STYLE = 'padding:6px 16px;color:#eee;cursor:pointer;font:13px/1.4 system-ui,sans-serif;white-space:nowrap;';
 
-/** @typedef {{text: string, onClick: (event?: MouseEvent) => void, onEnter?: () => void, onLeave?: () => void}} MenuItem */
+/** @typedef {{text: string, onClick: (event?: MouseEvent) => void, onEnter?: () => void, onLeave?: () => void, disabled?: boolean}} MenuItem */
 /** @typedef {{timer: ReturnType<typeof setTimeout>, dismiss: (event: MouseEvent) => void, onKey: (event: KeyboardEvent) => void, cleanup: () => void}} DismissHandlers */
 
 /** Each open menu's global listeners and their pending attach timer. */
@@ -52,6 +52,14 @@ export function showContextMenu(id, items, clientX, clientY, { className = '', o
         const element = document.createElement('div');
         element.textContent = item.text;
         element.style.cssText = ITEM_STYLE;
+        element.setAttribute('role', 'menuitem');
+        if (item.disabled) {
+            element.setAttribute('aria-disabled', 'true');
+            element.style.opacity = '0.5';
+            element.style.cursor = 'default';
+            menu.appendChild(element);
+            continue;
+        }
         element.addEventListener('mouseenter', () => {
             activeLeave?.();
             activeLeave = item.onLeave || null;

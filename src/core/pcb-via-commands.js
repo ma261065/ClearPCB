@@ -1,14 +1,27 @@
 import { editTargets } from './edit-guard.js';
+import { pcbPosition, pcbPositionFields } from '../shared/pcb/position.js';
+import { roundedViaDimensions } from '../shapes/via.js';
 /** @typedef {import('./PcbDocument.js').PcbDocument} PcbDocument */
 /** @typedef {import('../shapes/via.js').Via} Via */
 /** @typedef {Partial<ReturnType<Via['captureState']>> & object} ViaState */
 /** @typedef {{via: Via, before: ViaState, after: ViaState}} ViaChange */
+
+/** @param {ViaState} after @param {ViaState} before */
+function roundedViaEdit(after, before) {
+    const position = pcbPositionFields(after);
+    if (typeof after.x === 'number' && after.x === before.x) position.x = after.x;
+    if (typeof after.y === 'number' && after.y === before.y) position.y = after.y;
+    return roundedViaDimensions(position, before);
+}
 
 export class AddViaCommand {
     /** @param {PcbDocument} document @param {Via} via */
     constructor(document, via) { this.document = document; this.via = via; }
     lockTargets() { return []; }
     execute() {
+        const dimensions = roundedViaDimensions({ diameter: this.via.diameter, drill: this.via.drill });
+        Object.assign(this.via, pcbPosition(this.via));
+        Object.assign(this.via, dimensions);
         if (!this.document.vias.includes(this.via)) this.document.vias.push(this.via);
     }
     undo() {
@@ -35,7 +48,7 @@ export class ModifyViaCommand {
     constructor(via, before, after) {
         this.via = via;
         this.before = { ...before };
-        this.after = { ...after };
+        this.after = roundedViaEdit(after, before);
     }
     /** @param {ViaState} state */
     _apply(state) { this.via.applyState(state); }
@@ -50,7 +63,7 @@ export class ModifyViasCommand {
         this.changes = changes.map(({ via, before, after }) => ({
             via,
             before: { ...before },
-            after: { ...after },
+            after: roundedViaEdit(after, before),
         }));
     }
     /** @param {'before'|'after'} stateKey */
@@ -67,7 +80,7 @@ export class MoveViaCommand {
     constructor(via, fromX, fromY, toX, toY) {
         this.via = via;
         this.from = { x: fromX, y: fromY };
-        this.to = { x: toX, y: toY };
+        this.to = pcbPosition({ x: toX, y: toY });
     }
     /** @param {{x: number, y: number}} point */
     _set(point) {

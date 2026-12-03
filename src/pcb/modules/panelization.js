@@ -60,7 +60,7 @@ function boundaryCrossing(points, axis, offset, high) {
  * @param {unknown} [input] Panel settings; panelSettings fills in and clamps each one.
  */
 export function buildPanelLayout(app, input = app.panelization) {
-    const settings = panelSettings(input);
+    const settings = panelSettings(input, { canonical: false });
     if (!validBoardOutline(getBoardOutline(app))) throw new Error('Panelization requires a valid closed board outline.');
     const bounds = boardBoundary(app);
     const boundsPoints = /** @type {Contour} */ (bounds.points);

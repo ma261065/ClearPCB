@@ -1,5 +1,7 @@
 import { shapeOutline } from './board-shape-geometry.js';
 import { validClosedShape } from '../../shapes/closed-outline.js';
+import { BULGE_EPS } from '../../shapes/arc-edge.js';
+import { frameMatchesPoints } from '../../core/pcb-rectangle-frame.js';
 
 /**
  * @typedef {import('../../core/pcb-board-shapes.js').BoardShape} BoardShape
@@ -50,6 +52,18 @@ export function boardDimensions(app) {
 /** @param {BoardOutlineApp} app @returns {any} Dynamic board shape union; callers inspect kind/layer. */
 export function getBoardOutline(app) {
     return /** @type {BoardOutlineShape|null} */ (app.boardShapes?.find(shape => shape.layer === 'board-outline') || null);
+}
+
+/** @param {BoardShape|null|undefined} shape */
+export function boardOutlineRectangleSize(shape) {
+    if (shape?.kind !== 'rect' || !shape.rectangleFrame
+        || !frameMatchesPoints(shape.rectangleFrame, shape.points)
+        || Object.values(shape.segmentBulges || {}).some(value => Math.abs(value) >= BULGE_EPS)) return null;
+    const horizontal = Math.abs(shape.points[1].x - shape.points[0].x)
+        > Math.abs(shape.points[1].y - shape.points[0].y);
+    return horizontal
+        ? { width: shape.rectangleFrame.width, height: shape.rectangleFrame.height }
+        : { width: shape.rectangleFrame.height, height: shape.rectangleFrame.width };
 }
 
 /** @param {number} width @param {number} height @param {number} [radius] @returns {BoardOutlineShape} */

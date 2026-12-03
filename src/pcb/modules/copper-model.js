@@ -1,4 +1,5 @@
-import { placementPose, padFlashOutline } from '../../shared/pcb/board-geometry.js';
+import { placementPadPosition, placementPose, padFlashOutline } from '../../shared/pcb/board-geometry.js';
+import { standalonePadWidth } from '../../shapes/pad-geometry.js';
 /** @typedef {import('./pcb-editor-api.js').PcbBoard} PcbBoard */
 /** @typedef {{x: number, y: number, width?: number, height?: number, w?: number, h?: number, size?: number, ratio?: number, shape?: string, rotation?: number, drill?: number, layers?: string, layer?: string, id?: string}} CopperPadLike */
 /** @typedef {{dx: number, dy: number, width?: number, height?: number, shape?: string, drill?: number, layer?: string, slotLength?: number, slotAngle?: number, padId?: string|number, number?: string|number}} PlacementPadOffset */
@@ -28,7 +29,9 @@ export function resolveCopperPads(app, { physical = false } = {}) {
         if (offsets?.length) {
             for (const offset of offsets) {
                 const padOffset = /** @type {PlacementPadOffset} */ (offset);
-                const point = pose.xf(padOffset.dx, padOffset.dy);
+                const exact = pose.xf(padOffset.dx, padOffset.dy);
+                const point = placementPadPosition(pose, padOffset.dx, padOffset.dy);
+                const dx = point.x - exact.x, dy = point.y - exact.y;
                 const width = padOffset.width || 1.2;
                 const height = padOffset.height || 1.2;
                 const worldWidth = Math.abs(pose.cos) * width + Math.abs(pose.sin) * height;
@@ -42,12 +45,16 @@ export function resolveCopperPads(app, { physical = false } = {}) {
                 pads.push({
                     ...point, componentId, padId: String(padOffset.padId ?? padOffset.number), number: String(padOffset.number),
                     drill,
-                    slot: halfSlot > 0 ? { x1: slotStart.x, y1: slotStart.y, x2: slotEnd.x, y2: slotEnd.y } : null,
+                    slot: halfSlot > 0 ? { x1: slotStart.x + dx, y1: slotStart.y + dy,
+                        x2: slotEnd.x + dx, y2: slotEnd.y + dy } : null,
                     net: nets.get(`${componentId}|${padOffset.number}`) || '', layer,
                     width: worldWidth, height: worldHeight, hw: worldWidth / 2, hh: worldHeight / 2,
                     shape: padOffset.shape || 'rect', reference: placement.reference || placement.name || componentId,
                     outline: outline({ x: padOffset.dx, y: padOffset.dy, width, height, shape: padOffset.shape })
-                        .map((vertex) => pose.xf(vertex.x, vertex.y)),
+                        .map((vertex) => {
+                            const point = pose.xf(vertex.x, vertex.y);
+                            return { x: point.x + dx, y: point.y + dy };
+                        }),
                 });
             }
         } else {
@@ -62,8 +69,7 @@ export function resolveCopperPads(app, { physical = false } = {}) {
         }
     }
     for (const pad of app.pads || []) {
-        const width = Number.isFinite(pad.width) ? pad.width
-            : pad.size * (['stadium', 'rectangle', 'oval'].includes(pad.shape) ? pad.ratio || 2 : 1);
+        const width = Number.isFinite(pad.width) ? pad.width : standalonePadWidth(pad);
         const height = Number.isFinite(pad.height) ? pad.height : pad.size;
         const shape = pad.shape === 'round' ? 'circle'
             : pad.shape === 'oval' ? 'ellipse'

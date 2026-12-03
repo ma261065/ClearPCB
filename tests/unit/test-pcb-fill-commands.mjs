@@ -29,6 +29,11 @@ const after = { ...fill.captureState(), kind: 'circle', net: 'POWER', layer: 'bo
     nodeCornerRadii: { 2: 0.567891 }, segmentBulges: { 0: -0.234567 },
     locked: true, visible: false };
 const expectedAfter = structuredClone(after);
+expectedAfter.x = 3.142;
+expectedAfter.y = -2.718;
+expectedAfter.radius = 3.123;
+expectedAfter.cornerRadius = 0.457;
+expectedAfter.nodeCornerRadii = { 2: 0.568 };
 const modify = new ModifyFillCommand(fill, before, after);
 for (const snapshot of [before, after]) {
     snapshot.outline[0].x = 999;
@@ -38,8 +43,8 @@ for (const snapshot of [before, after]) {
 }
 history.execute(modify);
 assert.deepEqual(fill.captureState(), expectedAfter, 'Nested authored snapshots belong to the command');
-assert.equal(model.serializeEntities().boardShapes[1].radius, 3.1235);
-assert.equal(fill.radius, 3.123456, 'Save rounding leaves live command state unchanged');
+assert.equal(model.serializeEntities().boardShapes[1].radius, 3.123);
+assert.equal(fill.radius, 3.123, 'Committed and saved dimensions agree');
 fill.outline[0].x = 888;
 fill.nodeCornerRadii[2] = 888;
 fill.segmentBulges[0] = 888;

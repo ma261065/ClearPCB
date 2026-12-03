@@ -14,6 +14,7 @@
 
 import { beginDragSession, copperNets, refreshDragRatlines, releaseDragSession } from './drag-session.js';
 import { snapToViewportGrid } from '../../core/grid-snap.js';
+import { pcbDelta } from '../../shared/pcb/position.js';
 import {
     createBoxSelectElement,
     updateBoxSelectElement,
@@ -53,7 +54,8 @@ import { padBounds, padHitTest, padLayers } from '../../shapes/pad-geometry.js';
 import { renderPad, removePadElements } from './pad.js';
 import { pcbTextBounds, pcbTextHitTest } from './pcb-text.js';
 import { clearPcbSelectionAnchors, renderPcbSelectionAnchors } from './selection-anchors.js';
-import { commitPropertyEditors } from './property-editors.js';
+import { commitPropertyEditors, getPropertyEditor } from './property-editors.js';
+import { syncBoardShapePanel } from './board-shape-properties.js';
 import { areDragOverlaysDeferred, isBoardViewRefreshSuspended, setBoardViewRefreshSuspended, refreshBoardView } from './refresh-state.js';
 import { rerenderFills } from './fill-refresh.js';
 import {
@@ -763,6 +765,9 @@ function updateGroupPreview(app, worldPos, snap) {
         applyShapeGeometry(shape, translateShapeGeometry(entry.before, dx, dy));
         renderBoardShape(app, shape, { liveDrag: true });
     }
+    getPropertyEditor(app, 'pad')?.sync?.();
+    getPropertyEditor(app, 'via')?.sync?.();
+    if (g.shapes?.length) syncBoardShapePanel(app, g.shapes[0].shape);
     for (const entry of (g.fills || [])) {
         const fill = display(entry.fill);
         if (fill.kind === 'circle') {
@@ -794,6 +799,8 @@ export function endGroupDrag(app) {
         if (g.pendingWorld) updateGroupDrag(app, g.pendingWorld);
         g.pendingWorld = null;
         if (getGroupDrag(app) !== g || !groupIsEditable(app, g)) return;
+        updateGroupPreview(app, { x: g.startWorld.x + pcbDelta(g.lastDx),
+            y: g.startWorld.y + pcbDelta(g.lastDy) }, false);
         const cmds = groupMoveCommands(app, g);
         if (!cmds.length) return;
         assertGroupTargets(app, g);
@@ -923,6 +930,9 @@ function finishGroupPreview(app, g, committed) {
         setBoardViewRefreshSuspended(app, g.previousSuspendBoardViewRefresh);
         if (g.padCrosshairStart) app.viewport?.hideCrosshair();
         if (g.preview) syncPcbSelection(app);
+        getPropertyEditor(app, 'pad')?.sync?.();
+        getPropertyEditor(app, 'via')?.sync?.();
+        if (g.shapes?.length) syncBoardShapePanel(app, g.shapes[0].shape);
     }
     if (!areDragOverlaysDeferred(app) && (g.comps?.length || g.vias?.length || g.tracks?.length)) {
         app.refreshClearanceHalos();

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { fakeElement, installFakeDom } from './helpers/fake-dom.mjs';
 import { ProjectDocument } from '../../src/core/ProjectDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
+import { AddBoardShapeCommand } from '../../src/core/pcb-shape-commands.js';
 import { pictureShape } from '../../src/shared/pcb/picture-raster.js';
 import { boardShapeBounds, boardShapeHitTest, boardShapeRemovalPathD } from '../../src/shared/pcb/board-shape-geometry.js';
 import { createBoardShapeSelectionAdapter, getBoardShapeRotationPreview, selectBoardShape } from '../../src/pcb/modules/board-shapes.js';
@@ -45,20 +46,21 @@ globalThis.requestAnimationFrame = () => 1;
 globalThis.cancelAnimationFrame = () => {};
 const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 
-function fixture(layer = 'top-copper', unrelatedCount = 1) {
+function fixture(layer = 'top-copper', unrelatedCount = 1, widthMm = 8) {
     const project = new ProjectDocument(), model = project.pcbDocument;
     const center = { x: Math.PI, y: -Math.E };
     const shape = pictureShape({ width: 4, height: 2, rectangles: [{ x: 0, y: 0, width: 4, height: 2 }] },
-        { widthMm: 8, layer, center });
+        { widthMm, layer, center });
     shape.id = 'image';
     shape.points = rotatedImagePoints(shape.points, center, 37.123456789);
-    const rotation = ((-Math.atan2(shape.points[1].y - shape.points[0].y,
-        shape.points[1].x - shape.points[0].x) * 180 / Math.PI) % 360 + 360) % 360;
+    new AddBoardShapeCommand(model, shape).execute();
+    Object.assign(center, { x: shape.rectangleFrame.x, y: shape.rectangleFrame.y });
+    const rotation = shape.rectangleFrame.rotation;
     const unrelated = Array.from({ length: unrelatedCount }, (_, index) => ({
         id: `other-${index}`, kind: 'circle', layer: 'top-silk', x: 20 + index, y: 20,
         radius: 1, lineWidth: 0.2, filled: false,
     }));
-    model.boardShapes.push(shape, ...unrelated);
+    model.boardShapes.push(...unrelated);
     const groups = new Map([layer, 'top-silk'].map(id => [id, new Element('g')]));
     let fills = 0, clearances = 0;
     const app = { ...pcbEditorStubs(),
@@ -88,6 +90,16 @@ function fixture(layer = 'top-copper', unrelatedCount = 1) {
     };
     return { app, project, model, shape, unrelated, adapter, center, start, pointFor, groups,
         fills: () => fills, clearances: () => clearances };
+}
+
+{
+    const f = fixture('top-silk', 1, 0.4);
+    f.adapter.beginAnchorDrag('rotate', f.start);
+    f.adapter.updateAnchorDrag(f.pointFor(90));
+    f.adapter.endAnchorDrag(false);
+    assert.equal(Number(input.value), f.shape.rectangleFrame.rotation,
+        'Cancel displays the authoritative frame angle rather than rounded corner geometry');
+    cancelPictureCopperRefresh(f.app);
 }
 
 let cases = 0;

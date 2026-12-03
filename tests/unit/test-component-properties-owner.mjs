@@ -58,6 +58,7 @@ function fixture() {
         isSelected: (kind, id) => selected && id === 'part',
         openPanel: panel => available ? propertyHost.openPropertyPanel(panel) : false,
         refreshPanel: panel => propertyHost.refreshPropertyPanel(panel),
+        deleteActions: () => [],
         layerLabel: layer => layer,
         rotate: (id, before, after) => {
             actions.push(['rotate', id, before, after]);
@@ -202,19 +203,19 @@ function fixture() {
     rotation.value = '401.6';
     rotation.fire('change');
     assert.deepEqual(f.actions.splice(0), [
-        ['previewRotation', 'part', 42],
-        ['rotationPreview', 'part', 37.123456789, 42],
+        ['previewRotation', 'part', 41.6],
+        ['rotationPreview', 'part', 37.123456789, 41.6],
     ]);
-    assert.equal(rotation.value, '42');
+    assert.equal(rotation.value, '41.6');
     assert.equal(f.items.querySelector('#pcbPropCompRot'), rotation, 'Synchronization retains the focused input');
     rotation.value = '';
     rotation.fire('change');
-    assert.equal(rotation.value, '42');
+    assert.equal(rotation.value, '41.6');
     assert.deepEqual(f.actions, [], 'Invalid rotation restores the field without a command');
     f.buttons.get('pcbPropRotateLeft').fire('click');
-    assert.deepEqual(f.actions.pop(), ['rotate', 'part', 42, 312]);
+    assert.deepEqual(f.actions.pop(), ['rotate', 'part', 41.6, 311.6]);
     f.buttons.get('pcbPropRotateRight').fire('click');
-    assert.deepEqual(f.actions.pop(), ['rotate', 'part', 312, 42]);
+    assert.deepEqual(f.actions.pop(), ['rotate', 'part', 311.6, 41.6]);
     const side = f.items.querySelector('#pcbPropCompSide');
     side.value = 'invalid';
     side.fire('change');

@@ -139,7 +139,8 @@ across passes after exact posed-outline, position, radius, drill and slot
 comparisons. The app-owned weak cache retains only the latest completed pass,
 rejects reuse across document identities and drops absent terminals. Net and
 layer membership are rebuilt separately; matching terminal IDs alone never
-establish geometry validity.
+establish geometry validity. Prospective boards from `copperBoardWith` seed their
+contact pass from the source editor, retaining the same exact-input checks.
 Validated worker regions and internally owned terminal regions additionally
 retain weakly cached spatial ordering for their immutable triangle contacts.
 Prepared cross-sweeps merge these orders without repeatedly boxing or sorting
@@ -150,6 +151,13 @@ Region/region checks conservatively filter ordered triangles against the other
 contact's bounds before sweeping. Fully contained orders bypass filtering;
 candidate arrays contain the records being swept, and no persistent candidate cache or
 additional worker payload is introduced.
+Immutable regions also cache contour-boundary orders. A region or single stroked
+segment wholly inside a hole is proven disconnected before triangle comparison
+when no boundary contact is possible. Overlapping edge bounds use the existing
+exact segment contact test, including stroke width and contact tolerance.
+Boundary contacts and outlying bores retain the exact triangle narrow phase.
+This avoids expensive pad/pour triangle scans across existing clearance holes
+without changing layer, Net or contact decisions.
 
 Each DRC distance checker owns one immutable physical snapshot. It caches hole
 bounds to reject unrelated contours and prepared boundary-edge ordering to avoid

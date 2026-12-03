@@ -181,13 +181,26 @@ for (const source of ['keyboard', 'ribbon']) {
 for (const saveAs of [false, true]) {
     const f = fixture();
     const failure = new Error('Fixture save failed');
+    const alerts = [];
+    f.app.alert = (message, options) => alerts.push({ message, options });
     f.app.project = { save: async () => { throw failure; }, saveAs: async () => { throw failure; } };
-    await assert.rejects(f.buttons[saveAs ? 'RibbonSaveAs' : 'RibbonSave'].click(), error => error === failure);
-    assert.deepEqual(f.events, [], 'Unexpected save failure propagates without a Saved toast');
+    const result = await f.buttons[saveAs ? 'RibbonSaveAs' : 'RibbonSave'].click();
+    assert.equal(result.success, false);
+    assert.deepEqual(alerts, [{ message: 'Failed to save: Fixture save failed', options: { title: 'Save Failed' } }]);
+    assert.deepEqual(f.events, [], 'Unexpected save failure opens a dialog without a Saved toast');
+    f.app.project = { save: async () => { throw new DOMException('Cancelled', 'AbortError'); },
+        saveAs: async () => { throw new DOMException('Cancelled', 'AbortError'); } };
+    const cancelled = await savePcbProject(f.app, saveAs);
+    assert.equal(cancelled.cancelled, true);
+    assert.equal(alerts.length, 1, 'Cancellation does not open an error dialog');
+    assert.deepEqual(f.events, []);
 }
 {
     const f = fixture();
-    await assert.rejects(savePcbProject(f.app), /without its project/);
+    const alerts = [];
+    f.app.alert = message => alerts.push(message);
+    assert.equal((await savePcbProject(f.app)).success, false);
+    assert.match(alerts[0], /without its project/);
     let called = 0;
     f.app.project = { async save() { called++; return { success: true }; } };
     await f.buttons.RibbonSave.click();

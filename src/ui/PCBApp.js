@@ -25,7 +25,7 @@ import { cancelPcbPosePreviews, disposePcbPropertyEditors, hasPcbEditInProgress 
 import { handlePcbKeyDown } from '../pcb/modules/keyboard.js';
 import { showSaveToast } from '../pcb/modules/save-toast.js';
 import { cancelPcbDrawingMode, syncPcbToolBlocks, updateCursorForTool } from '../pcb/modules/tool-lifecycle.js';
-import { pcbToolLayer, pcbToolTip } from '../pcb/modules/pcb-tools.js';
+import { pcbToolTip } from '../pcb/modules/pcb-tools.js';
 import { renderPanelPreview } from '../pcb/modules/panelization-ui.js';
 import { openBoard3DViewer } from '../pcb/modules/board3d.js';
 import { savePcbPdf, printPcb } from '../pcb/modules/pcb-export.js';
@@ -58,7 +58,7 @@ import { Via } from '../shapes/via.js';
 import { Pad } from '../shapes/pad.js';
 import '../pcb/modules/pad-selection.js';
 import { updateCopperCuts } from '../pcb/modules/copper-cuts.js';
-import { initDebugTooltip } from '../pcb/modules/debug-tooltip.js';
+import { cancelHoverUpdate } from '../pcb/modules/pcb-hover.js';
 import { bindPcbMouseEvents } from '../pcb/modules/mouse.js';
 import '../pcb/modules/layer-changes.js';
 import { ModifyFillCommand } from '../pcb/modules/copper-fill-commands.js';
@@ -116,6 +116,21 @@ onRefreshSuspended('fill', /** @param {unknown} app */ (app) => {
 function showFootprintCrosshair(app, pl) {
     if (!pl || !app.viewport?.setCrosshair) return;
     app.viewport.setCrosshair({ x: pl.x, y: pl.y });
+}
+
+/** @param {PcbEditor} app @param {string} text @param {boolean} [isTip] */
+function showPcbStatusMessage(app, text, isTip = false) {
+    const host = app.status.messageStatus;
+    if (!host) return;
+    if (app._statusTimeout != null) clearTimeout(app._statusTimeout);
+    app._statusTimeout = null;
+    host.textContent = text;
+    if (text && !isTip) {
+        app._statusTimeout = setTimeout(() => {
+            if (host.textContent === text) host.textContent = '';
+            app._statusTimeout = null;
+        }, 15000);
+    }
 }
 
 /**
@@ -191,10 +206,12 @@ export default class PCBApp {
             gridSnap: document.getElementById('pcbGridSnap'),
             viewportInfo: document.getElementById('pcbViewportInfo'),
             zoomPercent: document.getElementById('pcbZoomPercent'),
-            tipStatus: document.getElementById('pcbStatusTip'),
-            modeStatus: document.getElementById('pcbModeStatus'),
+            messageStatus: document.getElementById('pcbStatusMessage'),
             docTitle: document.getElementById('pcbDocTitle')
         };
+        this._statusTip = '';
+        /** @type {ReturnType<typeof setTimeout>|null} */
+        this._statusTimeout = null;
 
         this._initialized = false;
         setEditorActive(this, false);
@@ -274,7 +291,6 @@ export default class PCBApp {
         if (this._initialized) return;
 
         bindPcbControls(this);
-        initDebugTooltip(this);
         this._bindThemeToggle();
         loadAndApplyTheme();
         this.refreshPcbRibbon?.();
@@ -341,6 +357,8 @@ export default class PCBApp {
     }
 
     deactivate() {
+        cancelHoverUpdate(this);
+        hideNetTooltip(this);
         this.cancelAutoRoute?.();
         setInlineTextInputActive(activeTextInlineEdit(this)?.input, false);
         cancelPcbPosePreviews(this);
@@ -352,6 +370,10 @@ export default class PCBApp {
     }
 
     dispose() {
+        if (this._statusTimeout != null) clearTimeout(this._statusTimeout);
+        this._statusTimeout = null;
+        cancelHoverUpdate(this);
+        hideNetTooltip(this);
         disposeAutorouter(this);
         disposeFillRefresh(this, { terminal: true });
         disposeDrc(this);
@@ -360,17 +382,14 @@ export default class PCBApp {
     setPcbStatus() {
         // The tool's layer may have changed: its ribbon button shows whether that layer is blocked.
         syncPcbToolBlocks(this);
-        if (!this.status.modeStatus) return;
-        const rawTool = this.currentTool || 'select';
-        const toolLabel = rawTool.replace(/-/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
-        const layer = pcbToolLayer(this, rawTool);
-        const layerLabel = layer ? pcbLayerName(layer) : 'Top Copper';
-        if (this.status.tipStatus) {
-            const tip = pcbToolTip(this, rawTool);
-            this.status.tipStatus.hidden = !tip;
-            this.status.tipStatus.textContent = tip;
+        const tip = pcbToolTip(this);
+        if (tip !== this._statusTip) {
+            const previousTip = this._statusTip;
+            this._statusTip = tip;
+            if (tip || this.status.messageStatus?.textContent === previousTip) {
+                showPcbStatusMessage(this, tip, true);
+            }
         }
-        this.status.modeStatus.textContent = `${toolLabel} | ${layerLabel}`;
         this.syncClipboardButtons?.();
         this.syncPcbHistoryButtons?.();
     }
@@ -517,7 +536,7 @@ export default class PCBApp {
         return serializeGridSettings(this.viewport);
     }
 
-    /** @param {'new'|'open'|'import'} reason */
+    /** @param {'new'|'open'|'import'|'close'} reason */
     onDocumentReplaced(reason) {
         this.setActiveRibbonTab?.('pcb-home');
         if (reason === 'new' && isEditorActive(this) && !boardOutlineDrawn(this)) {
@@ -853,9 +872,7 @@ export default class PCBApp {
      * @param {string} text
      */
     setStatus(text) {
-        if (this.status.modeStatus) {
-            this.status.modeStatus.textContent = text;
-        }
+        showPcbStatusMessage(this, text);
     }
 
     // ── Selection & Drag ──────────────────────────────────────────

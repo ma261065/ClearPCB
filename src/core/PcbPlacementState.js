@@ -1,6 +1,8 @@
 import { REF_DEFAULT_SIZE, REF_DEFAULT_STROKE } from '../shared/pcb/reference-text.js';
 import { createPcbFootprint } from './pcb-footprint.js';
 import { applyPlacementSide, updatePlacementPadPositions } from './pcb-placement-geometry.js';
+import { pcbCoordinate } from '../shared/pcb/position.js';
+import { pcbAngle } from '../shared/pcb/angle.js';
 
 /**
  * @typedef {{x:number, y:number, rotation:number, locked:boolean, mirror:boolean,
@@ -17,6 +19,7 @@ const round4 = value => Number.isFinite(value) ? Math.round(value * 10000) / 100
 
 /** @param {Partial<PlacementOverride> & {x:number, y:number}} placement */
 export function capturePlacementOverride(placement) {
+    const refRot = (placement.refRot || 0) % 360;
     return {
         x: placement.x,
         y: placement.y,
@@ -27,9 +30,9 @@ export function capturePlacementOverride(placement) {
         refVisible: placement.refVisible !== false,
         refDx: placement.refDx || 0,
         refDy: placement.refDy || 0,
-        refRot: ((placement.refRot || 0) % 360 + 360) % 360,
-        refSize: placement.refSize || REF_DEFAULT_SIZE,
-        refStrokeWidth: placement.refStrokeWidth || REF_DEFAULT_STROKE,
+        refRot: refRot < 0 ? refRot + 360 : refRot,
+        refSize: placement.refSize ?? REF_DEFAULT_SIZE,
+        refStrokeWidth: placement.refStrokeWidth ?? REF_DEFAULT_STROKE,
     };
 }
 
@@ -46,9 +49,24 @@ export class PcbPlacementState {
      * Remember committed placement data without retaining SVG, pads or caches.
      * @param {string} id
      * @param {Partial<PlacementOverride> & {x:number, y:number}} placement
+     * @param {{preserveReferenceDimensions?: boolean}} [options]
      */
-    record(id, placement) {
+    record(id, placement, { preserveReferenceDimensions = false } = {}) {
         const snapshot = capturePlacementOverride(placement);
+        const previous = this.overrides.get(id);
+        snapshot.x = pcbCoordinate(snapshot.x);
+        snapshot.y = pcbCoordinate(snapshot.y);
+        snapshot.refDx = pcbCoordinate(snapshot.refDx);
+        snapshot.refDy = pcbCoordinate(snapshot.refDy);
+        snapshot.rotation = pcbAngle(snapshot.rotation);
+        snapshot.refRot = pcbAngle(snapshot.refRot);
+        for (const key of /** @type {const} */ (['refSize', 'refStrokeWidth'])) {
+            const value = snapshot[key];
+            if (!Number.isFinite(value) || value <= 0 || pcbCoordinate(value) <= 0) {
+                throw new Error(`PCB ${key} must be a positive finite value after rounding.`);
+            }
+            if (!preserveReferenceDimensions && (!previous || previous[key] !== value)) snapshot[key] = pcbCoordinate(value);
+        }
         this.overrides.set(id, snapshot);
         return snapshot;
     }
@@ -121,9 +139,12 @@ export class PcbPlacementState {
      * @param {Record<string, Partial<PlacementOverride>>|null|undefined} placements
      */
     load(placements) {
-        this.overrides.clear();
-        this.autoSlots.clear();
-        if (!placements || typeof placements !== 'object') return;
+        const staged = new PcbPlacementState();
+        if (!placements || typeof placements !== 'object') {
+            this.overrides.clear();
+            this.autoSlots.clear();
+            return;
+        }
         for (const [id, placement] of Object.entries(placements)) {
             if (!placement) continue;
             const loaded = /** @type {Partial<PlacementOverride> & {x:number,y:number}} */ ({ ...placement, x: 0, y: 0 });
@@ -133,10 +154,13 @@ export class PcbPlacementState {
             loaded.refDx = Number(placement.refDx) || 0;
             loaded.refDy = Number(placement.refDy) || 0;
             loaded.refRot = Number(placement.refRot) || 0;
-            loaded.refSize = Number(placement.refSize) || 0;
-            loaded.refStrokeWidth = Number(placement.refStrokeWidth) || 0;
-            this.record(id, loaded);
+            if (placement.refSize !== undefined) loaded.refSize = Number(placement.refSize);
+            if (placement.refStrokeWidth !== undefined) loaded.refStrokeWidth = Number(placement.refStrokeWidth);
+            staged.record(id, loaded);
         }
+        this.overrides.clear();
+        this.autoSlots.clear();
+        for (const [id, snapshot] of staged.overrides) this.overrides.set(id, snapshot);
     }
 
     /** @returns {Record<string, Partial<PlacementOverride>>} */
@@ -144,20 +168,25 @@ export class PcbPlacementState {
         /** @type {Record<string, Partial<PlacementOverride>>} */
         const placements = {};
         for (const [id, p] of this.autoSlots) {
-            placements[id] = { x: round4(p.x), y: round4(p.y), rotation: 0 };
+            placements[id] = { x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)), rotation: 0 };
         }
         for (const [id, p] of this.overrides) {
             /** @type {Partial<PlacementOverride>} */
-            const saved = { x: round4(p.x), y: round4(p.y), rotation: round4(p.rotation || 0) };
+            const saved = { x: Number(p.x.toFixed(3)), y: Number(p.y.toFixed(3)), rotation: pcbAngle(p.rotation || 0) };
             if (p.locked) saved.locked = true;
             if (p.mirror) saved.mirror = true;
             if (p.side === 'bottom') saved.side = 'bottom';
             if (p.refVisible === false) saved.refVisible = false;
             if (p.refDx) saved.refDx = round4(p.refDx);
             if (p.refDy) saved.refDy = round4(p.refDy);
-            if (p.refRot) saved.refRot = round4(p.refRot);
-            if (p.refSize && p.refSize !== REF_DEFAULT_SIZE) saved.refSize = round4(p.refSize);
-            if (p.refStrokeWidth && p.refStrokeWidth !== REF_DEFAULT_STROKE) saved.refStrokeWidth = round4(p.refStrokeWidth);
+            if (p.refRot) saved.refRot = pcbAngle(p.refRot);
+            const refSize = pcbCoordinate(p.refSize);
+            const refStrokeWidth = pcbCoordinate(p.refStrokeWidth);
+            if (!Number.isFinite(refSize) || refSize <= 0 || !Number.isFinite(refStrokeWidth) || refStrokeWidth <= 0) {
+                throw new Error('PCB reference text dimensions must be positive finite values after rounding.');
+            }
+            if (refSize !== REF_DEFAULT_SIZE) saved.refSize = refSize;
+            if (refStrokeWidth !== REF_DEFAULT_STROKE) saved.refStrokeWidth = refStrokeWidth;
             placements[id] = saved;
         }
         return placements;

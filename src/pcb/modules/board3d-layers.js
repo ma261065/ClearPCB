@@ -20,6 +20,7 @@ import { FILLED_CIRCLE_SEGMENTS, COLOR_RAW_BOARD, COLOR_SOLDERMASK, COLOR_PAD, C
 import { triangulateWithHoles, circleRing, unionBoreRings, polygonWallMesh, polygonWallSegmentsMesh, pointToSegmentDistance } from './board3d-board.js';
 import { flatPadMesh, throughHolePadMesh, discMesh, ribbonMesh, flatRingMesh, tubeMesh } from './board3d-parts.js';
 import { emptyMesh, appendMesh } from './board3d-mesh-ops.js';
+import { standalonePadWidth } from '../../shapes/pad-geometry.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('./pcb-editor-api.js').PcbBoard} PcbBoard */
 /** @typedef {{x:number,y:number}} Point */
@@ -557,9 +558,8 @@ export function buildPlatedShapeHoleMesh(drilledHoles) {
  * @param {number} [expansion]
  */
 function standalonePadFlash(pad, expansion = 0) {
-    const ratio = ['stadium', 'rectangle', 'oval'].includes(pad.shape) ? pad.ratio || 2 : 1;
     return {
-        x: pad.x, y: pad.y, w: pad.size * ratio + expansion * 2, h: pad.size + expansion * 2,
+        x: pad.x, y: pad.y, w: standalonePadWidth(pad) + expansion * 2, h: pad.size + expansion * 2,
         shape: pad.shape === 'round' ? 'circle'
             : pad.shape === 'oval' ? 'ellipse'
                 : pad.shape === 'stadium' ? 'oval' : 'rect',

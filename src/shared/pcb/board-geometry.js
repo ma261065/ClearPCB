@@ -14,17 +14,18 @@
 export { resolveTrackEdgePaths, resolveTrackSegments } from '../../shapes/track-geometry.js';
 export { padFlashOutline } from '../../shapes/pad-geometry.js';
 export { CORNER_CHORD_TOLERANCE, roundedPathCorners, sampleRoundedCorner } from '../../shapes/rounded-path.js';
+import { pcbPosition } from './position.js';
 
 /** @typedef {import('../../core/geometry.js').Point} Point */
 /** @typedef {string} PadLayer */
 /** @typedef {string} BoardSide */
 /** @typedef {string} PadShape */
-/** @typedef {{dx?:number, dy?:number, width?:number, height?:number, shape?:PadShape, drill?:number, slotLength?:number, slotAngle?:number, layer?:PadLayer, side?:BoardSide, mask?:boolean, paste?:boolean}} PlacementOffset */
+/** @typedef {{dx?:number, dy?:number, padId?:string|number, number?:string|number, width?:number, height?:number, shape?:PadShape, drill?:number, slotLength?:number, slotAngle?:number, layer?:PadLayer, side?:BoardSide, mask?:boolean, paste?:boolean}} PlacementOffset */
 /** @typedef {{type:'line', layer:string, x1:number, y1:number, x2:number, y2:number, strokeWidth:number, filled?:boolean}} PlacementLine */
 /** @typedef {{type:'circle', layer:string, cx:number, cy:number, r:number, strokeWidth:number, filled?:boolean}} PlacementCircle */
 /** @typedef {{type:'path', layer:string, d:string, strokeWidth:number, filled?:boolean}} PlacementPath */
 /** @typedef {PlacementLine|PlacementCircle|PlacementPath} PlacementSilk */
-/** @typedef {{x?:number, y?:number, rotation?:number, mirror?:boolean, side?:BoardSide|string, padOffsets?:PlacementOffset[], pasteOffsets?:PlacementOffset[], silks?:PlacementSilk[]}} BoardPlacement */
+/** @typedef {{x?:number, y?:number, rotation?:number, mirror?:boolean, side?:BoardSide|string, padOffsets?:PlacementOffset[], pasteOffsets?:PlacementOffset[], pads?:Map<string|number, Point>, silks?:PlacementSilk[]}} BoardPlacement */
 /** @typedef {Map<unknown, BoardPlacement>|Iterable<[unknown, BoardPlacement]>} BoardPlacements */
 /** @typedef {{rad:number, mx:number, cos:number, sin:number, xf:(lx:number, ly:number)=>Point}} PlacementPose */
 /** @typedef {{x:number, y:number, dia:number, plated:boolean, slot:null|{x2:number, y2:number}}} DrillDescriptor */
@@ -86,6 +87,11 @@ export function placementPose(pl) {
     };
 }
 
+/** @param {PlacementPose} pose @param {number} x @param {number} y */
+export function placementPadPosition(pose, x, y) {
+    return pcbPosition(pose.xf(x, y));
+}
+
 /**
  * Whether a placement angle swaps a pad's width/height. Placement rotation is
  * constrained to 90° steps, so an odd multiple of 90° turns a rectangular or
@@ -129,22 +135,28 @@ export function resolvePlacementDrills(placements) {
             const dia = off.drill || 0;
             if (dia <= 0) continue;
             const caps = _slotCaps(pose, off, dia);
+            const exact = pose.xf(/** @type {number} */ (off.dx), /** @type {number} */ (off.dy));
+            const centre = placementPadPosition(pose, /** @type {number} */ (off.dx), /** @type {number} */ (off.dy));
             if (caps) {
-                out.push({ x: caps.a.x, y: caps.a.y, dia, plated: true, slot: { x2: caps.b.x, y2: caps.b.y } });
+                const dx = centre.x - exact.x, dy = centre.y - exact.y;
+                out.push({ x: caps.a.x + dx, y: caps.a.y + dy, dia, plated: true,
+                    slot: { x2: caps.b.x + dx, y2: caps.b.y + dy } });
             } else {
-                const p = pose.xf(/** @type {number} */ (off.dx), /** @type {number} */ (off.dy));
-                out.push({ x: p.x, y: p.y, dia, plated: true, slot: null });
+                out.push({ x: centre.x, y: centre.y, dia, plated: true, slot: null });
             }
         }
         for (const s of (pl.silks || [])) {
             if (s.layer !== 'hole') continue;
             if (s.type === 'circle' && s.r > 0) {
-                const p = pose.xf(s.cx, s.cy);
+                const p = placementPadPosition(pose, s.cx, s.cy);
                 out.push({ x: p.x, y: p.y, dia: 2 * s.r, plated: false, slot: null });
             } else if (s.type === 'line' && s.strokeWidth > 0) {
                 const a = pose.xf(s.x1, s.y1), b = pose.xf(s.x2, s.y2);
-                out.push({ x: a.x, y: a.y, dia: s.strokeWidth, plated: false,
-                    slot: { x2: b.x, y2: b.y } });
+                const exact = pose.xf((s.x1 + s.x2) / 2, (s.y1 + s.y2) / 2);
+                const centre = pcbPosition(exact);
+                const dx = centre.x - exact.x, dy = centre.y - exact.y;
+                out.push({ x: a.x + dx, y: a.y + dy, dia: s.strokeWidth, plated: false,
+                    slot: { x2: b.x + dx, y2: b.y + dy } });
             }
         }
     }
@@ -227,7 +239,9 @@ export function resolvePadFlashes(placements, opts = {}) {
             const w = (off.width || 1.2) + 2 * expansion;
             const h = (off.height || 1.2) + 2 * expansion;
             if (w <= 0 || h <= 0) continue;
-            const p = pose.xf(/** @type {number} */ (off.dx), /** @type {number} */ (off.dy));
+            const exact = pose.xf(/** @type {number} */ (off.dx), /** @type {number} */ (off.dy));
+            const p = pcbPosition(exact);
+            const dx = p.x - exact.x, dy = p.y - exact.y;
             const drill = off.drill || 0;
             const caps = isThru ? _slotCaps(pose, off, drill) : null;
             out.push({
@@ -238,7 +252,8 @@ export function resolvePadFlashes(placements, opts = {}) {
                 paste: off.paste !== false,
                 mask: off.mask !== false,
                 drill,
-                slot: caps ? { x1: caps.a.x, y1: caps.a.y, x2: caps.b.x, y2: caps.b.y } : null,
+                slot: caps ? { x1: caps.a.x + dx, y1: caps.a.y + dy,
+                    x2: caps.b.x + dx, y2: caps.b.y + dy } : null,
             });
         }
     }

@@ -1,4 +1,6 @@
 import { editTargets } from './edit-guard.js';
+import { applyRoundedShapeDimensions, commitFillState, committedShapeGeometry, convertRotatedRectangleToPolygon, normalizeFillPositions, roundedShapeDimensions, roundedShapeGeometry } from './pcb-shape-positions.js';
+import { pcbPosition } from '../shared/pcb/position.js';
 /** @typedef {import('./PcbDocument.js').PcbDocument} PcbDocument */
 /** @typedef {import('../shapes/copper-fill.js').CopperFill} CopperFill */
 /** @typedef {ReturnType<CopperFill['captureState']>} FillState */
@@ -11,6 +13,9 @@ export class AddFillCommand {
     constructor(document, fill) { this.document = document; this.fill = fill; }
     lockTargets() { return []; }
     execute() {
+        applyRoundedShapeDimensions(this.fill);
+        if (this.fill.kind === 'rect') convertRotatedRectangleToPolygon(this.fill);
+        normalizeFillPositions(this.fill);
         const shapes = fillShapeList(this.document);
         if (!shapes.includes(this.fill)) shapes.push(this.fill);
     }
@@ -41,10 +46,19 @@ export class ModifyFillCommand {
     constructor(fill, before, after) {
         this.fill = fill;
         this.before = structuredClone(before);
-        this.after = structuredClone(after);
+        this.after = roundedShapeDimensions(structuredClone(after));
+        if (before.kind !== after.kind || JSON.stringify(before.outline) !== JSON.stringify(after.outline)) {
+            const geometry = before.kind === after.kind
+                ? committedShapeGeometry(after.kind, { points: before.outline, frame: before.frame },
+                    { points: after.outline, frame: after.frame })
+                : roundedShapeGeometry(after.kind, { points: after.outline });
+            this.after.outline = geometry.points || [];
+            this.after.frame = geometry.frame;
+        }
+        if (before.x !== after.x || before.y !== after.y) Object.assign(this.after, pcbPosition(this.after));
     }
     /** @param {FillState} state */
-    _apply(state) { this.fill.applyState(state); }
+    _apply(state) { commitFillState(this.fill, state); }
     lockTargets() { return editTargets('fill', this.fill, this.before, this.after); }
     execute() { this._apply(this.after); }
     undo() { this._apply(this.before); }

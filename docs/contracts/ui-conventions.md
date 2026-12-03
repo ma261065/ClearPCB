@@ -4,6 +4,13 @@ Both editors' status bars align labels, monospace values, hints and filenames
 on a shared text baseline rather than vertically centering their different font
 boxes. The status bar retains its 24 px height.
 
+The PCB status bar shows contextual tips, explicit messages and progress, not
+a tool/layer summary. Tips and explicit messages share one status area: a new tip
+or message replaces the previous feedback. Repeated refreshes of an unchanged
+tip do not overwrite newer messages. Explicit messages expire after 15 seconds
+unless replaced; contextual tips remain while applicable. Filenames are not
+truncated to make room for a separate export message.
+
 Placing a NetLabel directly on a schematic pin names that pin's PCB net without
 requiring a wire. If the pin already has a wire, the label names the connected
 wire net too. Same-named labels join their pins, and the label spelling is
@@ -60,15 +67,24 @@ When only components are selected, both editors show:
 “Tip: SPACE to rotate, X for horizontal flip, Y for vertical flip”.
 The hint clears or changes when selection changes to other object types.
 
-Object actions offered by a context menu must also be available in Properties
-for the same object or focused node/segment, with the same eligibility and lock
-restrictions. The two surfaces reuse action builders and command handlers.
+Object actions offered by a context menu are also available in Properties for
+the same object or focused node/segment, with the same eligibility and lock
+restrictions, except for whole-object Delete in a focused-node menu.
+The two surfaces reuse action builders and command handlers.
 This includes splitting nodes/junctions, disconnecting wire pins, converting
 segments, deleting a part or the whole object, detaching text and viewing a
 component's 3D model. Properties conversions commit the new segment geometry
 without picking up its bulge handle; context-menu conversions retain their
 existing floating-handle interaction. Split actions retain their drag workflow
 from either surface.
+
+Object context menus end with `Delete <object>`, including when the pointer is
+on a node or segment. The entry is disabled for locked objects; the PCB board
+outline has no whole-object Delete entry. PCB components and their references remain owned
+by the schematic, so their Delete entries explain that restriction. Properties
+uses the bin icon and `Delete` for whole-object actions, while focused node and
+segment actions retain their distinct labels. A direct pin junction is a
+derived connection, not a removable wire, so its Delete entry is disabled.
 
 In the schematic, one blank-canvas click clears the selected shape even after
 refining its node or segment. Suppression of a refinement's native click is
@@ -118,6 +134,13 @@ components separate.
 A NetLabel attached directly to a component pin shows the same green dot at the
 pin. It is likewise presentation-only and follows the label's derived geometric
 connection.
+
+PCB track net tooltips show the angle of the nearest visible segment before
+the net name, for example `45° - Net0001` or `-45° - Net0001`. Angles are counterclockwise from
+horizontal in board coordinates, normalized to −90–90° independently of drawing
+direction: rising diagonals show 45°, falling diagonals −45°, and verticals 90°.
+Angles are rounded to one decimal place when needed. Curved tracks use the
+local rendered centreline segment. Other copper tooltips retain just the net name.
 
 The flat 2D board viewer pans and zooms a cached transparent board image, leaving
 its background fixed. Dragging with either the left or right mouse button pans
@@ -174,14 +197,16 @@ share: grids, units, the light palette, ribbon height, and the order and labels
 of Properties controls.
 
 Both editors use fixed grid dropdowns. The metric list starts with 0.1, 0.25,
-0.5 and 1 mm, followed by a nonselectable separator bar, then 0.0254, 0.127,
+0.5 and 1 mm, followed by a nonselectable separator bar, then 0.127,
 0.254, 0.635, 1.27 and 2.54 mm. There are no group headings; inch-derived
 sizes show their inch and mil values in parentheses, for example `0.127 mm (0.005" / 5 mil)`.
-The inch list is 0.001, 0.005, 0.01, 0.025, 0.05 and 0.1 inch.
+The inch list is 0.005, 0.01, 0.025, 0.05 and 0.1 inch.
 All inch presets therefore survive a switch to metric and back exactly.
 Per the chosen fixed-list policy, a non-preset saved grid selects the nearest
 preset when restored into an editor, even before controls exist; no custom option
-is added. Unit changes also select the nearest available preset, so metric-only
+is added. This includes the removed 0.0254 mm (1 mil) preset, which restores as
+0.1 mm in metric mode or 0.127 mm (5 mil) in inch mode.
+Unit changes also select the nearest available preset, so metric-only
 sizes can still change when switching to inches. Saving from the editor records
 the selected preset. Refreshing an already matching preset does not redraw the grid.
 
@@ -299,6 +324,9 @@ value, plus Mixed and disabled state, limits and options. Its edit hooks are
 buttons such as Transform. `renderPropertyFields` and `renderPropertyActions` are
 the only code that builds the controls.
 
+With no selection and no drawing-tool defaults to edit, both editors show
+`Click an object to see its properties` using the shared muted-grey placeholder.
+
 Each editor has a small host that decides where a description appears. The PCB
 host is `openPropertyPanel` / `refreshPropertyPanel` in `PCBApp`; the schematic
 host is `schematic/modules/property-host.js`. A new look for the panels (for
@@ -319,7 +347,7 @@ The renderer owns the edit protocol, the same in every panel:
   `cancel` and is consumed only when something was undone. Holding a spinner (the
   pointer or an Arrow key) brackets the run with `hold.begin` and `hold.end`. Values
   show two decimals, including when updated in place, unless the field keeps its own
-  digits (`numberFormat` rotation, integer or precise, or its own `format`). Text the
+  digits (`numberFormat` rotation, integer, precise or position, or its own `format`). Text the
   renderer showed is not an edit, so leaving or "changing" an untouched field never
   rounds the model to the displayed digits.
 - **Select, checkbox, text and net fields** commit on `change`. A net field's menu
@@ -379,17 +407,39 @@ pad's copper sides) and Net. Tracks label their width "Width (mm)" because a
 track's line is its width; field text is named for its field (Reference,
 Value, Label).
 
+In both editors, the Properties group title for a multi-selection shows the
+object type or `Mixed`, followed by the count, such as `Pad (2 selected)` or
+`Mixed (2 selected)`. Single-selection titles are unchanged.
+The schematic Properties fields do not repeat the selection count.
+
 PCB X (mm) / Y (mm) fields use the status bar's convention: Y grows upward on
 screen, the inverse of the stored board Y. Components show their origin;
+track nodes show their vertex position;
 board shapes, images and the board outline show the centre of their geometric
 bounds (the combined bounds for a multi-selection, a circle's exact centre).
 Editable location spinners step by the PCB grid and preview the move live, like
 a canvas drag. Directly typed coordinates may fall between grid steps; the grid
 increment constrains the spinner and Arrow keys, not number-field validity.
+PCB component, pad, via, track-node, board-shape, image and outline X/Y positions display
+exactly three decimal places, padded with zeros. They follow drag previews live.
+Clicking a position field preserves its formatted display without replacing an
+in-progress typed edit.
+Track-node position edits preview the connected segments without changing the
+saved graph until committed, and support cancellation and undo/redo. Moving a
+pad-connected node away disconnects its pad link, just like dragging it.
+PCB board-shape and track-arc Bulge spinners follow their dragged bulge handles
+live; cancellation and undo/redo restore the displayed value without extra edits.
+Committed PCB positions use 0.001 mm precision in the model and saved projects.
+Drag previews may use temporary extra precision; group movement rounds one shared
+delta so connected objects remain coincident. Rotated footprint pad centres are
+rounded to the same precision as track endpoints.
+Committed via diameters and drills use three-decimal millimetre precision.
 
 Pop-up menus (context menus and the lock icon's unlock menu) come from
 `shared/ui/context-menu.js` in both editors: opened at the pointer, one per id,
-closed by choosing an item, an outside press or Escape. Every Properties number
+closed by choosing an item, an outside press or Escape. PCB track/object menus
+also close on pan/zoom gestures and view-navigation shortcuts, but not on deferred
+viewport refreshes caused by Properties ribbon layout changes. Every Properties number
 field, in both editors, commits through `shared/ui/settled-input.js`, so a run of
 spinner clicks is one undo step and one pour/DRC refresh: the commit comes after a
 quiet period, or at once on Enter or when the field loses focus. Fields with a live

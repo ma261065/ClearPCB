@@ -20,6 +20,7 @@
  *   Move the snapped-cursor crosshair.
  * @property {(message: string, options?: object) => Promise<void>} alert
  * @property {(message: string, options?: object) => Promise<boolean>} confirm
+ * @property {(message: string) => Promise<'save'|'discard'|'cancel'>} confirmSaveChanges
  *   Modal dialogs; File actions use them on the UI host too.
  * @property {() => void} cancelDrawing
  * @property {() => void} cancelWireDrawing
@@ -46,7 +47,6 @@
  * @property {() => void} fitToContent
  * @property {(tabId: string) => void} setActiveRibbonTab
  *   Bring a ribbon tab to the front; a no-op before the ribbon is bound.
- * @property {(component: object, screenPos?: {x: number, y: number}, options?: object) => void} updateComponentCodeTooltip
  * @property {(shape: Shape, linkedWireLabelText?: string|null) => Shape} commandAddShape
  * @property {(shape: Shape, options?: object) => void} commandRemoveShape
  * @property {(shapesData: object[], linkedLabelData?: object[]) => void} commandDeleteShapes
@@ -63,11 +63,11 @@
 
 /** Service names, checked against SchematicApp by test-schematic-editor-api. */
 export const SCHEMATIC_EDITOR_SERVICES = Object.freeze([
-    'updatePropertiesPanel', 'showCrosshair', 'hideCrosshair', 'updateCrosshair', 'alert', 'confirm',
+    'updatePropertiesPanel', 'showCrosshair', 'hideCrosshair', 'updateCrosshair', 'alert', 'confirm', 'confirmSaveChanges',
     'cancelDrawing', 'cancelWireDrawing', 'cancelComponentPlacement', 'cancelPaste',
     'startTextEdit', 'endTextEdit', 'handleTextEditKey', 'updateTextEditOverlay', 'setTextEditCaretFromScreen',
     'setToolCursor', 'selectTool', 'updateToolOptions', 'updateShapePanelOptions', 'copySelection',
     'updateSelectableItems', 'updateShapeSelectionTip', 'removeBoxSelectElement', 'fitToContent',
-    'setActiveRibbonTab', 'updateComponentCodeTooltip', 'commandAddShape', 'commandRemoveShape', 'commandDeleteShapes',
+    'setActiveRibbonTab', 'commandAddShape', 'commandRemoveShape', 'commandDeleteShapes',
     'commandRestoreShapes',
 ]);

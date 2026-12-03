@@ -86,6 +86,68 @@ assert.equal(copperContactsTouch(lazyContact, resolveTrackContactGeometry({
 })), false, 'Unprepared synchronous regions still triangulate lazily and retain holes');
 
 {
+    const region = structuredClone(source);
+    installCopperRegionContact(region, prepareCopperRegionContact(region));
+    const pour = resolveTrackContactGeometry(copperRegionShape(region));
+    const cluster = { kind: 'via', viaRadius: 0.6, via: { x: 0, y: 0, drill: 0.3 } };
+    let terminal = resolveTerminalCopperContact(cluster);
+    const flatMap = Array.prototype.flatMap;
+    let triangulations = 0;
+    try {
+        Array.prototype.flatMap = function (...args) {
+            const region = terminal.shape.region;
+            if (this[0] === region.outer[0]
+                && this.length === region.outer.length + region.holes[0].length) triangulations++;
+            return flatMap.apply(this, args);
+        };
+        assert.equal(copperContactsTouch(pour, terminal.resolved), false);
+        assert.equal(copperContactsTouch(terminal.resolved, pour), false);
+        assert.equal(triangulations, 0, 'A terminal wholly separated inside a pour hole needs no triangle comparisons');
+        cluster.via.x = 7.5;
+        terminal = resolveTerminalCopperContact(cluster, terminal);
+        assert.equal(copperContactsTouch(pour, terminal.resolved), true,
+            'Moving the terminal across the hole rim retains exact contact detection');
+        assert.equal(triangulations, 1, 'Ambiguous boundary proximity falls back to the exact narrow phase');
+    } finally {
+        Array.prototype.flatMap = flatMap;
+    }
+}
+
+{
+    const source = { outer: ring(10, 32), holes: [[
+        { x: -3, y: 0 }, { x: 0, y: 3 }, { x: 3, y: 0 }, { x: 0, y: -3 },
+    ]] };
+    const region = structuredClone(source);
+    installCopperRegionContact(region, prepareCopperRegionContact(region));
+    const pour = resolveTrackContactGeometry(copperRegionShape(region));
+    const cold = resolveTrackContactGeometry(copperRegionShape(source));
+    const terminal = resolveTerminalCopperContact({ kind: 'via', viaRadius: 0.6,
+        via: { x: 0, y: 0, drill: 0.3 } });
+    const flatMap = Array.prototype.flatMap;
+    let triangulations = 0;
+    try {
+        Array.prototype.flatMap = function (...args) {
+            if (this[0] === terminal.shape.region.outer[0]) triangulations++;
+            return flatMap.apply(this, args);
+        };
+        assert.equal(copperContactsTouch(pour, terminal.resolved), false);
+        assert.equal(triangulations, 0,
+            'Overlapping diagonal boundary bounds do not require terminal triangulation when the exact edges are separated');
+    } finally { Array.prototype.flatMap = flatMap; }
+    const line = { kind: 'line', points: [{ x: -1, y: 0 }, { x: 1, y: 0 }], lineWidth: 0.4 };
+    const rimY = 2 - Math.SQRT2 * line.lineWidth / 2;
+    for (const y of [0, 1.6, rimY, rimY - Math.SQRT2 * 0.5e-7,
+        rimY + Math.SQRT2 * 0.5e-7, rimY + Math.SQRT2 * 2e-7, 2, 3]) {
+        line.points[0].y = line.points[1].y = y;
+        const probe = resolveTrackContactGeometry(line);
+        const expected = copperContactsTouch(cold, probe);
+        assert.equal(copperContactsTouch(pour, probe), expected);
+        assert.equal(copperContactsTouch(probe, pour), expected,
+            'Stroke width, diagonal clearances, boundary contacts and mutable line positions retain exact parity');
+    }
+}
+
+{
     const packet = structuredClone(prepared), region = packet.region;
     installCopperRegionContact(region, packet);
     const first = resolveTrackContactGeometry(copperRegionShape(region));

@@ -5,6 +5,7 @@ import { bumpWireLabelCounter, bumpNetNameCounter } from '../shapes/wire.js';
 import { validateEditableProject } from './project-format.js';
 import { compactProjectAliases } from './project-field-aliases.js';
 import { extractNetlist } from './netlist.js';
+import { connectedDirectPinNets } from './direct-pin-nets.js';
 
 /** @typedef {import('./ProjectDocument.js').ProjectData} ProjectData */
 /** @typedef {import('./ProjectDocument.js').ProjectSchematicData} ProjectSchematicData */
@@ -64,8 +65,8 @@ export function setComponentReference(component, reference) {
 }
 
 /** Serialize authored entities with detached preferences and deduplicated definitions. */
-/** @param {{shapes: SchematicDrawable[], components: Component[], settings?: object}} value @returns {ProjectData} */
-export function serializeSchematicDocument({ shapes, components, settings = {} }) {
+/** @param {{shapes: SchematicDrawable[], components: Component[], settings?: object, directPinNets?: import('./direct-pin-nets.js').DirectPinNet[]}} value @returns {ProjectData} */
+export function serializeSchematicDocument({ shapes, components, settings = {}, directPinNets = [] }) {
     const serializedComponents = components.map(component => component.toJSON());
     const serializedShapes = shapes.map(shape => shape.toJSON());
     /** @type {Map<string, ComponentDefinition>} */
@@ -98,7 +99,8 @@ export function serializeSchematicDocument({ shapes, components, settings = {} }
         }
     }
     /** @type {{settings: object, shapes: ReturnType<SchematicDrawable['toJSON']>[], components: ReturnType<Component['toJSON']>[], defs?: Record<string, ComponentDefinition>}} */
-    const schematic = { settings, shapes: serializedShapes, components: serializedComponents };
+    const schematic = { settings, shapes: serializedShapes, components: serializedComponents,
+        ...(directPinNets.length ? { directPinNets: structuredClone(directPinNets) } : {}) };
     if (defs.size) schematic.defs = Object.fromEntries(defs);
     return /** @type {ProjectData} */ (compactProjectAliases({
         version: '1.0', type: 'clearpcb-project', created: new Date().toISOString(), schematic,
@@ -115,6 +117,8 @@ export class SchematicDocument {
         this.shapes = [];
         /** @type {Component[]} */
         this.components = [];
+        /** @type {import('./direct-pin-nets.js').DirectPinNet[]} */
+        this.directPinNets = [];
         this.settings = {};
     }
 
@@ -154,6 +158,8 @@ export class SchematicDocument {
             return shape;
         });
         this.components = prepared.components;
+        this.directPinNets = structuredClone(prepared.data.schematic.directPinNets || []);
+        for (const entry of this.directPinNets) bumpNetNameCounter(entry.net);
         this.settings = structuredClone((/** @type {ProjectSchematicData} */ (prepared.data.schematic)).settings || {});
         for (const component of this.components) {
             updateComponentIdCounter(component.id);
@@ -187,13 +193,15 @@ export class SchematicDocument {
     clear() {
         this.shapes = [];
         this.components = [];
+        this.directPinNets = [];
         this.settings = {};
     }
 
     /** Current view preferences override the loaded fallback for this snapshot only. */
     /** @param {object} [settings] */
     serialize(settings = this.settings) {
-        return serializeSchematicDocument({ shapes: this.shapes, components: this.components, settings });
+        return serializeSchematicDocument({ shapes: this.shapes, components: this.components, settings,
+            directPinNets: connectedDirectPinNets(this.directPinNets, this.components) });
     }
 
     /**

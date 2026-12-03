@@ -10,9 +10,10 @@ export const CORNER_CHORD_TOLERANCE = 0.001;
  * @param {number[]} radii
  * @param {boolean} [closed]
  * @param {boolean} [circular]
+ * @param {number} [minimumSize]
  * @returns {RoundedCorner[]}
  */
-export function roundedPathCorners(points, radii, closed = false, circular = false) {
+export function roundedPathCorners(points, radii, closed = false, circular = false, minimumSize = 0.01) {
     return points.map((vertex, index) => {
         const sharp = { vertex, entry: { ...vertex }, exit: { ...vertex }, rounded: false };
         if (points.length < 3 || (!closed && (index === 0 || index === points.length - 1))) return sharp;
@@ -21,7 +22,7 @@ export function roundedPathCorners(points, radii, closed = false, circular = fal
         const previousLength = Math.hypot(previous.x - vertex.x, previous.y - vertex.y);
         const nextLength = Math.hypot(next.x - vertex.x, next.y - vertex.y);
         const inset = Math.min(radii[index] || 0, previousLength / 2, nextLength / 2);
-        if (inset < 0.01 || previousLength < 0.01 || nextLength < 0.01) return sharp;
+        if (inset <= 0 || inset < minimumSize || previousLength < minimumSize || nextLength < minimumSize) return sharp;
         return {
             vertex, rounded: true,
             bulge: circular ? -Math.sign((vertex.x - previous.x) * (next.y - vertex.y)

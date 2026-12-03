@@ -8,9 +8,9 @@ import { validClosedShape } from './closed-outline.js';
 const EDGE_FIELDS = ['segmentWidths', 'segmentBulges', 'edgeIds'];
 const NODE_FIELDS = ['nodeCornerRadii', 'nodeIds'];
 
-/** Collapse exact duplicate neighbours on a rounded save copy, not live geometry. */
-/** @param {PathShape} path */
-export function collapseRoundedPolygon(path) {
+/** Collapse exact duplicate neighbours on a detached rounded path. */
+/** @param {PathShape} path @param {'save'|'load'} [action] */
+export function collapseRoundedPolygon(path, action = 'save') {
     if (path.kind !== 'polygon') return false;
     const points = path.points;
     /** @param {Point} a @param {Point} b */
@@ -26,7 +26,7 @@ export function collapseRoundedPolygon(path) {
         groups[0] = [.../** @type {number[]} */ (groups.pop()), ...groups[0]];
     }
     /** @param {string} reason */
-    const fail = reason => { throw new Error(`Cannot save polygon${path.id ? ` "${path.id}"` : ''}: ${reason}`); };
+    const fail = reason => { throw new Error(`Cannot ${action} polygon${path.id ? ` "${path.id}"` : ''}: ${reason}`); };
     if (groups.length < 3) fail('rounding leaves fewer than three distinct corners.');
     for (const group of groups) {
         const outgoing = /** @type {number} */ (group.at(-1));

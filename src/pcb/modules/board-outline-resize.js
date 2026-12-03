@@ -11,6 +11,7 @@ import { getPropertyEditor, releasePropertyEditor, setPropertyEditor } from './p
 import { areDragOverlaysDeferred, isBoardViewRefreshSuspended, setBoardViewRefreshSuspended, refreshBoardView } from './refresh-state.js';
 import { getPcbInteraction, setPcbInteraction } from './pcb-interactions.js';
 import { renderPanelPreview } from './panelization-ui.js';
+import { pcbCoordinate } from '../../shared/pcb/position.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../shared/ui/property-fields.js').PropertyField} PropertyField */
 /** @typedef {import('../../shared/ui/property-fields.js').PropertyPanel} PropertyPanel */
@@ -283,7 +284,8 @@ export function finishBoardDimensionPreview(app, commit = false) {
                 || getBoardOutline(app.pcbDocument) !== preview.original) {
                 throw new Error('The board outline is no longer available.');
             }
-            if ((/** @type {BoardDimensionKey[]} */ (['width', 'height', 'radius'])).some(key => preview.before[key] !== preview.board[key])) {
+            if ((/** @type {BoardDimensionKey[]} */ (['width', 'height', 'radius']))
+                .some(key => pcbCoordinate(preview.before[key]) !== pcbCoordinate(preview.board[key]))) {
                 releaseDragSession(app, preview.session);
                 app.history.execute(new SetBoardOutlineCommand(app, preview.before, preview.board));
                 committed = true;
@@ -594,7 +596,8 @@ export function showBoardDimensionsDialog(app) {
             height: Math.max(5, h),
             radius: Math.max(0, r),
         };
-        if (circle || before.width !== after.width || before.height !== after.height || before.radius !== after.radius) {
+        if (circle || (/** @type {BoardDimensionKey[]} */ (['width', 'height', 'radius']))
+            .some(key => pcbCoordinate(before[key]) !== pcbCoordinate(after[key]))) {
             app.history.execute(new SetBoardOutlineCommand(app, before, after));
         } else if (!isBoardOutlineDrawn(app)) {
             // Dimensions unchanged from defaults, so no command runs — but

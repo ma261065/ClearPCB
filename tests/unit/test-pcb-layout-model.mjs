@@ -51,7 +51,7 @@ const revision = project.fileManager.revision;
 const layout = project.resolvePcbLayout();
 assert.equal(layout.placements.size, 5);
 assert.deepEqual([...layout.placements.values()].map(({ x, y }) => [x, y]),
-    [[30.00000001, -10.00000002], [10, -10], [50, -10], [10, -30], [30, -30]],
+    [[30, -10], [10, -10], [50, -10], [10, -30], [30, -30]],
     'Automatic layout retains the 20 mm grid, 10 mm margin and occupied-cell policy');
 assert.deepEqual(layout.netlist, project.getNetlist());
 assert.deepEqual([...state.overrides], savedOverrides, 'Resolution does not manufacture saved overrides');
@@ -59,8 +59,8 @@ assert.equal(project.fileManager.revision, revision, 'Derived layout is not an a
 assert.equal(autoSlots.size, 4);
 layout.placements.get(parts[1].id).x = 999;
 assert.equal(autoSlots.get(parts[1].id).x, 10, 'Returned automatic poses do not alias the slot cache');
-assert.equal(layout.placements.get(parts[0].id).refDx, Math.PI);
-assert.equal(layout.placements.get(parts[0].id).padOffsets[0].width, 1.23456789);
+assert.equal(layout.placements.get(parts[0].id).refDx, 3.142);
+assert.equal(layout.placements.get(parts[0].id).padOffsets[0].width, 1.235);
 assert.deepEqual([...layout.placements.get(parts[0].id).pads.keys()], ['1', '1#2', '2']);
 assert.equal(layout.placements.get(parts[0].id).padOffsets[0].layer, 'bottom');
 assert.equal(layout.placements.get(parts[0].id).pasteOffsets[0].side, 'bottom');
@@ -72,8 +72,8 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) for (c
     const angle = rotation * Math.PI / 180, mx = mirror !== (side === 'bottom') ? -1 : 1;
     for (const offset of resolved.padOffsets) {
         const pad = resolved.pads.get(offset.padId);
-        assert.equal(pad.x, resolved.x + offset.dx * mx * Math.cos(angle) - offset.dy * Math.sin(angle));
-        assert.equal(pad.y, resolved.y + offset.dx * mx * Math.sin(angle) + offset.dy * Math.cos(angle));
+        assert.equal(pad.x, Number((resolved.x + offset.dx * mx * Math.cos(angle) - offset.dy * Math.sin(angle)).toFixed(3)));
+        assert.equal(pad.y, Number((resolved.y + offset.dx * mx * Math.sin(angle) + offset.dy * Math.cos(angle)).toFixed(3)));
     }
 }
 state.record(parts[0].id, savedOverrides[0][1]);
@@ -88,7 +88,7 @@ assert.equal(project.getNetlist()[0].pins[0].componentId, parts[0].id);
 project.schematicDocument.components = [parts[4], parts[2], parts[3], parts[0]];
 const stable = project.resolvePcbLayout();
 assert.deepEqual([...stable.placements.values()].map(({ x, y }) => [x, y]),
-    [[30, -30], [50, -10], [10, -30], [30.00000001, -10.00000002]],
+    [[30, -30], [50, -10], [10, -30], [30, -10]],
     'Removing and reordering components does not reflow existing automatic placements');
 const added = component(5);
 project.schematicDocument.components.push(added);

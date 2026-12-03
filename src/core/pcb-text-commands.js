@@ -1,5 +1,7 @@
 import { editTargets } from './edit-guard.js';
-import { serializePcbText } from './pcb-text.js';
+import { pcbTextDimensions, serializePcbText } from './pcb-text.js';
+import { pcbPosition, pcbPositionFields } from '../shared/pcb/position.js';
+import { pcbAngle } from '../shared/pcb/angle.js';
 
 /** @typedef {import('./PcbDocument.js').PcbDocument} PcbDocument */
 /** @typedef {import('./pcb-text.js').PcbText} PcbText */
@@ -27,7 +29,13 @@ export class AddTextCommand {
         this.text = text;
     }
     lockTargets() { return []; }
-    execute() { this.document.texts.set(this.text.id, this.text); }
+    execute() {
+        const dimensions = pcbTextDimensions({ size: this.text.size, strokeWidth: this.text.strokeWidth });
+        Object.assign(this.text, pcbPosition(this.text));
+        Object.assign(this.text, dimensions);
+        this.text.rotation = pcbAngle(this.text.rotation);
+        this.document.texts.set(this.text.id, this.text);
+    }
     undo() {
         // Deletion undo may have recreated the text since this command ran.
         this.text = requireText(this.document, this.text.id);
@@ -57,7 +65,8 @@ export class MoveTextCommand {
         this.document = document;
         this.id = textId;
         this.x0 = x0; this.y0 = y0;
-        this.x1 = x1; this.y1 = y1;
+        const target = pcbPosition({ x: x1, y: y1 });
+        this.x1 = target.x; this.y1 = target.y;
         this.wasDetached = !!panelNote(document, textId)?.detached;
     }
     lockTargets() { return [{ kind: 'text', object: this.document.texts.get(this.id) }]; }
@@ -100,6 +109,8 @@ export class EditTextCommand {
             /** @type {Record<string, unknown>} */ (this.before)[key] = current[key];
             /** @type {Record<string, unknown>} */ (this.after)[key] = after[key];
         }
+        this.after = pcbTextDimensions(pcbPositionFields(this.after));
+        if (typeof this.after.rotation === 'number') this.after.rotation = pcbAngle(this.after.rotation);
     }
     lockTargets() { return editTargets('text', this.document.texts.get(this.id), this.before, this.after); }
     execute() {

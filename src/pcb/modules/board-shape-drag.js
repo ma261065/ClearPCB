@@ -15,6 +15,7 @@ import {
     squareRectangleCorner,
 } from '../../shapes/rectangle-frame.js';
 import { cloneShapeGeometry, applyShapeGeometry } from '../../core/pcb-board-shapes.js';
+import { exactPcbRectanglePoints } from '../../core/pcb-rectangle-frame.js';
 import { isLayerVisible } from './layers.js';
 import { boardShapeLocked } from './object-locks.js';
 import { RemoveBoardShapeCommand } from './shape-commands.js';
@@ -156,8 +157,15 @@ export function applyBoardShapeVertexResize(shape, drag, snap) {
         }
         return;
     }
-    if (shape.kind === 'image') {
-        shape.points = resizePicturePoints(drag.before.points, drag.handle, snap);
+    if ((shape.kind === 'rect' || shape.kind === 'image') && drag.before.points?.length === 4
+        && typeof drag.handle === 'number') {
+        const points = exactPcbRectanglePoints(drag.before.frame, drag.before.points);
+        const opposite = (drag.handle + 2) % 4;
+        const dx = drag.before.points[opposite].x - points[opposite].x;
+        const dy = drag.before.points[opposite].y - points[opposite].y;
+        const anchored = points.map(point => ({ x: point.x + dx, y: point.y + dy }));
+        shape.points = shape.kind === 'image' ? resizePicturePoints(anchored, drag.handle, snap)
+            : resizeRectanglePoints(anchored, drag.handle, snap);
         return;
     }
     if (shape.kind === 'arc') {
@@ -178,11 +186,6 @@ export function applyBoardShapeVertexResize(shape, drag, snap) {
         } else if (drag.handle === 'radius') {
             shape.radius = Math.max(0.05, Math.hypot(snap.x - shape.x, snap.y - shape.y));
         }
-        return;
-    }
-    if (shape.kind === 'rect' && Array.isArray(drag.before.points)
-        && drag.before.points.length === 4 && typeof drag.handle === 'number') {
-        shape.points = resizeRectanglePoints(drag.before.points, drag.handle, snap);
         return;
     }
     if (Array.isArray(shape.points) && typeof drag.handle === 'number' && shape.points[drag.handle]) {
@@ -526,6 +529,7 @@ export function handleBoardShapeDrag(app, worldPos) {
         profile.renderHandles(app, s);
         profile.renderSegmentSelection(app);
         if (['line', 'polygon', 'rect'].includes(s.kind)) {
+            profile.syncProperties(app, s);
             renderPolygonAxisIndicators(app, s, [firstIndex, secondIndex], [d.segment]);
         }
         refreshDragRatlines(app, d.session);
@@ -541,6 +545,7 @@ export function handleBoardShapeDrag(app, worldPos) {
     app.viewport?.setCrosshair?.(snapped);
     profile.render(app, s, { liveDrag: true });
     profile.renderHandles(app, s);
+    profile.syncProperties(app, s);
     renderAxisGlow(app, boardSquareIndicators(s));
     refreshDragRatlines(app, d.session);
 }

@@ -15,7 +15,7 @@ const { Polyline } = await import('../../src/shapes/polyline.js');
 const { Arc } = await import('../../src/shapes/arc.js');
 const { findJoinTarget, joinShapes, joinableAnchors, isJoinable } = await import('../../src/shapes/shape-join.js');
 const { createShape } = await import('../../src/shapes/index.js');
-const { arcFromBulge, distanceToArcEdge, arcEdgeBounds } = await import('../../src/shapes/arc-edge.js');
+const { arcFromBulge, distanceToArcEdge, arcEdgeBounds, sampleArcEdge } = await import('../../src/shapes/arc-edge.js');
 const { bulgeRatio } = await import('../../src/core/geometry.js');
 
 let pass = 0, fail = 0;
@@ -40,6 +40,20 @@ console.log('arc-edge geometry');
     ok('bounds span the bulge', approx(bnds.minX, 0) && approx(bnds.maxX, 10) && approx(bnds.minY, 0) && approx(bnds.maxY, 5));
 
     ok('straight edge (bulge 0) → null arc', arcFromBulge(a, b, 0) === null);
+}
+
+{
+    const a = { x: 1000, y: -1000 }, b = { x: 1000.01, y: -1000 };
+    for (const bulge of [-0.5, 0.5]) {
+        const arc = arcFromBulge(a, b, bulge);
+        const samples = sampleArcEdge(a, b, bulge, 4);
+        ok(`small bulge ${bulge} resolves at a large offset`, arc && approx(arc.radius, 0.00625, 1e-10));
+        ok(`small bulge ${bulge} samples the curved midpoint`, samples.length > 1
+            && samples.some(point => approx(point.x, 1000.005, 1e-9)
+                && approx(point.y, -1000 + 0.005 * bulge, 1e-9)));
+        ok(`small bulge ${bulge} retains analytic distances`, arc
+            && approx(distanceToArcEdge(arc.bulgePoint, a, b, bulge), 0, 1e-10));
+    }
 }
 
 // ── 2. Arc bulge round-trip ──

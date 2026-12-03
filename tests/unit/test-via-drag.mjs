@@ -401,12 +401,13 @@ for (const previousDeferral of [false, true]) {
     };
     const before = vias.map(via => via.captureState());
     const after = before.map(state => ({ ...state, diameter: 0.876543, drill: 0.345678, net: 'POWER' }));
+    const committed = after.map(state => ({ ...state, diameter: 0.877, drill: 0.346 }));
     const batch = new ModifyViasCommand(app, vias.map((via, index) => ({
         via, before: before[index], after: after[index],
     })));
     for (const deferred of [false, true]) {
         setDragOverlaysDeferred(app, deferred);
-        for (const [action, expected] of [['execute', after], ['undo', before]]) {
+        for (const [action, expected] of [['execute', committed], ['undo', before]]) {
             renderedStates.length = 0;
             const counts = [app.clearanceRefreshes(), app.fillRefreshes(), reconciles];
             batch[action]();
@@ -433,8 +434,8 @@ for (const previousDeferral of [false, true]) {
     move.execute();
     const ring = layer.children.find(element => element.dataset.viaId === first.id
         && element.getAttribute('class') === 'pcb-via');
-    assert.equal(ring.getAttribute('data-via-x'), '3.123456');
-    assert.equal(ring.getAttribute('data-via-y'), '-4.123456');
+    assert.equal(ring.getAttribute('data-via-x'), '3.123');
+    assert.equal(ring.getAttribute('data-via-y'), '-4.123');
     move.undo();
     assert.equal(layer.children.length, 4);
     assert.equal(app.clearanceRefreshes() - beforeMove[0], 2);
@@ -501,8 +502,8 @@ for (const previousDeferral of [false, true]) {
         command.execute();
         assert.equal(copper.children.length, 1, 'Selected track redraw replaces its old SVG without labels');
         const path = copper.children.find(element => element.getAttribute('class') === 'pcb-track');
-        if (command instanceof MoveVertexCommand) assert.ok(path.getAttribute('points').startsWith('3.123456,-4.123456 '));
-        if (command instanceof ModifyTrackGraphCommand) assert.equal(path.getAttribute('stroke-width'), '0.456789');
+        if (command instanceof MoveVertexCommand) assert.ok(path.getAttribute('points').startsWith('3.123,-4.123 '));
+        if (command instanceof ModifyTrackGraphCommand) assert.equal(path.getAttribute('stroke-width'), '0.457');
         if (command instanceof ModifyTrackCommand) assert.equal(path.dataset.net, 'POWER');
         command.undo();
         assert.deepEqual(route.captureState(), graphBefore);
@@ -595,7 +596,7 @@ for (const previousDeferral of [false, true]) {
             assert.deepEqual(pads.get('unrelated'), { x: 100, y: 100 });
         }
     }
-    assert.match(attributes.get('transform'), /^translate\(3\.123456, 4\.234567\)/);
+    assert.match(attributes.get('transform'), /^translate\(3\.123, 4\.235\)/);
     const current = app.placementState.overrides.get(component.id);
     const pending = new MovePlacementCommand(app, component.id, current.x, current.y, 10, 20);
     app.placements.set(component.id, { ...placement, x: 999, pads: new Map() });

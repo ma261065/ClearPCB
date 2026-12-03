@@ -4,6 +4,7 @@ import {
     getPcbSelection,
     getPcbSelectionEntries,
     getPcbSelectionHits,
+    preferredPcbSelectionHit,
     hitTestPcbSelectionEntry,
     setPcbSelection,
     togglePcbSelection,
@@ -28,6 +29,7 @@ import { selectBoardOutline } from './board-outline-resize.js';
 import { selectRefText } from './ref-text-selection.js';
 import { setLastPointerWorld } from './cursor-state.js';
 import { showFillProperties } from './copper-fill-edit.js';
+import { hitTestPad } from './pad-tool.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {{x: number, y: number}} Point */
 /** @typedef {import('./selection-registry.js').SelectionAnchor} SelectionAnchor */
@@ -165,7 +167,8 @@ export function beginPcbAnchorInteraction(app, adapter, anchor, worldPos, floati
 export function beginSelectionInteraction(app, worldPos, additive, cycle = false) {
     setLastPointerWorld(app, worldPos);
     const selected = /** @type {SelectionEntry[]} */ (getPcbSelectionEntries(app));
-    if (cycle || additive) {
+    const pinHit = cycle ? null : hitTestPad(app, worldPos);
+    if (cycle || additive && !pinHit) {
         const entry = /** @type {(app: PcbEditor, point: Point, kinds: Set<string>) => SelectionEntry|null} */ (/** @type {unknown} */ (hitTestPcbSelectionEntry))(app, worldPos, SUPPORTED_KINDS);
         if (!entry) return false;
         if (cycle) {
@@ -175,6 +178,12 @@ export function beginSelectionInteraction(app, worldPos, additive, cycle = false
             showPcbSelectionProperties(app);
             refreshBoxSelectionHighlights(app);
         }
+        return true;
+    }
+    if (additive && pinHit) {
+        togglePcbSelection(app, 'component', pinHit.componentId);
+        showPcbSelectionProperties(app);
+        refreshBoxSelectionHighlights(app);
         return true;
     }
     // A selected shape's anchor used to preempt the shared group-drag path.
@@ -189,7 +198,7 @@ export function beginSelectionInteraction(app, worldPos, additive, cycle = false
     }
 
     const hits = /** @type {SelectionEntry[]} */ (/** @type {(app: PcbEditor, point: Point, kinds: Set<string>) => SelectionEntry[]} */ (/** @type {unknown} */ (getPcbSelectionHits))(app, worldPos, SUPPORTED_KINDS));
-    const entry = hits.find(hit => selected.some(item => item.id === hit.id)) || hits[0];
+    const entry = preferredPcbSelectionHit(app, hits, pinHit?.componentId);
     if (!entry) return false;
 
     // Let PCBApp's marquee path move the complete set when a selected member

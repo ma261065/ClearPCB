@@ -12,6 +12,8 @@ import { cancelPcbPosePreviews } from '../../src/pcb/modules/edit-lifecycle.js';
 import { setRefTextGeometryCache } from '../../src/pcb/modules/ref-text-geometry.js';
 import { installFakeDom } from './helpers/fake-dom.mjs';
 import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
+import { pcbCoordinate } from '../../src/shared/pcb/position.js';
+import { multiPropertyCapabilities } from '../../src/pcb/modules/multi-selection-properties.js';
 
 const document = installFakeDom();
 const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
@@ -21,15 +23,15 @@ function fixture(saved, selected = false) {
         ['data-ref-anchor-y', '0'], ['data-ref-cy', '0'],
     ]), setAttribute(name, value) { this.attributes.set(name, String(value)); },
     getAttribute(name) { return this.attributes.get(name) ?? null; } };
-    const placement = { x: Math.PI, y: -Math.E, rotation: 37.1234567, side: 'bottom', mirror: true,
-        reference: 'R12', refDx: 1.234567, refDy: -2.345678,
-        refSize: 1.234567, refStrokeWidth: 0.1234567, refRot: 23.456789,
+    const placement = { x: 3.142, y: -2.718, rotation: 37.12, side: 'bottom', mirror: true,
+        reference: 'R12', refDx: 1.235, refDy: -2.346,
+        refSize: 1.234567, refStrokeWidth: 0.1234567, refRot: 23.46,
         bounds: { x: -2, y: -1, width: 4, height: 2 },
     };
     setRefTextGeometryCache(placement, refElement, { bx: -1, by: -1, bw: 2, bh: 2, cx: 0, cy: 0 });
     const inputs = new Map();
     const pcbDocument = new PcbDocument();
-    if (saved) pcbDocument.placementState.record('part', placement);
+    if (saved) Object.assign(placement, pcbDocument.placementState.record('part', placement));
     const renders = [], overlays = [];
     let dirty = 0, boardRefreshes = 0;
     const app = { ...pcbEditorStubs(),
@@ -84,11 +86,12 @@ for (const saved of [false, true]) for (const selected of [false, true]) {
         const beforeCommitOverlays = f.overlays.length;
         input.fire('change');
         const committed = capturePlacementOverride(f.placement);
-        assert.ok(f.renders.slice(beforeCommit).every(pose => pose[field] === final),
+        const canonical = field === 'refRot' ? final : pcbCoordinate(final);
+        assert.ok(f.renders.slice(beforeCommit).every(pose => pose[field] === canonical),
             'Commit must never regenerate glyphs at the temporary rollback value');
         assert.equal(f.renders.length - beforeCommit, 1, 'Commit redraws once; an unchanged change event does not repeat the preview');
         assert.equal(f.overlays.length - beforeCommitOverlays, 1);
-        assert.ok(f.overlays.slice(beforeCommitOverlays).every(overlay => overlay.pose[field] === final),
+        assert.ok(f.overlays.slice(beforeCommitOverlays).every(overlay => overlay.pose[field] === canonical),
             'Overlay updates must not display the temporary rollback');
         assert.equal(f.app.history.undoStack.length, 1);
         assert.deepEqual(f.app.placementState.overrides.get('part'), committed);
@@ -105,6 +108,22 @@ for (const saved of [false, true]) for (const selected of [false, true]) {
         assert.equal(f.boardRefreshes(), 3);
         assert.equal(f.overlays.length, selected ? 5 : 3, 'Only changed previews and commands refresh the overlay');
     }
+}
+
+{
+    const f = fixture(false);
+    const original = capturePlacementOverride(f.placement);
+    const input = f.inputs.get('pcbPropRefSize');
+    input.fire('input', 1.2346);
+    input.fire('change');
+    assert.deepEqual(capturePlacementOverride(f.placement), original, 'Equivalent rounded edit restores the exact preview baseline');
+    assert.equal(f.app.history.undoStack.length, 0);
+    assert.equal(f.app.placementState.overrides.size, 0);
+    assert.equal(f.dirty(), 0);
+    const capabilities = multiPropertyCapabilities(f.app, { kind: 'reftext', object: 'part' });
+    assert.equal(capabilities.size.command(1.2346), null, 'Multi-selection skips normalized no-op sizes');
+    assert.equal(capabilities.lineWidth.command(0.1234), null, 'Multi-selection skips normalized no-op strokes');
+    assert.deepEqual(capturePlacementOverride(f.placement), original);
 }
 
 {
@@ -151,6 +170,12 @@ for (const saved of [false, true]) for (const selected of [false, true]) {
     assert.equal(f.placement.refRot, savedRotation);
     f.app.history.redo();
     assert.equal(f.placement.refRot, 345);
+    input.fire('change', '12.345');
+    assert.equal(f.placement.refRot, 12.35, 'Reference rotation retains hundredths');
+    f.app.history.undo();
+    assert.equal(f.placement.refRot, 345);
+    f.app.history.redo();
+    assert.equal(f.placement.refRot, 12.35);
 }
 
 Object.assign(document, { getElementById: () => null, querySelector: () => null });

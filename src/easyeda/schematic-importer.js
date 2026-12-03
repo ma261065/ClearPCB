@@ -144,10 +144,6 @@ export function importEasyEDASchematic(fileData, componentLibrary) {
         }
     };
 
-    console.log(`EasyEDA import: ${components.length} components, ${shapes.length} shapes `
-        + `(${wireShapes.length} wires, ${flagShapes.length} flags, `
-        + `${labelShapes.length} labels, ${noConnectShapes.length} no-connects)`);
-
     return doc;
 }
 

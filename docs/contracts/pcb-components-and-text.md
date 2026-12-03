@@ -7,7 +7,7 @@ text.
 ## Placement Geometry and Rotation
 
 `core/pcb-placement-geometry.js` owns the detached resolved-placement contract
-through `captureResolvedPlacement()`. It preserves the full-precision pose,
+through `captureResolvedPlacement()`. It preserves the committed pose,
 physical pad identifiers and positions, local pad/paste/artwork geometry, outline
 and reference settings, without traversing SVG elements, hit-test bounds, lock
 flags or 3D presentation state. Capture does not normalize poses or introduce
@@ -15,6 +15,13 @@ defaults. The fabrication adapter delegates this copying before asynchronous
 work, keeping automatic placement positions paired with the caller's resolved
 netlist. `ProjectDocument` owns automatic placement resolution as described below;
 Gerber coordinate conversion, drill formatting and pour computation stay in consumers.
+Component origins and resolved pad centres use 0.001 mm precision. Pad copper,
+mask, paste and drills use the same rounded centre as bonded track endpoints;
+physical pad and drill dimensions are rounded to 0.001 mm after unit conversion.
+Committed PCB object rotations use 0.01-degree precision; local footprint
+artwork and derived geometry retain their source precision.
+Loading a legacy component rotation that changes when rounded also repositions
+bonded track endpoints before the PCB is adopted or rendered.
 
 Component selection exposes the shared rotation handle only for a single
 selected component. Its gesture uses one-degree, clockwise-positive footprint
@@ -57,10 +64,10 @@ extra length provides more hand-soldering copper around its 0.8 mm drills.
 
 ## Free Text
 
-Free-standing text creation, defaults/layer rules and full-precision snapshots
-live in `core/pcb-text.js`. Undo and clipboard use these snapshots without file
-rounding; `PcbDocument.serializeEntities()` rounds text position, size, rotation
-and stroke width to four decimals only at the save boundary. The geometry helper
+Free-standing text creation, defaults/layer rules and detached snapshots
+live in `core/pcb-text.js`. Committed text positions, size and stroke width use
+0.001 mm precision; committed rotation uses 0.01-degree precision. Undo and
+clipboard retain snapshot values. The geometry helper
 `pcb/modules/pcb-text.js` re-exports the data helpers and owns glyph geometry and
 layer colours. Editor presentation state lives in `pcb/modules/pcb-text-render.js`:
 it keeps each editor's SVG elements and hover target in WeakMaps, and exports
@@ -210,13 +217,13 @@ Saved PCB placement/reference settings live in
 `_placementOverrides` aliases its map. Recording copies only the persisted pose,
 side, lock and reference-style fields, never generated pads/SVG/caches.
 Loading and clearing preserve map identity; serialization retains the existing
-four-decimal precision and default-field omission. These operations work without
+three-decimal linear dimensions, two-decimal rotation and default-field omission. These operations work without
 an editor or DOM.
 
 `ProjectDocument.resolvePcbLayout()` resolves physical placements and their matching
 netlist from the schematic and PCB models, without a registered view. Placement
 state owns the stable automatic grid slots and neutral footprint generation,
-including full-precision world-pad positions, duplicate physical pad IDs and
+including rounded world-pad positions, duplicate physical pad IDs and
 bottom-side/mirror/rotation handling. Existing automatic slots survive ordinary
 component deletion/reordering; New/load/reset clear the allocation cache in place.
 Resolved automatic positions are saved alongside explicit overrides, without

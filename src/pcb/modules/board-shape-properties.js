@@ -6,10 +6,13 @@
  */
 
 import { pcbToolBlockNotice } from './tool-lifecycle.js';
+import { pcbSelectionDeleteActions } from './editor-actions.js';
 import { bulgePointFromRatio } from '../../core/geometry.js';
-import { displayRotationDegrees, formatNumberInputValue } from '../../core/number-inputs.js';
+import { displayRotationDegrees, formatNumberInputValue, formatPositionInputValue } from '../../core/number-inputs.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
 import { canRoundPathNode } from '../../shapes/path-geometry.js';
 import { SHAPE_KINDS, applyShapeGeometry, applyShapeSnapshot, captureBoardShapeState as shapeSnapshot, cloneShapeGeometry } from '../../core/pcb-board-shapes.js';
+import { exactPcbRectanglePoints } from '../../core/pcb-rectangle-frame.js';
 import { isLayerLocked, PCB_LAYERS, pcbLayerOption, setPcbLayerLocked } from './layers.js';
 import { boardShapeLocked, lockedProperty } from './object-locks.js';
 import { ModifyBoardShapeCommand } from './shape-commands.js';
@@ -20,7 +23,8 @@ import { PICTURE_LAYERS } from '../../shared/pcb/picture-raster.js';
 import { pictureRefreshHold } from './picture-refresh.js';
 import { rotatedImagePoints } from './rotation-handle.js';
 import { BULGE_EPS } from '../../shapes/arc-edge.js';
-import { boardBoundary } from '../../shared/pcb/board-outline.js';
+import { boardBoundary, boardOutlineRectangleSize } from '../../shared/pcb/board-outline.js';
+import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { getPropertyEditor } from './property-editors.js';
 import { normalizeShapeCopperMode, isMaskLayer, rectCornerRadius, polygonCornerRadius, boardShapeNodeCornerRadius, circleFilledRadius, boardShapeSegmentBulge, shapeOutline, boardShapeLineWidthMinimum, normalizedBoardShapeLineWidth, boardShapeSegmentWidth } from '../../shared/pcb/board-shape-geometry.js';
 import { copperPathReplacementCommands, selectReplacementTracks } from './track-shape-conversion.js';
@@ -30,6 +34,7 @@ import { getBoardShapeDrag } from './board-shape-drag.js';
 import { getShapeDraw, resolveShapeDrawLayer, updateShapeDrawPreview } from './board-shape-draw.js';
 import { getBoardShapeNodeFocus, getBoardShapeSegmentFocus, getShapeDefaults } from './board-shape-state.js';
 import { getLastCrosshairWorld } from './cursor-state.js';
+import { getGroupPreview } from './box-select.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../shared/ui/property-fields.js').PropertyField} PropertyField */
 /** @typedef {import('../../shared/ui/property-fields.js').PropertyPanel} PropertyPanel */
@@ -108,9 +113,9 @@ function shapeLocationFields(app, { ids, targets, preview, finish, cancel, refre
     const step = app.viewport?.gridSize || 0.1;
     return [
         { key: 'x', id: ids[0], type: 'number', label: 'X (mm)', value: centre.x, step, hold, disabled,
-            format: formatNumberInputValue, preview: value => move('x', value), commit: finish, cancel },
+            numberFormat: 'position', format: formatPositionInputValue, preview: value => move('x', value), commit: finish, cancel },
         { key: 'y', id: ids[1], type: 'number', label: 'Y (mm)', value: -centre.y || 0, step, hold, disabled,
-            format: formatNumberInputValue, preview: value => move('y', -value), commit: finish, cancel },
+            numberFormat: 'position', format: formatPositionInputValue, preview: value => move('y', -value), commit: finish, cancel },
     ];
 }
 
@@ -209,7 +214,8 @@ export function showImageProperties(app, shape) {
     const hold = pictureRefreshHold(app);
     /** @returns {{width:number,height:number,rotation:number}} */
     const geometryValues = () => {
-        const { points } = displayedBoardShape(app, shape);
+        const displayed = displayedBoardShape(app, shape);
+        const points = exactPcbRectanglePoints(displayed.rectangleFrame, displayed.points);
         return {
             width: Math.hypot(points[1].x - points[0].x, points[1].y - points[0].y),
             height: Math.hypot(points[3].x - points[0].x, points[3].y - points[0].y),
@@ -250,14 +256,15 @@ export function showImageProperties(app, shape) {
             if (!Number.isFinite(factor) || value < 0.1 || Math.max(width, height) * factor > 500) return;
             const current = /** @type {BoardImageShape} */ (displayedBoardShape(app, shape));
             const edge = axis === 'width' ? 1 : 3;
-            if (Math.abs(Math.hypot(current.points[edge].x - current.points[0].x,
-                current.points[edge].y - current.points[0].y) - value) < 1e-9) return;
+            const currentPoints = exactPcbRectanglePoints(current.rectangleFrame, current.points);
+            if (Math.abs(Math.hypot(currentPoints[edge].x - currentPoints[0].x,
+                currentPoints[edge].y - currentPoints[0].y) - value) < 1e-9) return;
             const resizePreview = axis === 'width' ? widthPreview : heightPreview;
             if (!resizePreview) return;
             resizePreview.update(/** @param {BoardShapeSnapshot[]} before @param {BoardShape[]} copies */ (before, copies) => {
                 const candidate = /** @type {BoardShape} */ (copies[0]);
                 applyShapeSnapshot(candidate, before[0]);
-                const points = /** @type {Point[]} */ (candidate.points);
+                const points = exactPcbRectanglePoints(before[0].geom.frame, /** @type {Point[]} */ (candidate.points));
                 const baseline = Math.hypot(points[edge].x - points[0].x,
                     points[edge].y - points[0].y);
                 const scale = value / baseline;
@@ -271,16 +278,17 @@ export function showImageProperties(app, shape) {
     const previewRotation = value => {
         if (binding?.disposed) return;
         if (!Number.isFinite(value)) return;
-        const next = ((Math.round(value) % 360) + 360) % 360;
+        const next = pcbAngle(value);
         const current = /** @type {BoardImageShape} */ (displayedBoardShape(app, shape));
-        const currentAngle = ((-Math.atan2(current.points[1].y - current.points[0].y,
-            current.points[1].x - current.points[0].x) * 180 / Math.PI) % 360 + 360) % 360;
+        const currentPoints = exactPcbRectanglePoints(current.rectangleFrame, current.points);
+        const currentAngle = ((-Math.atan2(currentPoints[1].y - currentPoints[0].y,
+            currentPoints[1].x - currentPoints[0].x) * 180 / Math.PI) % 360 + 360) % 360;
         if (Math.abs(next - currentAngle) < 1e-9) return;
         if (!rotationPreview) return;
         rotationPreview.update(/** @param {BoardShapeSnapshot[]} before @param {BoardShape[]} copies */ (before, copies) => {
             const candidate = /** @type {BoardShape} */ (copies[0]);
             applyShapeSnapshot(candidate, before[0]);
-            const points = /** @type {Point[]} */ (candidate.points);
+            const points = exactPcbRectanglePoints(before[0].geom.frame, /** @type {Point[]} */ (candidate.points));
             const baseline = ((-Math.atan2(points[1].y - points[0].y,
                 points[1].x - points[0].x) * 180 / Math.PI) % 360 + 360) % 360;
             const center = { x: (points[0].x + points[2].x) / 2,
@@ -299,6 +307,7 @@ export function showImageProperties(app, shape) {
         const readOnly = lock.readOnly;
         return {
             title: 'Image',
+            actions: pcbSelectionDeleteActions(app, lockEntries),
             fields: [
                 { ...lock.field, commit: value => { /** @type {PropertyField & {commit: (value: unknown) => void}} */ (lock.field).commit(value); refresh(); } },
                 { key: 'layer', id: 'pcbPropImageLayer', type: 'select', label: 'Layer', value: shape.layer, disabled: readOnly,
@@ -312,7 +321,7 @@ export function showImageProperties(app, shape) {
                         ...names.map(name => ({ value: name, label: name }))],
                     commit: value => commit(candidate => { candidate.net = value.trim(); }) }]) : []),
                 ...shapeLocationFields(app, { ids: ['pcbPropImageX', 'pcbPropImageY'],
-                    targets: () => [displayedBoardShape(app, shape)], preview: () => movePreview,
+                    targets: () => [getGroupPreview(app)?.copies.get(shape) || displayedBoardShape(app, shape)], preview: () => movePreview,
                     finish: () => finishPreview(movePreview), cancel: () => cancelPreview(movePreview),
                     refresh, disabled: readOnly || isLayerLocked(shape.layer), hold }),
                 { key: 'width', id: 'pcbPropImageWidth', type: 'number', label: 'Width (mm)', value: width, min: 0.1, max: 500,
@@ -323,9 +332,9 @@ export function showImageProperties(app, shape) {
                     step: 0.1, hold, format: value => Number(value).toFixed(2), disabled: readOnly,
                     preview: value => previewResize('height', value), commit: () => finishPreview(heightPreview),
                     cancel: () => cancelPreview(heightPreview) },
-                { key: 'rotation', id: 'pcbPropImageRot', type: 'number', label: 'Rotation (°)', value: Math.round(rotation) % 360,
+                { key: 'rotation', id: 'pcbPropImageRot', type: 'number', label: 'Rotation (°)', value: pcbAngle(rotation),
                     step: 1, numberFormat: 'rotation', hold, format: displayRotationDegrees, disabled: readOnly,
-                    normalize: value => ((Math.round(value) % 360) + 360) % 360,
+                    normalize: pcbAngle,
                     preview: previewRotation, commit: () => finishPreview(rotationPreview),
                     cancel: () => cancelPreview(rotationPreview) },
                 { key: 'flipHorizontal', id: 'pcbPropImageFlipHorizontal', type: 'checkbox', label: 'Flip Horizontal',
@@ -395,7 +404,7 @@ export function showBoardShapeProperties(app, shape) {
     const propertyOriginals = (selectedTargets.length > 0 ? selectedTargets : [shape])
         .map((/** @type {BoardShape} */ target) => canonicalBoardShape(app, target));
     /** @returns {BoardShape[]} */
-    const propertyTargets = () => propertyOriginals.map(target => displayedBoardShape(app, target));
+    const propertyTargets = () => propertyOriginals.map(target => getGroupPreview(app)?.copies.get(target) || displayedBoardShape(app, target));
     const initialTargets = propertyTargets();
     const outlineTarget = initialTargets.length === 1 && shape.layer === 'board-outline';
     const hasOutline = initialTargets.some(target => target.layer === 'board-outline');
@@ -417,7 +426,8 @@ export function showBoardShapeProperties(app, shape) {
         ? nodeFocus.index
         : null;
     const panelTitle = () => {
-        const mixedKind = initialTargets.some((target) => target.kind !== initialTargets[0].kind);
+        const labels = initialTargets.map(target => target.layer === 'board-outline' ? 'Board Outline' : shapeKindLabel(target.kind));
+        const mixedKind = labels.some(label => label !== labels[0]);
         const segmentLabel = shape.kind === 'arc' || boardShapeSegmentBulge(shape, selectedSegment) ? 'Arc' : 'Line';
         const standalone = shape.kind === 'arc' || (shape.kind === 'line' && shape.points.length === 2);
         return outlineTarget
@@ -426,7 +436,7 @@ export function showBoardShapeProperties(app, shape) {
                 : 'Board Outline'
         : selectedNode != null ? `${shapeKindLabel(shape.kind)} Node`
             : selectedSegment != null ? `${segmentLabel}${standalone ? '' : ' Segment'}`
-                : mixedKind ? 'Mixed' : shapeKindLabel(initialTargets[0].kind);
+                : selectionPropertyTitle(mixedKind ? 'Mixed' : labels[0], initialTargets.length);
     };
     const diameterMinimum = () => Number(Math.max(...propertyTargets().map(
         (target) => boardShapeLineWidthMinimum(target) + 0.1,
@@ -618,7 +628,8 @@ export function showBoardShapeProperties(app, shape) {
      * @returns {PropertyField}
      */
     const outlineDimensionField = (key, id, label, axis, dimension) => ({
-        key, id, type: 'number', label, value: boardBoundary(app)?.[dimension] ?? 0, min: 0.1, step: 1,
+        key, id, type: 'number', label, value: boardOutlineRectangleSize(displayedBoardShape(app, shape))?.[key]
+            ?? boardBoundary(app)?.[dimension] ?? 0, min: 0.1, step: 1,
         format: formatNumberInputValue, disabled: isLayerLocked(shape.layer), hold,
         normalize: value => (value < 0.1 ? NaN : value),
         preview: value => {
@@ -628,11 +639,15 @@ export function showBoardShapeProperties(app, shape) {
                 const candidate = /** @type {BoardShape} */ (copies[0]);
                 // Scale from the outline as it was before this run.
                 applyShapeSnapshot(candidate, before[0]);
-                const coords = shapeOutline(candidate).map((/** @type {Point} */ point) => point[axis]);
+                const rectangular = boardOutlineRectangleSize(candidate);
+                const points = rectangular && candidate.kind === 'rect'
+                    ? exactPcbRectanglePoints(candidate.rectangleFrame, candidate.points)
+                    : /** @type {Point[]} */ (candidate.points);
+                const coords = (rectangular ? points : shapeOutline(candidate))
+                    .map((/** @type {Point} */ point) => point[axis]);
                 const start = Math.min(...coords), size = Math.max(...coords) - start;
                 if (!(size > 0)) return;
                 const factor = value / size;
-                const points = /** @type {Point[]} */ (candidate.points);
                 candidate.points = points.map((/** @type {Point} */ point) => ({ ...point, [axis]: start + (point[axis] - start) * factor }));
             });
         },
@@ -810,9 +825,11 @@ export function showBoardShapeProperties(app, shape) {
         }
         for (const field of fields) if (field.key !== 'locked' && field.type !== 'readout') field.disabled ||= readOnly;
         const node = getBoardShapeNodeFocus(app), segment = getBoardShapeSegmentFocus(app);
-        return { title: panelTitle(), fields, actions: pathPropertyActions(targets.length === 1 ? boardShapeContextActions(app, shape,
+        return { title: panelTitle(), fields, actions: targets.length > 1 || (shape.kind === 'circle' && !outlineTarget)
+            ? pcbSelectionDeleteActions(app,
+            propertyOriginals.map(object => ({ kind: 'shape', object }))) : pathPropertyActions(boardShapeContextActions(app, shape,
             node?.shapeId === shape.id ? node.index : null,
-            segment?.shapeId === shape.id ? segment.segment : shape.kind === 'arc' ? 0 : null) : [], 'pcbShapeAction',
+            segment?.shapeId === shape.id ? segment.segment : shape.kind === 'arc' ? 0 : null), 'pcbShapeAction',
             () => {
                 if (!binding || binding.disposed || boardShapeLocked(shape)) return false;
                 binding.commit();

@@ -4,6 +4,8 @@ import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { Track } from '../../src/shapes/track.js';
 import { Pad } from '../../src/shapes/pad.js';
 import { Via } from '../../src/shapes/via.js';
+import { CopperFill } from '../../src/shapes/copper-fill.js';
+import { setComputedFill } from '../../src/pcb/modules/computed-fill-cache.js';
 import { sampleArcEdge } from '../../src/shapes/arc-edge.js';
 import { getTrackDraw, setTrackToolNet } from '../../src/pcb/modules/track-draw.js';
 import { installFakeDom } from './helpers/fake-dom.mjs';
@@ -52,6 +54,71 @@ function assertUndo(app, before, after) {
     assert.deepEqual(ordered(app.pcbDocument.captureGeometry()), ordered(before));
     app.history.redo();
     assert.deepEqual(ordered(app.pcbDocument.captureGeometry()), ordered(after));
+}
+
+for (const layer of ['top-copper', 'bottom-copper']) {
+    for (const fillNet of ['B', 'A']) {
+        const app = fixture();
+        const otherLayer = layer === 'top-copper' ? 'bottom-copper' : 'top-copper';
+        const source = track([{ x: 0, y: 0 }, { x: 5, y: 0 }], 'A', { layer });
+        const target = track([{ x: 10, y: 0 }, { x: 15, y: 0 }], 'A', { layer: otherLayer });
+        app.tracks.push(source, target);
+        const fill = new CopperFill({ layer, net: fillNet });
+        setComputedFill(fill, [{ outer: [
+            { x: 8, y: -2 }, { x: 12, y: -2 }, { x: 12, y: 2 }, { x: 8, y: 2 },
+        ], holes: [] }]);
+        app.boardShapes.push(fill);
+        const before = app.pcbDocument.captureGeometry();
+        const drawn = track([{ x: 5, y: 0 }, { x: 10, y: 0 }], 'A', { layer });
+        const command = buildDrawnTrackCommands(app, [drawn]);
+        assert.ok(command && command !== false,
+            `${layer}: a new transition Via reserves clearance in a ${fillNet} pour`);
+        app.history.execute(command);
+        assert.equal(app.alerts.length, 0);
+        assert.equal(app.vias.length, 1);
+        assert.equal(app.vias[0].net, 'A');
+        assert.equal(fill.net, fillNet, 'Joining tracks never relabels a named pour');
+        assertUndo(app, before, app.pcbDocument.captureGeometry());
+    }
+}
+
+for (const kind of ['pad', 'via', 'track', 'shape', 'existing-via']) {
+    const app = fixture();
+    app.tracks.push(track([{ x: 10, y: 0 }, { x: 15, y: 0 }], 'A', { layer: 'bottom-copper' }));
+    const fill = new CopperFill({ layer: 'top-copper', net: 'B' });
+    setComputedFill(fill, [{ outer: [
+        { x: 8, y: -2 }, { x: 12, y: -2 }, { x: 12, y: 2 }, { x: 8, y: 2 },
+    ], holes: [] }]);
+    app.boardShapes.push(fill);
+    if (kind === 'pad') app.pads.push(new Pad({ x: 10, y: 0, net: 'B' }));
+    else if (kind === 'via' || kind === 'existing-via') {
+        app.vias.push(new Via({ x: 10, y: 0, net: kind === 'via' ? 'B' : 'A' }));
+    } else if (kind === 'track') app.tracks.push(track([{ x: 10, y: -2 }, { x: 10, y: 2 }], 'B'));
+    else app.boardShapes.push({ ...rectangle('B'), points: rectangle('B').points.map(p => ({ x: p.x + 5, y: p.y })) });
+    const before = app.pcbDocument.captureGeometry();
+    const drawn = track([{ x: 5, y: 0 }, { x: 10, y: 0 }]);
+    assert.equal(buildDrawnTrackCommands(app, [drawn]), false,
+        `${kind}: existing copper conflicts must not be exempted as new-Via pour clearance`);
+    assert.equal(app.alerts.length, 1);
+    assert.deepEqual(app.pcbDocument.captureGeometry(), before);
+}
+
+{
+    const app = fixture();
+    const source = track([{ x: 0, y: 0 }, { x: 5, y: 0 }]);
+    app.tracks.push(source, track([{ x: 10, y: 0 }, { x: 15, y: 0 }], 'A', { layer: 'bottom-copper' }));
+    const fill = new CopperFill({ layer: 'top-copper', net: 'B' });
+    setComputedFill(fill, [{ outer: [
+        { x: 8, y: -2 }, { x: 12, y: -2 }, { x: 12, y: 2 }, { x: 8, y: 2 },
+    ], holes: [] }]);
+    app.boardShapes.push(fill);
+    const before = app.pcbDocument.captureGeometry();
+    dragEnd(app, source, { x: 10, y: 0 });
+    assert.equal(app.alerts.length, 0, 'Dragging a same-net cross-layer join also reserves Via pour clearance');
+    assert.equal(app.vias.length, 1);
+    assert.equal(app.vias[0].net, 'A');
+    assert.equal(fill.net, 'B');
+    assertUndo(app, before, app.pcbDocument.captureGeometry());
 }
 
 {

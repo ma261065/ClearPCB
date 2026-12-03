@@ -6,7 +6,7 @@ import { deserializeComponent } from '../../core/SchematicDocument.js';
 import { serializeGridSettings, restoreGridSettings } from '../../shared/ui/viewport.js';
 import { cancelSchematicInteractions } from './schematic-interaction-routing.js';
 import { cancelSchematicPropertyPreview } from './properties.js';
-import { errorMessage } from '../../core/errors.js';
+import { errorMessage, isAbortError } from '../../core/errors.js';
 import { duplicateIdRepairMessage, repairDuplicateIds } from '../../core/project-format.js';
 import { showSaveToast } from './ribbon.js';
 import { updateUndoRedoButtons } from './ui-utils.js';
@@ -152,7 +152,7 @@ export async function loadProjectDocument(app, data) {
     }
 }
 
-/** @param {SchematicEditor} app @param {'new'|'open'|'import'} reason */
+/** @param {SchematicEditor} app @param {'new'|'open'|'import'|'close'} reason */
 export function notifyDocumentReplaced(app, reason) {
     if (app.project) app.project.notifyDocumentReplaced(reason);
     else app.onDocumentReplaced();
@@ -281,6 +281,7 @@ export function clearDocument(app) {
     clearAllShapes(app);
     clearAllComponents(app);
     clearConnectionDots(app);
+    app.document.directPinNets = [];
     resetWireLabelCounter();
     resetNetNameCounter();
     app.viewport.resetView();
@@ -323,6 +324,49 @@ export async function newFile(app) {
     }
 }
 
+/** @param {SchematicEditor} app */
+export async function closeFile(app) {
+    if (!canReplaceDocument(app)) return;
+    const fileName = app.fileManager.fileName;
+    let discarded = false;
+    if (app.project?.isDirty ?? app.fileManager.isDirty) {
+        const choice = await app.confirmSaveChanges('Save changes before closing the current file?');
+        if (choice === 'cancel') return;
+        discarded = choice === 'discard';
+        if (!canReplaceDocument(app)) return;
+        if (choice === 'save') {
+            const result = await saveFile(app);
+            if (!result.success) return;
+            if (!result.clean || (app.project?.isDirty ?? app.fileManager.isDirty)) {
+                await app.alert('The file changed while saving. Save the remaining changes before closing.', { title: 'Unsaved Changes' });
+                return;
+            }
+        }
+    }
+    if (!canReplaceDocument(app)) return;
+    try {
+        if (app.project) await app.project.reset({ autosave: false });
+        else {
+            clearDocument(app);
+            app.fileManager.newDocument(/** @type {Parameters<typeof app.fileManager.newDocument>[0]} */ (serializeDocument(app)), { autosave: false });
+        }
+        app.fileManager.clearAutoSave(fileName);
+        updateTitle(app);
+        notifyDocumentReplaced(app, 'close');
+    } catch (error) {
+        app.alert('Failed to close file: ' + errorMessage(error), { title: 'Close Failed' });
+        return;
+    }
+    if (discarded && app.project?.onCloseWithoutSaving) {
+        try {
+            await app.project.onCloseWithoutSaving();
+        } catch (error) {
+            await app.alert('The file was closed, but the welcome screen could not be shown: ' + errorMessage(error),
+                { title: 'Welcome Screen Failed' });
+        }
+    }
+}
+
 /**
  * Serializes and saves the document using the file manager. Shows toast on success.
  * @param {SchematicEditor} app
@@ -339,7 +383,8 @@ export async function saveFile(app) {
         updateTitle(app);
         showSaveToast(app, 'Saved');
         console.log('Saved:', result.fileName);
-    } else if (result.errorName === 'NotAllowedError' || result.errorName === 'SecurityError') {
+    } else if (result.errorName === 'NotAllowedError' || result.errorName === 'SecurityError'
+        || result.errorName === 'TimeoutError') {
         const retry = await app.confirm(
             'The browser could not write to the current file. Your changes are still open and unsaved. Choose Save As to grant access to a file again, or save a new copy in another folder.',
             { title: 'File Access Required', okText: 'Save As', cancelText: 'Cancel' });
@@ -378,14 +423,15 @@ export async function saveFileAs(app) {
  * @returns {Promise<SaveResult>}
  */
 async function writeDocument(app, saveAs) {
-    let data;
     try {
-        data = serializeProjectDocument(app);
+        const data = serializeProjectDocument(app);
+        return await (saveAs ? app.fileManager.saveAs(data) : app.fileManager.save(data));
     } catch (error) {
-        console.error('Save snapshot failed:', error);
-        return { success: false, error: error instanceof Error ? error.message : String(error) };
+        if (isAbortError(error)) return { success: false, cancelled: true };
+        console.error('Save failed:', error);
+        return { success: false, error: errorMessage(error),
+            errorName: error instanceof Error ? error.name : undefined };
     }
-    return /** @type {Promise<SaveResult>} */ (saveAs ? app.fileManager.saveAs(data) : app.fileManager.save(data));
 }
 
 /**
@@ -415,10 +461,10 @@ export async function loadOpenedProject(app, result) {
  * @param {SchematicEditor} app
  */
 export async function openFile(app) {
-    if (!canReplaceDocument(app)) return;
+    if (!canReplaceDocument(app)) return false;
     if (app.project?.isDirty ?? app.fileManager.isDirty) {
         if (!await app.confirm('You have unsaved changes. Open another file anyway?', { title: 'Unsaved Changes', okText: 'Yes', cancelText: 'No', defaultCancel: true })) {
-            return;
+            return false;
         }
     }
 
@@ -428,12 +474,14 @@ export async function openFile(app) {
         if (result.success) {
             await loadOpenedProject(app, /** @type {OpenSuccess} */ (result));
             console.log('Opened:', result.fileName);
+            return true;
         } else if (result.error) {
             app.alert('Failed to open: ' + result.error, { title: 'Open Failed' });
         }
     } catch (err) {
         app.alert('Failed to open file: ' + errorMessage(err), { title: 'Open Failed' });
     }
+    return false;
 }
 
 /**
@@ -444,10 +492,10 @@ export async function openFile(app) {
  * @param {string} name - The recents entry / file name to reopen.
  */
 export async function openRecentFile(app, name) {
-    if (!canReplaceDocument(app)) return;
+    if (!canReplaceDocument(app)) return false;
     if (app.project?.isDirty ?? app.fileManager.isDirty) {
         if (!await app.confirm('You have unsaved changes. Open another file anyway?', { title: 'Unsaved Changes', okText: 'Yes', cancelText: 'No', defaultCancel: true })) {
-            return;
+            return false;
         }
     }
 
@@ -457,12 +505,14 @@ export async function openRecentFile(app, name) {
         if (result.success) {
             await loadOpenedProject(app, /** @type {OpenSuccess} */ (result));
             console.log('Opened recent:', result.fileName);
+            return true;
         } else if (result.error) {
             app.alert('Failed to open: ' + result.error, { title: 'Open Failed' });
         }
     } catch (err) {
         app.alert('Failed to open file: ' + errorMessage(err), { title: 'Open Failed' });
     }
+    return false;
 }
 
 /**

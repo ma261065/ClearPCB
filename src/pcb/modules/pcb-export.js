@@ -256,7 +256,7 @@ export function clonePcbViewportForExport(app, opts) {
     svgNode.querySelectorAll('.pcb-fp-lod').forEach((element) => element.remove());
 
     // Strip transient selection / hover halos.
-    svgNode.querySelectorAll('.pcb-track-selection, .pcb-track-hover')
+    svgNode.querySelectorAll('.pcb-track-selection, .pcb-track-hover, .pcb-image-hover-outline')
         .forEach((el) => el.remove());
 
     // Copper-removal hatching is an on-screen aid; exports show those shapes as outlines.

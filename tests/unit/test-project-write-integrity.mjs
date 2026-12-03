@@ -17,6 +17,7 @@ globalThis.localStorage = {
 installFakeDom();
 const { FileManager, readProjectFile } = await import('../../src/core/FileManager.js');
 const { ProjectDocument } = await import('../../src/core/ProjectDocument.js');
+const { MoveVertexCommand } = await import('../../src/core/pcb-track-commands.js');
 const { ProjectIntegrityError, assertSupportedPcb, defaultPcbStackup, storableProject, validateEditableProject } =
     await import('../../src/core/project-format.js');
 const { compactProjectAliases } = await import('../../src/core/project-field-aliases.js');
@@ -143,6 +144,47 @@ const corrupt = () => {
     badPadBond.pcb.tracks[0].nd.pad = [30, 30];
     await assert.rejects(project.load(badPadBond), /physical pad position/,
         'A track cannot claim a pad while its node is elsewhere');
+    const displacedPadBond = structuredClone(bonded);
+    displacedPadBond.pcb.tracks[0].nd.pad[1] -= 0.159;
+    const beforeCheck = JSON.stringify(displacedPadBond);
+    assert.throws(() => storableProject(displacedPadBond),
+        error => error instanceof ProjectIntegrityError && /physical pad position/.test(error.message),
+        'Saving and autosaving must reject the same displaced pad bond that opening rejects');
+    assert.equal(JSON.stringify(displacedPadBond), beforeCheck, 'The integrity check never repairs or moves authored geometry');
+    const { manager, events } = managerWithHandle();
+    for (const save of ['save', 'saveAs']) {
+        const result = await manager[save](displacedPadBond);
+        assert.equal(result.success, false);
+        assert.match(result.error, /physical pad position/);
+    }
+    assert.deepEqual(events, [], 'A displaced pad bond is caught before opening the existing file for writing');
+    assert.equal(pickerShown, 0, 'Invalid pad bonds do not open a Save As picker');
+    const recoveryManager = new FileManager();
+    recoveryManager.setFileName('pad-bond.cpcb');
+    recoveryManager.autoSaveToStorage(bonded);
+    const recoveryKey = recoveryManager.autoSavePrefix + 'pad-bond.cpcb';
+    const goodRecovery = stored.get(recoveryKey);
+    let autoSaveError;
+    recoveryManager.onAutoSaveError = error => { autoSaveError = error; };
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+        recoveryManager.autoSaveToStorage(displacedPadBond);
+    } finally {
+        console.error = originalError;
+    }
+    await Promise.resolve();
+    assert.ok(goodRecovery);
+    assert.equal(stored.get(recoveryKey), goodRecovery, 'A stale physical bond cannot replace the last good autosave');
+    assert.ok(autoSaveError instanceof ProjectIntegrityError);
+    const nodeMove = new MoveVertexCommand(project.pcbDocument.tracks[0], 'pad', 6.19, -10, 6.19, -10.159);
+    for (const action of ['execute', 'undo', 'execute']) {
+        nodeMove[action]();
+        const saved = storableProject(project.serialize());
+        await new ProjectDocument().load(saved);
+        assert.equal(project.pcbDocument.tracks[0].padConnections.has('pad'), action === 'undo',
+            'Moving a pad-anchored node and undoing/redoing it always leaves a reopenable project');
+    }
 
     const removed = project.serialize();
     removed.schematic.components = [];

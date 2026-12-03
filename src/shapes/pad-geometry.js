@@ -1,9 +1,16 @@
 /** Physical pad geometry in SVG-Y-down millimetres; no rendering or file output. */
+import { pcbCoordinate } from '../shared/pcb/position.js';
 
 /** @typedef {{x: number, y: number}} Point */
 /** @typedef {{shape: string, layers: string, x: number, y: number, size: number, drill: number, width?: number, height?: number, ratio?: number, rotation?: number}} PadGeometryLike */
 /** @typedef {{x: number, y: number, w: number, h: number, shape: string, rotation?: number, rad?: number}} PadFlash */
 /** @typedef {{x: number, y: number, w?: number, h?: number, shape?: string, rotation?: number, rad?: number}} PadFlashLike */
+
+/** @param {{shape:string, size:number, ratio?:number}} pad */
+export function standalonePadWidth(pad) {
+    const ratio = ['stadium', 'rectangle', 'oval'].includes(pad.shape) ? pad.ratio || 2 : 1;
+    return pcbCoordinate(pad.size * ratio);
+}
 
 /** @param {PadGeometryLike} pad */
 function flashShape(pad) {
@@ -22,8 +29,7 @@ export function padLayers(pad) {
 /** Geometric aperture descriptor, also usable with detached plain pad data. */
 /** @param {PadGeometryLike} pad */
 export function padFlash(pad) {
-    const ratio = ['stadium', 'rectangle', 'oval'].includes(pad.shape) ? pad.ratio || 2 : 1;
-    const width = typeof pad.width === 'number' && Number.isFinite(pad.width) ? pad.width : pad.size * ratio;
+    const width = typeof pad.width === 'number' && Number.isFinite(pad.width) ? pad.width : standalonePadWidth(pad);
     const height = typeof pad.height === 'number' && Number.isFinite(pad.height) ? pad.height : pad.size;
     return {
         x: pad.x, y: pad.y,
@@ -108,8 +114,7 @@ export function padHitTest(pad, point) {
     const dy = point.y - pad.y;
     const x = dx * Math.cos(angle) - dy * Math.sin(angle);
     const y = dx * Math.sin(angle) + dy * Math.cos(angle);
-    const ratio = ['stadium', 'rectangle', 'oval'].includes(pad.shape) ? pad.ratio || 2 : 1;
-    const halfWidth = (typeof pad.width === 'number' && Number.isFinite(pad.width) ? pad.width : pad.size * ratio) / 2;
+    const halfWidth = (typeof pad.width === 'number' && Number.isFinite(pad.width) ? pad.width : standalonePadWidth(pad)) / 2;
     const halfHeight = (typeof pad.height === 'number' && Number.isFinite(pad.height) ? pad.height : pad.size) / 2;
     if (pad.shape === 'round' || pad.shape === 'oval') {
         return (x / halfWidth) ** 2 + (y / halfHeight) ** 2 <= 1;

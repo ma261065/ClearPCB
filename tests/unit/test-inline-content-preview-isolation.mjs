@@ -6,6 +6,7 @@ import { createPcbText, TEXT_LAYERS } from '../../src/core/pcb-text.js';
 import { AddTextCommand, getTextPosePreviewTexts } from '../../src/pcb/modules/text-commands.js';
 import { cancelPictureCopperRefresh } from '../../src/pcb/modules/picture-refresh.js';
 import { measureText } from '../../src/shared/pcb/stroke-font.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 import { loadPcb } from '../../src/pcb/modules/project-state.js';
 import { attachPropertyPanelHarness } from './helpers/property-panel-controls.mjs';
 import { activeTextInlineEdit } from '../../src/pcb/modules/text-inline-edit.js';
@@ -55,7 +56,7 @@ const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 
 function fixture(layer, extraTexts = 0, isNew = false) {
     const pcbDocument = new PcbDocument();
-    const text = createPcbText({ id: 'text', content: isNew ? '' : 'Original', layer, x: Math.PI, y: -Math.E,
+    const text = createPcbText({ id: 'text', content: isNew ? '' : 'Original', layer, x: 3.142, y: -2.718,
         rotation: 37.123456789, size: 1.23456789, strokeWidth: 0.123456789 });
     let content = text.content, contentReads = 0, mapCopies = 0;
     Object.defineProperty(text, 'content', { enumerable: true,
@@ -153,7 +154,9 @@ for (const layer of TEXT_LAYERS) for (const finish of ['commit', 'cancel', 'deac
         const nextLayer = layer.startsWith('bottom-') ? 'top-silk' : 'bottom-silk';
         const shift = measureText(draft.content, draft.size) * (nextLayer.startsWith('bottom-') ? 1 : -1);
         fields.get('pcbPropTextLayer').fire('change', nextLayer);
-        assert.equal(text.x, original.x + shift * Math.cos(original.rotation * Math.PI / 180),
+        const shifted = pcbPosition({ x: original.x + shift * Math.cos(original.rotation * Math.PI / 180),
+            y: original.y - shift * Math.sin(original.rotation * Math.PI / 180) });
+        assert.equal(text.x, shifted.x,
             'Side changes use the displayed content width, not the original model content');
         assert.equal(draft.x, text.x);
         assert.equal(draft.layer, nextLayer);
@@ -243,12 +246,13 @@ for (const commit of [false, true]) {
 
 for (const finish of ['cancel', 'blank', 'accept']) for (const committedStyle of [false, true]) {
     const { app, text, other } = fixture('top-silk', 0, true);
-    const originalSize = text.size, size = 3.123456789;
+    const originalSize = text.size, size = 3.123456789, committedSize = 3.123;
     try {
         app._startTextInlineEdit(text, null, { isNewPlacement: true });
         activeTextInlineEdit(app).input.fire('input', finish === 'blank' ? '  ' : 'New label');
         fields.get('pcbPropTextSize').fire('input', size);
         assert.equal(text.size, originalSize);
+        assert.equal(app.texts.get(text.id).size, size, 'Style preview retains input precision');
         assert.equal(text.content, '');
         if (committedStyle) fields.get('pcbPropTextSize').fire('change', size);
         app._endTextInlineEdit(finish !== 'cancel');
@@ -256,18 +260,18 @@ for (const finish of ['cancel', 'blank', 'accept']) for (const committedStyle of
         assert.equal(getTextPosePreviewTexts(app), undefined);
         if (finish === 'accept') {
             assert.equal(text.content, 'New label');
-            assert.equal(text.size, size);
+            assert.equal(text.size, committedSize);
             assert.equal(app.history.undoStack.length, 3, 'Add, style and accepted content remain independent');
             app.history.undo();
             assert.equal(text.content, '');
-            assert.equal(text.size, size);
+            assert.equal(text.size, committedSize);
             app.history.undo();
             assert.equal(text.size, originalSize);
             app.history.undo();
             assert.equal(app.texts.has(text.id), false);
             while (app.history.redo()) {}
             assert.equal(app.texts.get(text.id).content, 'New label');
-            assert.equal(app.texts.get(text.id).size, size);
+            assert.equal(app.texts.get(text.id).size, committedSize);
         } else {
             assert.equal(app.texts.has(text.id), false);
             const styled = committedStyle || finish === 'blank';
@@ -275,7 +279,7 @@ for (const finish of ['cancel', 'blank', 'accept']) for (const committedStyle of
             if (styled) {
                 app.history.undo();
                 assert.equal(app.texts.get(text.id).content, '');
-                assert.equal(app.texts.get(text.id).size, size);
+                assert.equal(app.texts.get(text.id).size, committedSize);
                 app.history.undo();
                 assert.equal(app.texts.get(text.id).size, originalSize);
                 app.history.undo();

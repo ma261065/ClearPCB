@@ -9,7 +9,7 @@ import { reconcileRatsnest } from './ratsnest.js';
 import { collectBondedCopper } from './track-connections.js';
 import { copperBoardWith } from './track-connections.js';
 import { hitTestTrackEdge } from './track-edits.js';
-import { cancelVertexDrag, isDraggingTrack } from './track-drag.js';
+import { cancelVertexDrag, getVertexDrag, isDraggingTrack } from './track-drag.js';
 import { reconcileCopperRegion } from './track-drop.js';
 import { RemoveTrackCommand, RemoveViaCommand, AddTrackCommand, AddViaCommand, CompoundCommand, ModifyTrackCommand, ModifyTrackGraphCommand, ModifyViaCommand, ModifyViasCommand, canonicalTrack, beginTrackPropertyPreview, finishTrackPropertyPreview } from './track-commands.js';
 import { setSelectionInteraction } from './selection-interaction.js';
@@ -19,7 +19,7 @@ import { canFillTrackLoop, fillTrackLoop } from './track-shape-conversion.js';
 import { showAlert } from '../../shared/ui/modal.js';
 import { renderPcbSelectionAnchors } from './selection-anchors.js';
 import { getLastPointerWorld } from './cursor-state.js';
-import { formatNumberInputValue } from '../../core/number-inputs.js';
+import { formatNumberInputValue, formatPositionInputValue } from '../../core/number-inputs.js';
 import { releasePropertyEditor, setPropertyEditor } from './property-editors.js';
 import { isEditorActive } from './pcb-editor-api.js';
 import { clearTrackSelection, getTrackEdit, selectTrackOrVia, trackContextActions } from './track-select.js';
@@ -40,7 +40,7 @@ import { refreshTrackSelectionHalo } from './copper-halos.js';
 /** @typedef {{tracks: Set<Track>, vias: Set<Via>, padNets: Set<string>, padNetByKey: Map<string, string>}} BondedCopperGroup */
 /** @typedef {import('../../core/CommandHistory.js').HistoryCommand} HistoryCommand */
 /** @typedef {import('../../shapes/pad.js').Pad} Pad */
-/** @typedef {{min?: number, max?: number, step?: number, normalize?: (value: number) => number}} TrackNumberExtra */
+/** @typedef {{min?: number, max?: number, step?: number, normalize?: (value: number) => number} & Pick<PropertyField, 'numberFormat'|'format'>} TrackNumberExtra */
 
 const COPPER_LAYERS = PCB_LAYERS.filter((layer) => layer.id === 'top-copper' || layer.id === 'bottom-copper');
 
@@ -94,7 +94,10 @@ function createTrackPropertyBinding(app, track, scope = {}, refresh = () => {}) 
         .map(([id]) => track.getEdgeLayer(id));
     const editable = () => !disposed && isEditorActive(app) && !track.locked
         && layers().every(layer => isLayerVisible(layer) && !isLayerLocked(layer));
-    const currentTrack = () => preview?.track || track;
+    const currentTrack = () => {
+        const drag = getVertexDrag(app);
+        return preview?.track || (drag?.original === track ? drag.track : track);
+    };
     // A node picked up from a midpoint "+" (or any unfinished drag) shows a preview
     // copy of this track on the board. Panel edits change the real track, so drop
     // the pickup first or the edit would miss (discrete fields) or fail (numeric fields).
@@ -261,21 +264,42 @@ function bindTrackWidth(binding, edgeId = null) {
  * @param {string} nodeId
  */
 export function showTrackNodeProperties(app, track, nodeId) {
+    track = canonicalTrack(app, track);
     const node = track.nodes.get(nodeId);
     if (!node) return;
     /** @type {TrackPropertyBinding} */
     let binding;
+    /** @param {'x'|'y'} axis */
+    const positionField = axis => {
+        const sign = axis === 'y' ? -1 : 1;
+        return binding.numberField(axis, axis === 'x' ? 'pcbPropTrackNodeX' : 'pcbPropTrackNodeY',
+            `${axis.toUpperCase()} (mm)`, {
+                read: current => sign * (current.nodes.get(nodeId)?.[axis] ?? NaN),
+                changed: (current, value) => Math.abs(current.nodes.get(nodeId)[axis] - sign * value) >= 1e-9,
+                apply: (current, value, before) => {
+                    const point = current.nodes.get(nodeId);
+                    const original = before.nodes?.[nodeId];
+                    if (!point || !original) throw new Error('Cannot edit a missing track node.');
+                    point[axis] = sign * value;
+                    const connection = before.padConnections?.[nodeId];
+                    if (connection && point.x === original.x && point.y === original.y) {
+                        current.padConnections.set(nodeId, { ...connection });
+                    } else {
+                        current.padConnections.delete(nodeId);
+                    }
+                    current.invalidate();
+                },
+                fills: true,
+            }, { step: app.viewport?.gridSize || 0.1, numberFormat: 'position', format: formatPositionInputValue });
+    };
     /** @returns {PropertyPanel} */
     const describe = () => {
-        const current = track.nodes.get(nodeId);
         return {
             title: 'Track Node',
             actions: pathPropertyActions(trackContextActions(app, track, nodeId), 'pcbTrackAction', () => binding.prepare()),
             fields: [
-                { key: 'x', id: 'pcbPropTrackNodeX', type: 'readout', label: 'X (mm)',
-                    value: current ? formatNumberInputValue(current.x) : '' },
-                { key: 'y', id: 'pcbPropTrackNodeY', type: 'readout', label: 'Y (mm)',
-                    value: current ? formatNumberInputValue(-current.y || 0) : '' },
+                positionField('x'),
+                positionField('y'),
                 bindTrackCornerRadius(binding, nodeId),
             ],
         };

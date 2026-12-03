@@ -80,6 +80,54 @@ const redundantFill = new CopperFill({ kind: 'polygon', outline: points, segment
 assert.equal('segmentBulges' in redundantFill, false);
 assert.deepEqual(CopperFill.fromJSON(redundantFill).toJSON(), redundantFill);
 
+{
+    const legacyPoints = [{ x: 0, y: 0 }, { x: 0.0004, y: 0 }, { x: 10, y: 0 },
+        { x: 10, y: 10 }, { x: 0, y: 10 }];
+    const legacyShape = boardShape({ id: 'legacy', layer: 'top-silk', points: legacyPoints,
+        segmentWidths: { 0: 0.4, 1: 0.4, 2: 0.5 }, segmentBulges: { 2: 0.15 }, nodeCornerRadii: { 4: 0.25 } });
+    const legacyOutline = boardShape({ id: 'outline', layer: 'board-outline', points: legacyPoints });
+    const legacyFill = { type: 'fill', id: 'legacy-fill', kind: 'polygon', l: 'top-copper',
+        pts: legacyPoints.map(({ x, y }) => [x, y]), segmentBulges: { 2: 0.15 }, nodeCornerRadii: { 4: 0.25 } };
+    const data = { stackup: defaultPcbStackup(), boardShapes: [legacyShape, legacyOutline, legacyFill] };
+    const original = structuredClone(data);
+    const model = new PcbDocument();
+    model.load(data);
+    const [artwork, outline, loadedFill] = model.boardShapes;
+    for (const polygon of [artwork, outline, loadedFill]) {
+        assert.deepEqual(polygon.points, [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }]);
+    }
+    assert.deepEqual(artwork.segmentWidths, { 0: 0.4, 1: 0.5 });
+    assert.deepEqual(artwork.segmentBulges, { 1: 0.15 });
+    assert.deepEqual(artwork.nodeCornerRadii, { 3: 0.25 });
+    assert.deepEqual(loadedFill.segmentBulges, { 1: 0.15 });
+    assert.deepEqual(loadedFill.nodeCornerRadii, { 3: 0.25 });
+    assert.deepEqual(data, original, 'Loading does not mutate the source project');
+    const reopened = new PcbDocument();
+    reopened.load(model.serialize());
+    assert.deepEqual(reopened.serialize().boardShapes, model.serialize().boardShapes);
+
+    const wraparound = boardShape({ id: 'wraparound', layer: 'top-silk',
+        points: [legacyPoints[0], ...legacyPoints.slice(2), legacyPoints[1]],
+        segmentWidths: { 0: 0.4, 3: 0.5, 4: 0.4 }, segmentBulges: { 3: 0.15 } });
+    const wrapModel = new PcbDocument();
+    wrapModel.load({ stackup: defaultPcbStackup(), boardShapes: [wraparound] });
+    assert.deepEqual(wrapModel.boardShapes[0].points, artwork.points);
+    assert.deepEqual(wrapModel.boardShapes[0].segmentWidths, { 0: 0.4, 3: 0.5 });
+    assert.deepEqual(wrapModel.boardShapes[0].segmentBulges, { 3: 0.15 });
+
+    for (const [override, message] of [
+        [{ segmentBulges: { 0: 0.25 } }, /curved edge/],
+        [{ segmentWidths: { 0: 0.4, 1: 0.5 } }, /conflicting width/],
+    ]) {
+        const invalid = { ...data, boardShapes: [{ ...legacyShape, ...override }] };
+        assert.throws(() => model.load(invalid), message);
+        assert.deepEqual(model.serialize().boardShapes, reopened.serialize().boardShapes,
+            'A failed load preserves the current document');
+    }
+    assert.throws(() => model.load({ ...data, boardShapes: [{ ...legacyFill, segmentBulges: { 0: 0.25 } }] }),
+        /Cannot load polygon "legacy-fill": rounding collapses a curved edge/);
+}
+
 const graphOptions = {
     id: 'schematic-polygon', closed: true, isRect: false, lineWidth: 0.2,
     graphNodes: Object.fromEntries(points.map((point, i) => [`n${i}`, point])),

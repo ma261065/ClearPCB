@@ -4,7 +4,8 @@ import { PcbDocument } from '../../src/core/PcbDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { Track } from '../../src/shapes/track.js';
 import { CopperFill } from '../../src/shapes/copper-fill.js';
-import { captureBoardShapeState } from '../../src/core/pcb-board-shapes.js';
+import { captureBoardShapeState, cloneShapeGeometry, commitShapeGeometry } from '../../src/core/pcb-board-shapes.js';
+import { normalizeFillPositions } from '../../src/core/pcb-shape-positions.js';
 import { setPropertyEditor } from '../../src/pcb/modules/property-editors.js';
 import { setBoardShapeNodeFocus, setBoardShapeSegmentFocus } from '../../src/pcb/modules/board-shape-state.js';
 import { getPcbPaste } from '../../src/pcb/modules/pcb-paste.js';
@@ -95,6 +96,7 @@ function fixture() {
     };
     const shape = { id: 'rect', kind: 'rect', layer: 'top-silk', lineWidth: 0.234567,
         points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }] };
+    commitShapeGeometry(shape, cloneShapeGeometry(shape));
     model.boardShapes.push(shape);
     setPcbSelection(app, [{ kind: 'shape', object: shape }]);
     return { app, shape, model, events };
@@ -160,6 +162,7 @@ for (const dispatch of dispatches.slice(1)) {
     for (const size of [3, 4]) {
         const { app, model, shape } = fixture();
         const fill = new CopperFill({ outline: shape.points.slice(0, size) });
+        normalizeFillPositions(fill);
         model.boardShapes.splice(0, 1, fill);
         setPcbSelection(app, [{ kind: 'fill', object: fill }]);
         setBoardShapeNodeFocus(app, { shapeId: fill.id, index: 1 });

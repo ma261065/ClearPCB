@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { openPcb, viewportSettled } from './helpers/editor-helpers.mjs';
 
-function changedPixels(page, first, second) {
-    return page.evaluate(async ([before, after]) => {
+function changedPixels(page, first, second, hole = null) {
+    return page.evaluate(async ([before, after, hole]) => {
         const images = await Promise.all([before, after].map(bytes =>
             createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }))));
         const arrays = images.map(image => {
@@ -11,16 +11,50 @@ function changedPixels(page, first, second) {
             ctx.drawImage(image, 0, 0);
             return ctx.getImageData(0, 0, image.width, image.height).data;
         });
+        const { width, height } = images[0];
+        images.forEach(image => image.close());
+        if (hole) {
+            // Composited SVG and settled SVG can antialias differently. Compare copper
+            // coverage within one device pixel, not the grid or edge intensities.
+            const masks = arrays.map(bytes => Uint8Array.from({ length: width * height }, (_, i) => {
+                const r = bytes[i * 4], g = bytes[i * 4 + 1], b = bytes[i * 4 + 2];
+                return r - g > 32 && r - b > 32 ? 1 : b - r > 32 && b - g > 32 ? 2 : 0;
+            }));
+            const matches = (mask, x, y, colour) => {
+                for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+                    const xx = x + dx, yy = y + dy;
+                    if (xx >= 0 && xx < width && yy >= 0 && yy < height
+                        && mask[yy * width + xx] === colour) return true;
+                }
+                return false;
+            };
+            const scale = width / window.innerWidth;
+            const cx = hole.x * scale, cy = hole.y * scale, radius = (hole.radius - 2) * scale;
+            const holeCopper = [0, 0];
+            let changed = 0, holePixels = 0;
+            for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+                const i = y * width + x;
+                if (masks[0][i] !== masks[1][i]
+                    && (masks[0][i] && !matches(masks[1], x, y, masks[0][i])
+                        || masks[1][i] && !matches(masks[0], x, y, masks[1][i]))) changed++;
+                if ((x + 0.5 - cx) ** 2 + (y + 0.5 - cy) ** 2 < radius ** 2) {
+                    holePixels++;
+                    for (let index = 0; index < masks.length; index++) {
+                        if (masks[index][i]) holeCopper[index]++;
+                    }
+                }
+            }
+            return { changed, total: width * height, holeCopper, holePixels };
+        }
         let changed = 0;
         for (let i = 0; i < arrays[0].length; i += 4) {
             if ([0, 1, 2].some(c => Math.abs(arrays[0][i + c] - arrays[1][i + c]) > 8)) changed++;
         }
-        images.forEach(image => image.close());
         return { changed, total: arrays[0].length / 4 };
-    }, [[...first], [...second]]);
+    }, [[...first], [...second], hole]);
 }
 
-export const scenarios = [{
+const copperPanScenario = {
     name: 'PCB pan reuses copper clips while retaining board holes',
     async run(page, url) {
         await openPcb(page, url);
@@ -44,6 +78,8 @@ export const scenarios = [{
             const { syncFromSchematic } = await import('/src/pcb/modules/schematic-sync.js');
             syncFromSchematic(window.bootstrap.pcbApp);
             window.bootstrap.pcbApp.fitToContent();
+            // The hole's foreground drawing must not conceal a broken copper clip.
+            window.bootstrap.pcbApp.getLayerGroup('hole').setAttribute('visibility', 'hidden');
         });
         await viewportSettled(page, 'pcb');
         const start = await page.evaluate(() => {
@@ -68,7 +104,10 @@ export const scenarios = [{
         await viewportSettled(page, 'pcb');
         const during = await page.evaluate(() => {
             const v = window.bootstrap.pcbApp.viewport;
-            return { viewBox: v.svg.getAttribute('viewBox'), transform: v.panWrapper.style.transform };
+            const centre = v.worldToScreen({ x: 40, y: -40 });
+            const rect = v.container.getBoundingClientRect();
+            return { viewBox: v.svg.getAttribute('viewBox'), transform: v.panWrapper.style.transform,
+                hole: { x: rect.left + centre.x, y: rect.top + centre.y, radius: 3 * v.scale } };
         });
         assert.equal(during.viewBox, start.viewBox, 'Pan translates artwork without changing the SVG viewBox');
         assert.match(during.transform, /^translate3d\(160px, 80px, 0px\)$/, 'Artwork follows the wrapper');
@@ -76,9 +115,11 @@ export const scenarios = [{
         await page.mouse.up({ button: 'right' });
         await viewportSettled(page, 'pcb');
         const afterRelease = await page.screenshot();
-        const pixels = await changedPixels(page, beforeRelease, afterRelease);
+        const pixels = await changedPixels(page, beforeRelease, afterRelease, during.hole);
+        assert.ok(pixels.holePixels > 0, 'The hole interior is included in the visual check');
+        assert.deepEqual(pixels.holeCopper, [0, 0], 'The hole contains no copper during or after panning');
         assert.ok(pixels.changed / pixels.total < 0.005,
-            `Translated artwork matches settled rendering, including holes: ${JSON.stringify(pixels)}`);
+            `Translated copper coverage matches settled rendering: ${JSON.stringify(pixels)}`);
         const result = await page.evaluate(() => {
             const svg = window.bootstrap.pcbApp.viewport.svg;
             const probe = window.pcbPanProbe;
@@ -93,7 +134,7 @@ export const scenarios = [{
         assert.notEqual(result.viewBox, start.viewBox, 'Real right-button dragging pans the editable board');
         assert.equal(result.mutations, 0, 'Ordinary pan must not rewrite copper clip definitions');
         assert.ok(result.reused && result.holes, 'Both original hole clips remain attached');
-        assert.equal(result.transform, 'translate3d(0px, 0px, 0px)', 'Release resets the wrapper');
+        assert.equal(result.transform, 'none', 'Release removes the compositing transform');
         console.log(`  PCB pan: ${result.mutations} copper-definition mutations over 30 pointer steps`);
         await page.evaluate(() => {
             const app = window.bootstrap.pcbApp;
@@ -161,6 +202,17 @@ export const scenarios = [{
         });
         assert.equal(panel.tracks, 300, 'Panel raster includes all top-side runs, not just visible ones');
         assert.equal(panel.hidden, 0, 'Panel artwork does not bake viewport culling into its bitmap');
+    },
+};
+
+export const scenarios = [copperPanScenario, {
+    name: 'PCB copper pan retains holes at fractional display scaling',
+    async run(page, url) {
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Emulation.setDeviceMetricsOverride', {
+            width: 1400, height: 900, deviceScaleFactor: 1.25, mobile: false,
+        });
+        await copperPanScenario.run(page, url);
     },
 }, {
     name: 'pad-and-via-ghosts-follow-right-drag-pan',

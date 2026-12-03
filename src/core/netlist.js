@@ -11,6 +11,7 @@ import {
     collectCoincidentComponentPins,
     SCHEMATIC_CONNECTION_TOLERANCE,
 } from './component-pin-connectivity.js';
+import { directPinRefs } from './direct-pin-nets.js';
 export { SCHEMATIC_CONNECTION_TOLERANCE } from './component-pin-connectivity.js';
 
 /**
@@ -30,7 +31,18 @@ export { SCHEMATIC_CONNECTION_TOLERANCE } from './component-pin-connectivity.js'
 /** @typedef {import('../components/Component.js').ComponentDefinition} ComponentDefinition */
 /** @typedef {{pins?:SymbolPin[], _source?:string}} ComponentSymbol */
 /** @typedef {{id:string, reference?:string, value?:string, definition?:ComponentDefinition|null, symbol?:ComponentSymbol|null, localToWorld?: (x:number,y:number) => {x:number,y:number}}} SchematicComponent */
-/** @typedef {{shapes?:NetShape[], components?:SchematicComponent[]}} SchematicState */
+/** @typedef {{shapes?:NetShape[], components?:SchematicComponent[], directPinNets?:import('./direct-pin-nets.js').DirectPinNet[]}} SchematicState */
+
+/** @param {NetShape} wire @param {NetShape[]} shapes */
+function labelsForWire(wire, shapes) {
+    const nodes = [...(wire.nodes?.values() || [])];
+    const attached = new Set([...(wire.pinConnections || [])].map(([, connection]) => connection?.componentId));
+    return shapes.filter(label => label.type === 'net' && label.net
+        && (attached.has(label.id) || Number.isFinite(label.x) && Number.isFinite(label.y)
+            && nodes.some(node => Math.hypot(node.x - /** @type {number} */ (label.x),
+                node.y - /** @type {number} */ (label.y)) < SCHEMATIC_CONNECTION_TOLERANCE)))
+        .map(label => /** @type {string} */ (label.net));
+}
 
 /**
  * Extract a netlist from the schematic document's current state.
@@ -45,6 +57,17 @@ export function extractNetlist(schematicApp) {
     const labels = schematicApp.shapes.filter(shape => shape.type === 'net' && shape.net
         && Number.isFinite(shape.x) && Number.isFinite(shape.y));
     const labelIds = new Set(schematicApp.shapes.filter(shape => shape.type === 'net').map(label => label.id));
+    const groups = collectCoincidentComponentPins(schematicApp.components).map(group => {
+        const refs = directPinRefs(group);
+        const pinKeys = new Set(refs.map(pin => JSON.stringify([pin.componentId, pin.pinNumber])));
+        const names = new Set((schematicApp.directPinNets || []).filter(entry =>
+            entry.pins.every(pin => pinKeys.has(JSON.stringify([pin.componentId, String(pin.pinNumber)]))))
+            .map(entry => entry.net));
+        if (names.size > 1) {
+            throw new Error(`Conflicting nets ${[...names].map(net => `"${net}"`).join(' and ')} on directly joined component pins.`);
+        }
+        return { group, refs, name: [...names][0] };
+    });
     /** @type {Map<string, {net:string, point:{x:number,y:number}}>} */
     const labeledPins = new Map();
     for (const component of labels.length ? schematicApp.components : []) {
@@ -74,7 +97,22 @@ export function extractNetlist(schematicApp) {
     for (const shape of schematicApp.shapes) {
         if (shape.type !== 'wire' || !shape.pinConnections) continue;
 
-        const netName = shape.net || 'unconnected';
+        const connectedGroups = groups.filter(({ group, refs, name }) => name && (
+            [...(shape.pinConnections || [])].some(([, conn]) => refs.some(pin =>
+                pin.componentId === conn.componentId && pin.pinNumber === String(conn.pinNumber)))
+            || [...(shape.nodes?.values() || [])].some(node =>
+                Math.hypot(node.x - group.point.x, node.y - group.point.y) < SCHEMATIC_CONNECTION_TOLERANCE)));
+        const directNames = new Set(connectedGroups.map(group => group.name));
+        if (directNames.size > 1) {
+            throw new Error(`Conflicting nets ${[...directNames].map(net => `"${net}"`).join(' and ')} on connected wire.`);
+        }
+        const netName = [...directNames][0] || shape.net || 'unconnected';
+        if (directNames.size) {
+            const labelNames = labelsForWire(shape, schematicApp.shapes);
+            if (labelNames.some(name => name.trim().toUpperCase() !== netName.trim().toUpperCase())) {
+                throw new Error(`Conflicting Net labels "${labelNames.find(name => name.trim().toUpperCase() !== netName.trim().toUpperCase())}" and "${netName}" on connected wire.`);
+            }
+        }
         if (!wireNets.has(netName)) wireNets.set(netName, new Set());
         const pinSet = /** @type {Set<string>} */ (wireNets.get(netName));
 
@@ -115,7 +153,7 @@ export function extractNetlist(schematicApp) {
         if (!wiredPins.has(key)) addPins(net, [key]);
         wiredPins.add(key);
     }
-    for (const group of collectCoincidentComponentPins(schematicApp.components)) {
+    for (const { group, name: named } of groups) {
         const keys = group.pins.map(pin => pin.key);
         const names = [...netMap].filter(([, pins]) => keys.some(key => pins.has(key)))
             .map(([name]) => name);
@@ -124,7 +162,13 @@ export function extractNetlist(schematicApp) {
             throw new Error(`Conflicting nets ${uniqueNames.map(net => `"${net}"`).join(' and ')} on directly joined component pins.`);
         }
         const first = group.pins[0];
-        const net = uniqueNames[0]
+        if (named && uniqueNames.length) {
+            const old = uniqueNames[0];
+            if (old.trim().toUpperCase() !== named.trim().toUpperCase()) {
+                throw new Error(`Conflicting Net labels "${old}" and "${named}" on directly joined component pins.`);
+            }
+        }
+        const net = uniqueNames[0] || named
             || `${first.component.reference || 'U?'}.${first.pin.number}`;
         addPins(net, keys);
         for (const key of keys) wiredPins.add(key);

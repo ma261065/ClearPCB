@@ -30,10 +30,10 @@ const footprint = project.getPcbFootprint(component.id);
 assert.deepEqual(footprint.padOffsets.map(pad => pad.padId), ['1', '1#2', '1#3']);
 assert.deepEqual(footprint.padOffsets.map(pad => pad.number), ['1', '1', '1']);
 assert.deepEqual(footprint.padOffsets[0], {
-    number: '1', padId: '1', dx: -2.123456, dy: -0.25, width: 1.234567, height: 2,
+    number: '1', padId: '1', dx: -2.123456, dy: -0.25, width: 1.235, height: 2,
     drill: 0, slotLength: 0, slotAngle: 0, layer: 'top', shape: 'rect', mask: false, paste: false,
 });
-assert.equal(footprint.padOffsets[1].drill, 0.765432);
+assert.equal(footprint.padOffsets[1].drill, 0.765);
 assert.equal(footprint.padOffsets[1].layer, 'both');
 assert.equal(footprint.padOffsets[2].layer, 'bottom');
 assert.deepEqual(footprint.pasteOffsets, [
@@ -82,17 +82,49 @@ assert.deepEqual(project.getPcbFootprint(component.id), live, 'Saving must not r
 const copy = new ProjectDocument();
 await copy.load(saved);
 const loaded = copy.getPcbFootprint(component.id);
-const round4 = value => Math.round(value * 10000) / 10000;
-assert.deepEqual(loaded.padOffsets, live.padOffsets.map(pad => ({
-    ...pad, dx: round4(pad.dx), dy: round4(pad.dy), width: round4(pad.width),
-    height: round4(pad.height), drill: round4(pad.drill),
-})), 'Embedded footprint coordinates retain the existing four-decimal file precision');
-assert.deepEqual(loaded.pasteOffsets, live.pasteOffsets);
+assert.deepEqual(loaded, live, 'Source footprint geometry survives save/reload without rounding');
 assert.equal(copy.views.size, 0, 'Loaded definitions resolve without constructing either editor');
 await copy.reset();
 assert.equal(copy.getPcbFootprint(component.id), null, 'New clears the source; no stale geometry survives');
 await copy.load(saved);
 assert.deepEqual(copy.getPcbFootprint(component.id), loaded);
+
+for (const [source, shapes] of [
+    ['KiCad', [
+        'PAD~OVAL~-2.123456~0.123456~1.23449~2.34567~1~both~1~1~0.76549~1.56789~0.654321987',
+        'PAD~RECT~2.123456~0.123456~1.23449~2.34567~2~top',
+        'HOLE~0.456789~2.345678~1.23449~2.34567~0.123456789',
+        'SILK~CIRCLE~0.123456~1.234567~1.23449~0.123456~top',
+        'SILK~PATH~M 1.234567 0 A 2.345678 3.456789 12.345678 0 1 4.56789 5.67891~0.123456~top',
+        'COMMENT~id-1.234567',
+    ]],
+    ['EasyEDA', [
+        'PAD~OVAL~100.123456~101.234567~4.8602~8.765432~11~~1~1.234567~~17.123456~~9.876543~0 0 1 1',
+        'HOLE~100.345678~102.456789~1.234567~id-2.345678',
+        'CIRCLE~101.123456~102.234567~4.8602~0.487654~3',
+        'RECT~100.123456~101.234567~4.8602~8.765432~3',
+        'SVGNODE~{"attrs":{"c_etype":"outline3D","c_rotation":"0,0,17.123456","z":"1.234567"},"childNodes":[]}',
+    ]],
+]) {
+    const originalShapes = [...shapes];
+    const bbox = { x: -1.234567, y: 2.345678, width: 3.456789, height: 4.567891 };
+    const sourceProject = new ProjectDocument();
+    sourceProject.schematicDocument.components.push(new Component({
+        name: `Precision-${source}`, _source: source, footprint: 'Precision',
+        symbol: { pins: [{ number: '1' }, { number: '2' }] },
+        footprintShapes: shapes, footprintBBox: bbox,
+    }, { id: 'precise' }));
+    const before = sourceProject.getPcbFootprint('precise');
+    const serialized = JSON.stringify(sourceProject.serialize());
+    const reopened = new ProjectDocument();
+    await reopened.load(JSON.parse(serialized));
+    const definition = reopened.schematicDocument.components[0].definition;
+    assert.deepEqual(definition.footprintShapes, originalShapes, `${source} shape strings remain opaque`);
+    assert.deepEqual(definition.footprintBBox, bbox, `${source} bounding box retains source precision`);
+    assert.deepEqual(reopened.getPcbFootprint('precise'), before, `${source} derived geometry is stable`);
+    assert.deepEqual(shapes, originalShapes, 'Saving does not mutate live source definitions');
+    assert.deepEqual(bbox, { x: -1.234567, y: 2.345678, width: 3.456789, height: 4.567891 });
+}
 
 project.pcbDocument.tracks.length = 0;
 const resistor = new Component(BuiltInComponents.find(item => item.name === 'Resistor'), { id: component.id });

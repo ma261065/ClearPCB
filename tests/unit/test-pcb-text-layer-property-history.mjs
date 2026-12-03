@@ -69,12 +69,12 @@ try {
     app.history.execute(new CompoundCommand([first, second].map(text =>
         new EditTextCommand(app, text.id, { layer: 'bottom-silk' }))));
     assert.equal(titles.length - beforeBatch, 1, 'Compound layer commands refresh properties once, not once per text');
-    assert.equal(titles.at(-1), '2 Selected', 'Layer history must not collapse the multi-selection panel');
+    assert.equal(titles.at(-1), 'Text (2 selected)', 'Layer history must not collapse the multi-selection panel');
     assert.equal(control('pcbPropIntersection_layer').disabled, true);
     assert.equal(control('pcbPropIntersection_layer').value, 'bottom-silk');
     app.history.undo();
     assert.deepEqual([first.layer, second.layer], originals);
-    assert.equal(titles.at(-1), '2 Selected');
+    assert.equal(titles.at(-1), 'Text (2 selected)');
     assert.equal(selectedOption(control('pcbPropIntersection_layer')).textContent, 'Mixed');
     assert.equal(selectedOption(control('pcbPropIntersection_layer')).disabled, true);
     assert.equal(control('pcbPropIntersection_layer').disabled, false);

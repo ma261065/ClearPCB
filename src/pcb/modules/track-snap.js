@@ -482,9 +482,11 @@ export function resolveTrackDrawSnap(app, worldPos, options = {}) {
         if (via) target = { x: via.x, y: via.y };
         else {
             const rawContacts = contactsAt(worldPos);
-            if (rawContacts.length || (target.x === worldPos.x && target.y === worldPos.y)) {
+            // Pours are background coverage, not targets that override grid/axis magnets.
+            const rawEndpoint = rawContacts.some((shape) => shape.type !== 'fill');
+            if (rawEndpoint || (target.x === worldPos.x && target.y === worldPos.y)) {
                 contacts = rawContacts;
-                if (rawContacts.length) target = { ...worldPos };
+                if (rawEndpoint) target = { ...worldPos };
             }
         }
     }

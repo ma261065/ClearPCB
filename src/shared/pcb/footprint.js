@@ -8,6 +8,7 @@
 
 import { MASK_EXPANSION } from './board-geometry.js';
 import { layoutReferenceText, referenceAnchor, REF_DEFAULT_SIZE, REF_DEFAULT_STROKE } from './reference-text.js';
+import { pcbCoordinate } from './position.js';
 
 /** @typedef {{x:number, y:number, width:number, height:number}} FootprintBox */
 /** @typedef {'top'|'bottom'|'both'} PadLayer */
@@ -19,11 +20,21 @@ import { layoutReferenceText, referenceAnchor, REF_DEFAULT_SIZE, REF_DEFAULT_STR
 /** @typedef {{type:'line', x1:number, y1:number, x2:number, y2:number, strokeWidth:number, layer:FootprintLayer, filled?:boolean}} FootprintLine */
 /** @typedef {{type:'circle', cx:number, cy:number, r:number, strokeWidth:number, layer:FootprintLayer, filled?:boolean}} FootprintCircle */
 /** @typedef {{type:'path', d:string, strokeWidth:number, layer:FootprintLayer, filled?:boolean}} FootprintPath */
-/** @typedef {FootprintLine|FootprintCircle|FootprintPath} FootprintGraphic */
+/** @typedef {(FootprintLine|FootprintCircle|FootprintPath) & {padIndex?:number, pasteIndex?:number}} FootprintGraphic */
 /** @typedef {{dx:number, dy:number, rotation:number, z:number}} FootprintModel3d */
 /** @typedef {{pads:FootprintPad[], silks:FootprintGraphic[], outline:FootprintBox|null, courtyard:FootprintBox|null, pasteApertures?:PasteAperture[], model3d?:FootprintModel3d|null}} FootprintGeometry */
 
 const NS = 'http://www.w3.org/2000/svg';
+
+/** @param {number} value @param {string} description */
+function footprintDimension(value, description) {
+    const rounded = pcbCoordinate(value);
+    if (Number.isFinite(value) && value !== 0 && rounded === 0) {
+        throw new Error(`Cannot generate PCB footprint: rounding collapses ${description}.`);
+    }
+    return rounded;
+}
+
 /** @type {WeakMap<SVGGElement, {ref:string, cxRef:number, baseY:number, size:number, strokeWidth:number}>} */
 const referenceGeometry = new WeakMap();
 
@@ -129,17 +140,6 @@ function generateFromShapes(shapes, bbox, source) {
 
     const isEasyEDA = source === 'EasyEDA' || source === 'LCSC';
 
-    // Debug: log all shape prefixes for EasyEDA components
-    if (isEasyEDA && typeof console !== 'undefined') {
-        /** @type {Record<string, number>} */
-        const prefixes = {};
-        for (const s of shapes) {
-            const p = typeof s === 'string' ? s.split('~')[0] : typeof s;
-            prefixes[p] = (prefixes[p] || 0) + 1;
-        }
-        console.log('[PCB footprint] EasyEDA shape types:', prefixes, '| total:', shapes.length);
-    }
-
     /**
      * Extract M/L endpoint coordinates from an SVG path for bounds calculation.
      * Ignores arc parameters and flags which aren't spatial coordinates.
@@ -178,13 +178,31 @@ function generateFromShapes(shapes, bbox, source) {
     for (const shape of shapes) {
         if (typeof shape !== 'string') continue;
         const parts = shape.split('~');
-        if (parts.length < 6) continue;
-        if (shape.startsWith('PAD~') || shape.startsWith('TRACK~')) {
+        if (parts[0] === 'PAD' && parts.length >= 6) {
             maxCoord = Math.max(maxCoord, Math.abs(parseFloat(parts[2]) || 0),
                                           Math.abs(parseFloat(parts[3]) || 0));
+        } else if (['HOLE', 'CIRCLE', 'RECT'].includes(parts[0]) && parts.length >= 4) {
+            maxCoord = Math.max(maxCoord, Math.abs(parseFloat(parts[1]) || 0),
+                                          Math.abs(parseFloat(parts[2]) || 0));
+        } else if (parts[0] === 'TRACK' && parts.length >= 5) {
+            for (const value of parts[4].trim().split(/\s+/)) {
+                maxCoord = Math.max(maxCoord, Math.abs(parseFloat(value) || 0));
+            }
+        } else if ((parts[0] === 'ARC' && parts.length >= 5)
+            || (parts[0] === 'SOLIDREGION' && parts.length >= 4)) {
+            const path = parts[0] === 'ARC' ? parts[4] : parts[3];
+            for (const { cmd, args } of _tokenisePath(path)) {
+                if (cmd.toUpperCase() === 'A') {
+                    for (let i = 0; i + 6 < args.length; i += 7) {
+                        maxCoord = Math.max(maxCoord, Math.abs(args[i + 5]), Math.abs(args[i + 6]));
+                    }
+                } else if (['M', 'L', 'H', 'V', 'T', 'C', 'S', 'Q'].includes(cmd.toUpperCase())) {
+                    for (const value of args) maxCoord = Math.max(maxCoord, Math.abs(value));
+                }
+            }
         }
     }
-    const S = maxCoord > 50 ? 0.254 : 1;
+    const S = isEasyEDA && maxCoord > 50 ? 0.254 : 1;
 
     // Capture the EasyEDA 3D model placement (SVGNODE outline3D). It carries the
     // model's Z rotation (c_rotation = rx,ry,rz), Z height, and — crucially —
@@ -350,9 +368,10 @@ function generateFromShapes(shapes, bbox, source) {
 
             // PAD field [9] = hole radius (official docs), convert to diameter.
             // KiCad pads carry their drill DIAMETER in field [10] instead.
-            const drill = isEasyEDA
+            const rawDrill = isEasyEDA
                 ? (parts.length > 9 ? (parseFloat(parts[9]) || 0) : 0) * 2 * S
                 : (parts.length > 10 ? (parseFloat(parts[10]) || 0) : 0) * S;
+            const drill = footprintDimension(rawDrill, 'pad drill');
 
             // Slotted (oval) drills: EasyEDA field [13] is the slot's full
             // length (10-mil units) and field [14] holds the two slot end-cap
@@ -365,8 +384,9 @@ function generateFromShapes(shapes, bbox, source) {
             let slotAngle = 0;
             if (isEasyEDA && parts.length > 13) {
                 const sl = (parseFloat(parts[13]) || 0) * S;
-                if (sl > drill + 1e-6) {
-                    slotLength = sl;
+                const roundedLength = footprintDimension(sl, 'pad slot length');
+                if (sl > rawDrill + 1e-6) {
+                    slotLength = roundedLength;
                     const pts = (parts[14] || '').trim().split(/\s+/).map(Number);
                     if (pts.length >= 4 && pts.every(Number.isFinite)
                         && (pts[0] !== pts[2] || pts[1] !== pts[3])) {
@@ -377,7 +397,7 @@ function generateFromShapes(shapes, bbox, source) {
                     }
                 }
             } else if (!isEasyEDA) {
-                slotLength = (parseFloat(parts[11]) || 0) * S;
+                slotLength = footprintDimension((parseFloat(parts[11]) || 0) * S, 'pad slot length');
                 slotAngle = parseFloat(parts[12]) || 0;
             }
 
@@ -396,7 +416,8 @@ function generateFromShapes(shapes, bbox, source) {
             }
 
             pads.push({
-                number: num, x: cx, y: cy, width: w, height: h,
+                number: num, x: cx, y: cy,
+                width: footprintDimension(w, 'pad width'), height: footprintDimension(h, 'pad height'),
                 shape: canonicalShape,
                 drill, slotLength, slotAngle, layer: padLayer,
                 mask: hasMask, paste: hasPaste,
@@ -436,7 +457,9 @@ function generateFromShapes(shapes, bbox, source) {
                 case 'OVAL':    canonicalShape = 'oval'; break;
                 default:        canonicalShape = 'rect'; break;
             }
-            pasteApertures.push({ x: cx, y: cy, width: w, height: h, shape: canonicalShape, side });
+            pasteApertures.push({ x: cx, y: cy,
+                width: footprintDimension(w, 'paste width'), height: footprintDimension(h, 'paste height'),
+                shape: canonicalShape, side });
             minX = Math.min(minX, cx - w / 2);
             minY = Math.min(minY, cy - h / 2);
             maxX = Math.max(maxX, cx + w / 2);
@@ -456,7 +479,7 @@ function generateFromShapes(shapes, bbox, source) {
             if (type === 'LINE' && parts.length >= 8) {
                 const x1 = parseFloat(parts[2]), y1 = parseFloat(parts[3]);
                 const x2 = parseFloat(parts[4]), y2 = parseFloat(parts[5]);
-                const sw = parseFloat(parts[6]) || 0.12;
+                const sw = footprintDimension(parseFloat(parts[6]) || 0.12, 'artwork stroke width');
                 if (Number.isFinite(x1) && Number.isFinite(y1)) {
                     silks.push({ type: 'line', x1, y1, x2, y2, strokeWidth: sw, layer: side });
                     minX = Math.min(minX, x1, x2); minY = Math.min(minY, y1, y2);
@@ -464,16 +487,17 @@ function generateFromShapes(shapes, bbox, source) {
                 }
             } else if (type === 'CIRCLE' && parts.length >= 7) {
                 const cx2 = parseFloat(parts[2]), cy2 = parseFloat(parts[3]);
-                const r = parseFloat(parts[4]), sw = parseFloat(parts[5]) || 0.12;
-                if (Number.isFinite(cx2) && Number.isFinite(r)) {
+                const rawRadius = parseFloat(parts[4]), sw = footprintDimension(parseFloat(parts[5]) || 0.12, 'artwork stroke width');
+                if (Number.isFinite(cx2) && Number.isFinite(rawRadius)) {
+                    const r = footprintDimension(rawRadius, 'artwork circle radius');
                     silks.push({ type: 'circle', cx: cx2, cy: cy2, r, strokeWidth: sw, layer: side });
-                    minX = Math.min(minX, cx2 - r); minY = Math.min(minY, cy2 - r);
-                    maxX = Math.max(maxX, cx2 + r); maxY = Math.max(maxY, cy2 + r);
+                    minX = Math.min(minX, cx2 - rawRadius); minY = Math.min(minY, cy2 - rawRadius);
+                    maxX = Math.max(maxX, cx2 + rawRadius); maxY = Math.max(maxY, cy2 + rawRadius);
                 }
             } else if (type === 'PATH') {
                 // Format: SILK~PATH~{svgPathData}~{strokeWidth}~{side}
                 const pathD = parts[2];
-                const sw = parseFloat(parts[3]) || 0.12;
+                const sw = footprintDimension(parseFloat(parts[3]) || 0.12, 'artwork stroke width');
                 if (pathD) {
                     silks.push({ type: 'path', d: pathD, strokeWidth: sw, layer: side });
                     updateBoundsFromPath(pathD, 1);
@@ -488,9 +512,10 @@ function generateFromShapes(shapes, bbox, source) {
         if (shape.startsWith('TRACK~') && isEasyEDA) {
             const parts = shape.split('~');
             if (parts.length < 5) continue;
-            const sw = (parseFloat(parts[1]) || 1) * S;
+            const rawSw = (parseFloat(parts[1]) || 1) * S;
             const silkLayer = eeShapeLayer(parseInt(parts[2], 10));
             if (!silkLayer) continue;  // skip non-silk tracks
+            const sw = footprintDimension(rawSw, 'artwork stroke width');
 
             const pointsStr = parts[4] || '';
             const coords = pointsStr.split(' ').map(v => parseFloat(v) * S);
@@ -515,20 +540,22 @@ function generateFromShapes(shapes, bbox, source) {
 
             const cx2 = parseFloat(parts[1]) * S;
             const cy2 = parseFloat(parts[2]) * S;
-            const r   = parseFloat(parts[3]) * S;
-            const sw  = (parseFloat(parts[4]) || 1) * S;
+            const rawRadius = parseFloat(parts[3]) * S;
+            const rawSw = (parseFloat(parts[4]) || 1) * S;
             const layerCode = parseInt(parts[5], 10);
 
             const silkLayer = eeShapeLayer(layerCode);
             if (!silkLayer) continue;
+            const sw = footprintDimension(rawSw, 'artwork stroke width');
 
-            // Filled circle: when stroke width covers entire circle
-            const filled = sw >= 2 * r && r > 0;
-
-            if (Number.isFinite(cx2) && Number.isFinite(r) && r > 0) {
+            if (Number.isFinite(cx2) && Number.isFinite(rawRadius) && rawRadius > 0) {
+                const r = silkLayer === 'hole'
+                    ? footprintDimension(rawRadius * 2, 'mechanical hole diameter') / 2
+                    : footprintDimension(rawRadius, 'artwork circle radius');
+                const filled = sw >= 2 * r;
                 appendShape({ type: 'circle', cx: cx2, cy: cy2, r, strokeWidth: sw, layer: silkLayer, filled }, layerCode);
-                minX = Math.min(minX, cx2 - r); minY = Math.min(minY, cy2 - r);
-                maxX = Math.max(maxX, cx2 + r); maxY = Math.max(maxY, cy2 + r);
+                minX = Math.min(minX, cx2 - rawRadius); minY = Math.min(minY, cy2 - rawRadius);
+                maxX = Math.max(maxX, cx2 + rawRadius); maxY = Math.max(maxY, cy2 + rawRadius);
             }
             continue;
         }
@@ -539,9 +566,10 @@ function generateFromShapes(shapes, bbox, source) {
         if (shape.startsWith('ARC~') && isEasyEDA) {
             const parts = shape.split('~');
             if (parts.length < 5) continue;
-            const sw = (parseFloat(parts[1]) || 1) * S;
+            const rawSw = (parseFloat(parts[1]) || 1) * S;
             const silkLayer = eeShapeLayer(parseInt(parts[2], 10));
             if (!silkLayer) continue;
+            const sw = footprintDimension(rawSw, 'artwork stroke width');
 
             const pathData = parts[4] || '';
             // Scale path coordinates to mm at parse time
@@ -561,16 +589,18 @@ function generateFromShapes(shapes, bbox, source) {
             const rw = parseFloat(parts[3]) * S;
             const rh = parseFloat(parts[4]) * S;
             const layerCode = parseInt(parts[5], 10);
-            const sw = 0.15 * S;  // No stroke width in RECT format
             const silkLayer = eeShapeLayer(layerCode);
             if (!silkLayer) continue;
+            const sw = footprintDimension(0.15 * S, 'artwork stroke width'); // No stroke width in RECT format
 
             if (Number.isFinite(rx) && Number.isFinite(rw)) {
+                const width = footprintDimension(rw, 'artwork rectangle width');
+                const height = footprintDimension(rh, 'artwork rectangle height');
                 // Emit 4 lines for the rectangle
-                appendShape({ type: 'line', x1: rx, y1: ry, x2: rx + rw, y2: ry, strokeWidth: sw, layer: silkLayer }, layerCode);
-                appendShape({ type: 'line', x1: rx + rw, y1: ry, x2: rx + rw, y2: ry + rh, strokeWidth: sw, layer: silkLayer }, layerCode);
-                appendShape({ type: 'line', x1: rx + rw, y1: ry + rh, x2: rx, y2: ry + rh, strokeWidth: sw, layer: silkLayer }, layerCode);
-                appendShape({ type: 'line', x1: rx, y1: ry + rh, x2: rx, y2: ry, strokeWidth: sw, layer: silkLayer }, layerCode);
+                appendShape({ type: 'line', x1: rx, y1: ry, x2: rx + width, y2: ry, strokeWidth: sw, layer: silkLayer }, layerCode);
+                appendShape({ type: 'line', x1: rx + width, y1: ry, x2: rx + width, y2: ry + height, strokeWidth: sw, layer: silkLayer }, layerCode);
+                appendShape({ type: 'line', x1: rx + width, y1: ry + height, x2: rx, y2: ry + height, strokeWidth: sw, layer: silkLayer }, layerCode);
+                appendShape({ type: 'line', x1: rx, y1: ry + height, x2: rx, y2: ry, strokeWidth: sw, layer: silkLayer }, layerCode);
                 minX = Math.min(minX, rx); minY = Math.min(minY, ry);
                 maxX = Math.max(maxX, rx + rw); maxY = Math.max(maxY, ry + rh);
             }
@@ -592,18 +622,12 @@ function generateFromShapes(shapes, bbox, source) {
             const regionType = (parts[4] || '').trim().toLowerCase();
             const filled = regionType === 'solid';
             const scaledPath = _scalePath(pathData, S);
-            appendShape({ type: 'path', d: scaledPath, strokeWidth: 0.15 * S, layer: silkLayer, filled }, layerCode);
+            appendShape({ type: 'path', d: scaledPath,
+                strokeWidth: footprintDimension(0.15 * S, 'artwork stroke width'), layer: silkLayer, filled }, layerCode);
             updateBoundsFromPath(pathData, S);
             continue;
         }
 
-        // Log unrecognized shapes for debugging
-        if (isEasyEDA && shape.length > 0) {
-            const prefix = shape.split('~')[0];
-            if (prefix !== 'SVGNODE' && prefix !== 'TEXT') {
-                console.log('[PCB footprint] Unhandled EasyEDA shape:', prefix, '| layer:', shape.split('~').slice(0, 6).join('~'));
-            }
-        }
     }
 
     // ── Also parse HOLE shapes ────────────────────────────────
@@ -620,16 +644,19 @@ function generateFromShapes(shapes, bbox, source) {
             if (parts.length < 4) continue;
             const hx = parseFloat(parts[1]) * S;
             const hy = parseFloat(parts[2]) * S;
-            const hr = parseFloat(parts[3]) * S;
-            if (Number.isFinite(hx) && Number.isFinite(hr) && hr > 0) {
+            const rawRadius = parseFloat(parts[3]) * S;
+            if (Number.isFinite(hx) && Number.isFinite(rawRadius) && rawRadius > 0) {
+                const hr = footprintDimension(rawRadius * 2, 'mechanical hole diameter') / 2;
                 silks.push({ type: 'circle', cx: hx, cy: hy, r: hr, strokeWidth: 0.15, layer: 'hole' });
-                minX = Math.min(minX, hx - hr); minY = Math.min(minY, hy - hr);
-                maxX = Math.max(maxX, hx + hr); maxY = Math.max(maxY, hy + hr);
+                minX = Math.min(minX, hx - rawRadius); minY = Math.min(minY, hy - rawRadius);
+                maxX = Math.max(maxX, hx + rawRadius); maxY = Math.max(maxY, hy + rawRadius);
             }
         } else if (shape.startsWith('HOLE~')) {
             // KiCad: HOLE~cx~cy~diameter~slotLength~slotAngle (mm/radians).
-            const [, x, y, diameter, length, angle] = shape.split('~').map(Number);
-            if (![x, y, diameter].every(Number.isFinite) || diameter <= 0) continue;
+            const [, x, y, rawDiameter, rawLength, angle] = shape.split('~').map(Number);
+            if (![x, y, rawDiameter].every(Number.isFinite) || rawDiameter <= 0) continue;
+            const diameter = footprintDimension(rawDiameter, 'mechanical hole diameter');
+            const length = footprintDimension(rawLength || 0, 'mechanical slot length');
             const half = Math.max(0, ((length || 0) - diameter) / 2);
             const dx = half * Math.cos(angle || 0), dy = half * Math.sin(angle || 0);
             if (half > 0) {
@@ -639,10 +666,12 @@ function generateFromShapes(shapes, bbox, source) {
                 silks.push({ type: 'circle', cx: x, cy: y, r: diameter / 2,
                     strokeWidth: 0.15, layer: 'hole' });
             }
-            minX = Math.min(minX, x - Math.abs(dx) - diameter / 2);
-            minY = Math.min(minY, y - Math.abs(dy) - diameter / 2);
-            maxX = Math.max(maxX, x + Math.abs(dx) + diameter / 2);
-            maxY = Math.max(maxY, y + Math.abs(dy) + diameter / 2);
+            const rawHalf = Math.max(0, ((rawLength || 0) - rawDiameter) / 2);
+            const rawDx = rawHalf * Math.cos(angle || 0), rawDy = rawHalf * Math.sin(angle || 0);
+            minX = Math.min(minX, x - Math.abs(rawDx) - rawDiameter / 2);
+            minY = Math.min(minY, y - Math.abs(rawDy) - rawDiameter / 2);
+            maxX = Math.max(maxX, x + Math.abs(rawDx) + rawDiameter / 2);
+            maxY = Math.max(maxY, y + Math.abs(rawDy) + rawDiameter / 2);
         }
     }
 
@@ -728,11 +757,12 @@ function generateFromShapes(shapes, bbox, source) {
      * @param {PadShape} padShape
      * @param {number} exp
      * @param {FootprintLayer} layerId
+     * @param {{padIndex?:number, pasteIndex?:number}} origin
      */
-    const emitFilledOpening = (px, py, pw, ph, padShape, exp, layerId) => {
+    const emitFilledOpening = (px, py, pw, ph, padShape, exp, layerId, origin) => {
         if (padShape === 'ellipse') {
             silks.push({ type: 'circle', cx: px, cy: py,
-                r: pw / 2 + exp, strokeWidth: sw, layer: layerId, filled: true });
+                r: pw / 2 + exp, strokeWidth: sw, layer: layerId, filled: true, ...origin });
         } else if (padShape === 'oval') {
             // Stadium / discorectangle as SVG path (rounded rect with r = min(w,h)/2)
             const r = Math.min(pw, ph) / 2 + exp;
@@ -744,17 +774,17 @@ function generateFromShapes(shapes, bbox, source) {
             } else {
                 d = `M ${x1} ${y1 + r} L ${x1} ${y1 + h - r} A ${r} ${r} 0 0 0 ${x1 + w} ${y1 + h - r} L ${x1 + w} ${y1 + r} A ${r} ${r} 0 0 0 ${x1} ${y1 + r} Z`;
             }
-            silks.push({ type: 'path', d, strokeWidth: sw, layer: layerId, filled: true });
+            silks.push({ type: 'path', d, strokeWidth: sw, layer: layerId, filled: true, ...origin });
         } else {
             // Filled rectangle as path
             const x1 = px - pw / 2 - exp, y1 = py - ph / 2 - exp;
             const x2 = px + pw / 2 + exp, y2 = py + ph / 2 + exp;
             const d = `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2} L ${x1} ${y2} Z`;
-            silks.push({ type: 'path', d, strokeWidth: sw, layer: layerId, filled: true });
+            silks.push({ type: 'path', d, strokeWidth: sw, layer: layerId, filled: true, ...origin });
         }
     };
 
-    for (const pad of pads) {
+    for (const [padIndex, pad] of pads.entries()) {
         const copperLayer = pad.layer || 'top';
         const isTop = copperLayer === 'top' || copperLayer === 'both';
         const isBottom = copperLayer === 'bottom' || copperLayer === 'both';
@@ -762,14 +792,14 @@ function generateFromShapes(shapes, bbox, source) {
         // A pad only contributes paste/mask openings on the layers it
         // actually lists (KiCad). Absent flags (EasyEDA) default to true.
         for (const side of /** @type {FootprintSide[]} */ ((isTop ? ['top'] : []).concat(isBottom ? ['bottom'] : []))) {
-            if (pad.paste !== false) emitFilledOpening(pad.x, pad.y, pad.width, pad.height, pad.shape, 0, /** @type {FootprintLayer} */ (`${side}-paste`));
-            if (pad.mask !== false) emitFilledOpening(pad.x, pad.y, pad.width, pad.height, pad.shape, MASK_EXPANSION, /** @type {FootprintLayer} */ (`${side}-mask`));
+            if (pad.paste !== false) emitFilledOpening(pad.x, pad.y, pad.width, pad.height, pad.shape, 0, /** @type {FootprintLayer} */ (`${side}-paste`), { padIndex });
+            if (pad.mask !== false) emitFilledOpening(pad.x, pad.y, pad.width, pad.height, pad.shape, MASK_EXPANSION, /** @type {FootprintLayer} */ (`${side}-mask`), { padIndex });
         }
     }
 
     // Standalone paste apertures (no copper) — windowpane stencil openings.
-    for (const ap of pasteApertures) {
-        emitFilledOpening(ap.x, ap.y, ap.width, ap.height, ap.shape, 0, `${ap.side}-paste`);
+    for (const [pasteIndex, ap] of pasteApertures.entries()) {
+        emitFilledOpening(ap.x, ap.y, ap.width, ap.height, ap.shape, 0, `${ap.side}-paste`, { pasteIndex });
     }
 
     return { pads, silks, outline, courtyard, pasteApertures, model3d };
@@ -946,9 +976,17 @@ export function renderFootprint(fp, ref, x, y, rotation = 0) {
 
     // Silkscreen / document / outline shapes → their respective layers
     if (fp.silks) {
-        for (const s of fp.silks) {
+        for (const [graphicIndex, s] of fp.silks.entries()) {
             const color = layerColors[s.layer] || '#f0e68c';
             const target = getLayer(s.layer);
+            /** @param {Element} el */
+            const positionSource = el => {
+                if (s.padIndex !== undefined) el.setAttribute('data-fp-pad-index', String(s.padIndex));
+                if (s.pasteIndex !== undefined) el.setAttribute('data-fp-paste-index', String(s.pasteIndex));
+                if (s.layer === 'hole' && (s.type === 'circle' || s.type === 'line')) {
+                    el.setAttribute('data-fp-hole-index', String(graphicIndex));
+                }
+            };
             if (s.type === 'line') {
                 const ln = document.createElementNS(NS, 'line');
                 ln.setAttribute('x1', String(s.x1));
@@ -958,6 +996,7 @@ export function renderFootprint(fp, ref, x, y, rotation = 0) {
                 ln.setAttribute('stroke', color);
                 ln.setAttribute('stroke-width', String(s.strokeWidth));
                 ln.setAttribute('stroke-linecap', 'round');
+                positionSource(ln);
                 target.appendChild(ln);
             } else if (s.type === 'circle') {
                 const ci = document.createElementNS(NS, 'circle');
@@ -968,6 +1007,7 @@ export function renderFootprint(fp, ref, x, y, rotation = 0) {
                 ci.setAttribute('fill-opacity', s.filled ? '0.5' : '1');
                 ci.setAttribute('stroke', color);
                 ci.setAttribute('stroke-width', String(s.strokeWidth));
+                positionSource(ci);
                 target.appendChild(ci);
             } else if (s.type === 'path') {
                 const p = document.createElementNS(NS, 'path');
@@ -977,6 +1017,7 @@ export function renderFootprint(fp, ref, x, y, rotation = 0) {
                 p.setAttribute('stroke', color);
                 p.setAttribute('stroke-width', String(s.strokeWidth));
                 p.setAttribute('stroke-linecap', 'round');
+                positionSource(p);
                 target.appendChild(p);
             }
         }
@@ -990,6 +1031,7 @@ export function renderFootprint(fp, ref, x, y, rotation = 0) {
     // big rect sits mid-list and would paint over every via emitted before it,
     // hiding ~half of them. Sorting by descending area puts the big pad
     // underneath and keeps all the vias visible, matching KiCad.
+    const padIndices = new Map(fp.pads.map((pad, index) => [pad, index]));
     const padsToRender = [...fp.pads].sort(
         (a, b) => ((Number(b.width) || 0) * (Number(b.height) || 0))
                 - ((Number(a.width) || 0) * (Number(a.height) || 0))
@@ -1009,6 +1051,7 @@ export function renderFootprint(fp, ref, x, y, rotation = 0) {
             const padG = document.createElementNS(NS, 'g');
             padG.setAttribute('class', 'pcb-pad');
             padG.setAttribute('data-pad', pad.number);
+            padG.setAttribute('data-fp-pad-index', String(padIndices.get(pad)));
             // Through-hole ('both') pads are gold on every face; SMD pads take
             // the copper colour of the side they sit on (recoloured on flip).
             padG.setAttribute('data-pad-kind', pad.layer === 'both' ? 'th' : 'smd');
@@ -1095,6 +1138,7 @@ export function renderFootprint(fp, ref, x, y, rotation = 0) {
             // applyPlacementPose). The local center lets the pose renderer
             // counter-transform the text without changing its size-to-fit.
             numText.setAttribute('class', 'pcb-pad-number pcb-mirror-text');
+            numText.setAttribute('data-fp-pad-index', String(padIndices.get(pad)));
             numText.setAttribute('data-mx-center', String(pad.x));
             numText.setAttribute('data-mx-cy', String(pad.y));
             numText.textContent = padLabel;

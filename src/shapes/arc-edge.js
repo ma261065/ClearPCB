@@ -13,7 +13,7 @@
  * future drawing tools as well as the schematic shapes.
  */
 
-import { circumcircle, bulgePointFromRatio, distanceToSegment } from '../core/geometry.js';
+import { bulgePointFromRatio, distanceToSegment } from '../core/geometry.js';
 
 /** @typedef {{x:number,y:number}} Point */
 /** @typedef {{cx:number,cy:number,radius:number,startAngle:number,endAngle:number,sweep:0|1,largeArc:0|1,bulgePoint:Point}} ArcEdgeGeometry */
@@ -35,15 +35,19 @@ const mod2pi = (a) => ((a % TWO_PI) + TWO_PI) % TWO_PI;
  */
 export function arcFromBulge(a, b, bulge) {
     if (!a || !b || !Number.isFinite(bulge) || Math.abs(bulge) < BULGE_EPS) return null;
-    const bp = bulgePointFromRatio(a, b, bulge);
-    const circ = circumcircle(a, bp, b);
-    if (!circ) return null;
-    const { cx, cy, radius } = circ;
-    const startAngle = Math.atan2(a.y - cy, a.x - cx);
-    const endAngle = Math.atan2(b.y - cy, b.x - cx);
-    // Same sweep convention as the Arc shape (p1=a, p2=bulgePoint, p3=b).
-    const cross = (b.x - a.x) * (bp.y - a.y) - (b.y - a.y) * (bp.x - a.x);
-    const sweep = cross > 0 ? 0 : 1;
+    const dx = b.x - a.x, dy = b.y - a.y;
+    const chord = Math.hypot(dx, dy);
+    if (!Number.isFinite(chord) || chord < 2e-12) return null;
+    const ratio = Math.max(-1, Math.min(1, bulge));
+    const offset = chord * (ratio * ratio - 1) / (4 * ratio);
+    const normalX = -dy / chord, normalY = dx / chord;
+    const cx = a.x + dx / 2 + normalX * offset;
+    const cy = a.y + dy / 2 + normalY * offset;
+    const radius = chord * (1 + ratio * ratio) / (4 * Math.abs(ratio));
+    const startAngle = Math.atan2(-dy / 2 - normalY * offset, -dx / 2 - normalX * offset);
+    const endAngle = Math.atan2(dy / 2 - normalY * offset, dx / 2 - normalX * offset);
+    const bp = bulgePointFromRatio(a, b, ratio);
+    const sweep = ratio > 0 ? 0 : 1;
     // Bulge ratio is clamped to ±1 (≤ semicircle), so the large-arc flag is
     // always 0.
     return { cx, cy, radius, startAngle, endAngle, sweep, largeArc: 0, bulgePoint: bp };
@@ -150,10 +154,14 @@ export function sampleArcEdge(a, b, bulge, segments = 32) {
     let span, dir;
     if (arc.sweep === 1) { span = mod2pi(arc.endAngle - arc.startAngle); dir = 1; }
     else { span = mod2pi(arc.startAngle - arc.endAngle); dir = -1; }
-    const n = Math.max(2, Math.ceil((segments * span) / TWO_PI));
+    const n = Math.max(2, Math.ceil((segments * span) / TWO_PI - 1e-10));
     /** @type {Point[]} */
     const pts = [];
     for (let i = 1; i <= n; i++) {
+        if (i === n) {
+            pts.push({ ...b });
+            continue;
+        }
         const ang = arc.startAngle + dir * (span * (i / n));
         pts.push({ x: arc.cx + arc.radius * Math.cos(ang), y: arc.cy + arc.radius * Math.sin(ang) });
     }

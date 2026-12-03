@@ -49,7 +49,7 @@ const fill = new CopperFill({ id: 'fill_3', net: 'GND', outline: [
     { x: 100.84286382944926, y: -0.44270326854398157 },
 ] });
 const beforeFill = fill.captureState();
-assert.deepEqual(fill.toJSON().pts, [[0.3817, -80.5038], [0.5129, -0.4427], [100.8429, -0.4427]]);
+assert.deepEqual(fill.toJSON().pts, [[0.382, -80.504], [0.513, -0.443], [100.843, -0.443]]);
 assert.deepEqual(fill.captureState(), beforeFill);
 assert.deepEqual(CopperFill.fromJSON(fill.toJSON()).toJSON(), fill.toJSON());
 
@@ -237,12 +237,12 @@ savedPcb.stackup.cl.push('inner-copper-1');
 assert.deepEqual(serializePcb(app).stackup, { cl: ['top-copper', 'bottom-copper'] },
     'Serialized stackup arrays are independent snapshots');
 assert.deepEqual(savedPcb.texts, [{ id: text.id, t: 'Hello', x: 91.44, y: -69.85,
-    s: 7.7, rot: 30.1235, l: 'top-copper', lw: 1.6 }]);
-assert.deepEqual(savedPcb.placements.comp_4, { x: 27.94, y: -38.1, rot: 45.1235,
-    rdx: 1.2346, rdy: 22.86, rr: 30.1235, rs: 1.2346, rw: 0.2346,
+    s: 7.7, rot: 30.12, l: 'top-copper', lw: 1.6 }]);
+assert.deepEqual(savedPcb.placements.comp_4, { x: 27.94, y: -38.1, rot: 45.12,
+    rdx: 1.2346, rdy: 22.86, rr: 30.12, rs: 1.235, rw: 0.235,
     lk: true, mir: true, sd: 'bottom', rv: false });
-assert.deepEqual(savedPcb.board, { w: 100.1235, h: 80, r: 1.2346 });
-assert.deepEqual(savedPcb.design, { tw: 0.2, cl: 0.1235, vd: 0.6,
+assert.deepEqual(savedPcb.board, { w: 100.123, h: 80, r: 1.235 });
+assert.deepEqual(savedPcb.design, { tw: 0.2, cl: 0.123, vd: 0.6,
     dr: 0.3, u: 'mm', rt: 'pathfinder', epc: false });
 assert.deepEqual(text, beforeText);
 assert.deepEqual(placement, beforePlacement);
@@ -251,4 +251,4 @@ savedPcb.placements.comp_4.x = 0;
 savedPcb.texts[0].x = 0;
 assert.deepEqual(text, beforeText);
 assert.deepEqual(placement, beforePlacement);
-console.log('PASS: PCB text, placement, reference, board and design values round only at the save boundary');
+console.log('PASS: PCB text, placement, reference, board and design serialize at their respective precision without mutation');

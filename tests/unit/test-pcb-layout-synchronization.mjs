@@ -4,6 +4,7 @@ import { Component } from '../../src/components/Component.js';
 import { Track } from '../../src/shapes/track.js';
 import { Wire } from '../../src/shapes/wire.js';
 import { installFakeDom, fakeElement } from './helpers/fake-dom.mjs';
+import { placementPadPosition, placementPose } from '../../src/shared/pcb/board-geometry.js';
 
 assert.equal(typeof document, 'undefined');
 assert.equal(typeof window, 'undefined');
@@ -13,6 +14,9 @@ const definition = {
         'PAD~RECT~-2~1~1~1~1~top',
         'PAD~RECT~2~-1~1~1~1~both~1~0~0.5',
         'PAD~RECT~0~3~1~1~2~bottom',
+        'PASTE~RECT~0.4~0.7~0.4~0.3~top',
+        'HOLE~1.3~2.1~0.7~0~0',
+        'HOLE~-1.2~1.7~0.6~1.4~0.3',
     ],
 };
 function fixture(pose) {
@@ -31,6 +35,42 @@ function fixture(pose) {
     ];
     project.pcbDocument.tracks.push(...tracks);
     return { project, tracks };
+}
+for (const [sourceAngle, expectedAngle] of [[0.004, 0], [37.124, 37.12]]) {
+    const project = new ProjectDocument();
+    const large = { ...definition, footprintShapes: ['PAD~RECT~-100~0~1~1~1~both~1~0~0.5',
+        'PAD~RECT~100~0~1~1~2~both~1~0~0.5'] };
+    project.schematicDocument.components.push(new Component(large, { id: 'part' }));
+    project.pcbDocument.placementState.record('part', { x: 10, y: -10, rotation: 0 });
+    const placement = project.resolvePcbLayout().placements.get('part');
+    const offset = placement.padOffsets[0];
+    const oldCentre = placementPadPosition(placementPose({ ...placement, rotation: sourceAngle }), offset.dx, offset.dy);
+    const track = new Track({ points: [oldCentre, { x: 30, y: -20 }],
+        padConnections: { n0: { componentId: 'part', pinNumber: '1' } } });
+    project.pcbDocument.tracks.push(track);
+    const saved = project.serialize();
+    saved.pcb.placements.part.rot = sourceAngle;
+    const original = structuredClone(saved);
+    for (const withView of [false, true]) {
+        const loaded = new ProjectDocument();
+        let adopted;
+        if (withView) loaded.registerView('pcb', {
+            prepareSection: data => loaded.pcbDocument.constructor.prepare(data),
+            loadSection: (data, prepared) => {
+                loaded.pcbDocument.load(data, prepared);
+                adopted = { ...loaded.pcbDocument.tracks[0].nodes.get('n0') };
+            },
+        });
+        await loaded.load(saved);
+        const rounded = loaded.resolvePcbLayout().placements.get('part');
+        assert.equal(rounded.rotation, expectedAngle, 'Legacy angle rounds to hundredths');
+        const newCentre = { x: rounded.pads.get('1').x, y: rounded.pads.get('1').y };
+        assert.notDeepEqual(oldCentre, newCentre, 'The original angle displaced the pad centre');
+        assert.deepEqual(loaded.pcbDocument.tracks[0].nodes.get('n0'), newCentre,
+            'Load follows a pad moved by angle rounding');
+        if (withView) assert.deepEqual(adopted, newCentre, 'The migrated endpoint reaches the PCB view before rendering');
+    }
+    assert.deepEqual(saved, original, 'Migration does not mutate the source project');
 }
 for (const pose of [
     {}, { rotation: 37.123456789 }, { mirror: true }, { side: 'bottom' },
@@ -130,6 +170,53 @@ for (const pose of [
 globalThis.window = { addEventListener() {} };
 const fakeDocument = installFakeDom();
 fakeDocument.createElementNS = (_ns, tag) => fakeElement(tag);
+{
+    const { renderFootprint } = await import('../../src/shared/pcb/footprint.js');
+    const { placementPose, resolvePlacementDrills, resolvePadFlashes } = await import('../../src/shared/pcb/board-geometry.js');
+    const { renderPlacementPose } = await import('../../src/pcb/modules/track-commands.js');
+    for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
+        const { project } = fixture({ x: 10.123, y: -10.235, rotation: 37, side, mirror });
+        const placement = project.resolvePcbLayout().placements.get('part');
+        const layers = renderFootprint(placement.geometry, 'U1', placement.x, placement.y, placement.rotation);
+        placement.elements = [...layers.values()];
+        const app = { placements: new Map([['part', placement]]) };
+        renderPlacementPose(app, 'part');
+        const pose = placementPose(placement);
+        const paste = resolvePadFlashes(new Map([['part', placement]]), { source: 'paste' });
+        const holes = resolvePlacementDrills(new Map([['part', placement]])).filter(hole => !hole.plated);
+        let pasteCount = 0, holeCount = 0;
+        for (const layer of layers.values()) {
+            for (const element of layer.querySelectorAll('[data-fp-pad-index]')) {
+                const offset = placement.padOffsets[Number(element.getAttribute('data-fp-pad-index'))];
+                const expected = placement.pads.get(offset.padId);
+                const shift = /^translate\(([^,]+), ([^)]+)\)/.exec(element.getAttribute('transform') || '');
+                const local = { x: offset.dx + (shift ? Number(shift[1]) : 0),
+                    y: offset.dy + (shift ? Number(shift[2]) : 0) };
+                const actual = pose.xf(local.x, local.y);
+                assert.ok(Math.abs(actual.x - expected.x) < 1e-10 && Math.abs(actual.y - expected.y) < 1e-10,
+                    'Copper, pad numbers and generated mask/paste openings use the canonical pad centre');
+            }
+            for (const element of [...layer.querySelectorAll('[data-fp-paste-index]'),
+                ...layer.querySelectorAll('[data-fp-hole-index]')]) {
+                const pasteIndex = element.getAttribute('data-fp-paste-index');
+                const item = pasteIndex !== null ? placement.pasteOffsets[Number(pasteIndex)]
+                    : placement.silks[Number(element.getAttribute('data-fp-hole-index'))];
+                const local = pasteIndex !== null ? { x: item.dx, y: item.dy }
+                    : item.type === 'circle' ? { x: item.cx, y: item.cy }
+                        : { x: (item.x1 + item.x2) / 2, y: (item.y1 + item.y2) / 2 };
+                const shift = /^translate\(([^,]+), ([^)]+)\)/.exec(element.getAttribute('transform') || '');
+                const actual = pose.xf(local.x + (shift ? Number(shift[1]) : 0), local.y + (shift ? Number(shift[2]) : 0));
+                const expected = pasteIndex !== null ? paste[pasteCount++] : holes[holeCount++];
+                const x = expected.slot ? (expected.x + expected.slot.x2) / 2 : expected.x;
+                const y = expected.slot ? (expected.y + expected.slot.y2) / 2 : expected.y;
+                assert.ok(Math.abs(actual.x - x) < 1e-10 && Math.abs(actual.y - y) < 1e-10,
+                    'Paste openings and mechanical holes align with fabrication geometry');
+            }
+        }
+        assert.equal(pasteCount, 1);
+        assert.equal(holeCount, 2);
+    }
+}
 const { syncFromSchematic, setSchematicSyncHasContent } = await import('../../src/pcb/modules/schematic-sync.js');
 {
     const { project, tracks } = fixture({ side: 'bottom', rotation: 37.123456789 });

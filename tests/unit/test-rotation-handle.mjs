@@ -50,6 +50,7 @@ document.getElementById = id => inputs.get(id) || null;
 document.createElementNS = (_namespace, tag) => element(tag);
 const { CommandHistory } = await import('../../src/core/CommandHistory.js');
 const { pictureShape } = await import('../../src/shared/pcb/picture-raster.js');
+const { cloneShapeGeometry, commitShapeGeometry } = await import('../../src/core/pcb-board-shapes.js');
 const { createBoardShapeSelectionAdapter } = await import('../../src/pcb/modules/board-shapes.js');
 const { createPcbTextSelectionAdapter } = await import('../../src/pcb/modules/pcb-text-selection.js');
 const { Pad } = await import('../../src/shapes/pad.js');
@@ -83,6 +84,7 @@ try {
             if (kind === 'image') {
                 object.id = 'pshape_1';
                 object.points = rotatedImagePoints(object.points, center, 30);
+                commitShapeGeometry(object, cloneShapeGeometry(object));
             }
             const pcbDocument = new PcbDocument();
             if (kind === 'text') pcbDocument.texts.set(object.id, object);
@@ -229,18 +231,18 @@ try {
     const textToolRot = panelControls.get('pcbPropTextToolRot');
     PCBApp.prototype.showTextProperties.call(panelApp, { id: 't' });
     const textRot = panelControls.get('pcbPropTextRot');
-    for (const [control, inputId, expected] of [[textToolRot, 'pcbPropTextToolRot', '38'], [textRot, 'pcbPropTextRot', '12']]) {
+    for (const [control, inputId, expected] of [[textToolRot, 'pcbPropTextToolRot', '37.6'], [textRot, 'pcbPropTextRot', '12.35']]) {
         assert.ok(control, `${inputId} is rendered`);
         assert.equal(control.field.step, 1, `${inputId} increments by one degree`);
-        assert.equal(control.value, expected, `${inputId} displays whole degrees`);
+        assert.equal(control.value, expected, `${inputId} displays hundredths of a degree`);
     }
     showImageProperties(panelApp, { ...pictureShape({ width: 4, height: 2, rectangles: [{ x: 0, y: 0, width: 4, height: 2 }] }, { widthMm: 8, layer: 'top-silk' }), rotation: 359.99999 });
     const imageRot = panelControls.get('pcbPropImageRot');
     assert.ok(imageRot, 'pcbPropImageRot is rendered');
     assert.equal(imageRot.field.step, 1, 'pcbPropImageRot increments by one degree');
     assert.equal(imageRot.value, '0', 'pcbPropImageRot displays whole degrees');
-    for (const [rotation, expected] of [[12.34567, 12], [12.6, 13], [42, 42], [359.99999, 0]]) {
-        assert.equal(displayRotationDegrees(rotation), expected, 'rotation inputs display whole degrees');
+    for (const [rotation, expected] of [[12.34567, 12.35], [12.6, 12.6], [42, 42], [359.99999, 0]]) {
+        assert.equal(displayRotationDegrees(rotation), expected, 'rotation inputs display hundredths of a degree');
     }
     // The real text selection and drag methods.
     const textMethods = { selectText: PCBApp.prototype.selectText };

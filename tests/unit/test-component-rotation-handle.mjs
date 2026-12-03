@@ -60,8 +60,8 @@ function fixture(saved = true, side = 'top', mirror = false) {
         footprintShapes: ['PAD~RECT~-2~1~1~1~1~both~1~0~0.5', 'PAD~RECT~2~-1~1~1~1~both~1~0~0.5'],
     }, { id: 'part' }));
     const footprint = project.getPcbFootprint('part');
-    const placement = { x: Math.PI, y: -Math.E, rotation: 37.123456, side, mirror, reference: 'R1',
-        refDx: 1.23456789, refRot: 23.456789, bounds: { x: -3, y: -2, width: 6, height: 4 },
+    const placement = { x: 3.142, y: -2.718, rotation: 37.12, side, mirror, reference: 'R1',
+        refDx: 1.235, refRot: 23.46, bounds: { x: -3, y: -2, width: 6, height: 4 },
         padOffsets: footprint.padOffsets, pasteOffsets: footprint.pasteOffsets, pads: new Map() };
     Object.assign(placement, capturePlacementOverride(placement));
     updatePlacementPadPositions(placement);
@@ -180,7 +180,7 @@ for (const saved of [false, true]) for (const side of ['top', 'bottom']) for (co
     app.history.undo();
     assertPose(capturePlacementOverride(placement), original);
     assertPose(app.placementState.overrides.get('part'), original);
-    assert.equal(ids.get('pcbPropCompRot').value, '37');
+    assert.equal(ids.get('pcbPropCompRot').value, '37.12');
     f.verifyBonds();
     app.history.redo();
     assert.deepEqual(capturePlacementOverride(placement), committed);
@@ -205,7 +205,7 @@ for (const saved of [false, true]) {
     assert.deepEqual(capturePlacementOverride(placement), f.original);
     assert.deepEqual(f.track.captureState(), beforeGraph, 'Escape restores the bonded track graph exactly');
     assert.deepEqual(app.placementState.overrides, savedBefore);
-    assert.equal(ids.get('pcbPropCompRot').value, '37');
+    assert.equal(ids.get('pcbPropCompRot').value, '37.12');
     assert.equal(app.history.undoStack.length, 0);
     assert.equal(app.history.canRedo(), true);
     assert.equal(prior, 0);
@@ -280,13 +280,21 @@ for (const saved of [false, true]) {
     f.verifyBonds();
     app.history.undo();
     assertPose(capturePlacementOverride(placement), f.original);
-    assert.equal(ids.get('pcbPropCompRot').value, '37');
+    assert.equal(ids.get('pcbPropCompRot').value, '37.12');
     app.history.redo();
     const next = ids.get('pcbPropCompRot');
     next.value = '346';
     next.fire('change');
     assert.equal(placement.rotation, 346, 'Spinner supports one-degree changes');
     f.verifyBonds();
+    next.value = '12.345';
+    next.fire('change');
+    assert.equal(placement.rotation, 12.35, 'Typed fractional rotations commit to hundredths');
+    f.verifyBonds();
+    app.history.undo();
+    assert.equal(placement.rotation, 346);
+    app.history.redo();
+    assert.equal(placement.rotation, 12.35);
 }
 
 {
@@ -348,11 +356,11 @@ for (const saved of [false, true]) {
     const x = ids.get('pcbPropCompX'), y = ids.get('pcbPropCompY');
     renderPcbSelectionAnchors(app);
     const handleBefore = f.anchor();
-    assert.equal(x.value, String(Math.PI));
+    assert.equal(x.value, String(f.original.x));
     x.fire('input', 10);
     assert.equal(placement.x, 10, 'Typing previews the move live');
     const movedHandle = f.anchor();
-    assert.equal(movedHandle.x - handleBefore.x, 10 - Math.PI);
+    assert.ok(Math.abs((movedHandle.x - handleBefore.x) - (10 - f.original.x)) < 1e-12);
     assert.deepEqual(
         { x: Number(f.visibleHandles()[0].getAttribute('cx')), y: Number(f.visibleHandles()[0].getAttribute('cy')) },
         { x: movedHandle.x, y: movedHandle.y },
@@ -373,12 +381,12 @@ for (const saved of [false, true]) {
     assert.equal(ids.get('pcbPropCompY').value, '-12', 'Y displays Y-up');
     f.verifyBonds();
     app.history.undo();
-    assert.deepEqual([placement.x, placement.y], [Math.PI, -Math.E]);
-    assert.equal(ids.get('pcbPropCompX').value, String(Math.PI), 'Undo re-shows the restored position');
+    assert.deepEqual([placement.x, placement.y], [f.original.x, f.original.y]);
+    assert.equal(ids.get('pcbPropCompX').value, String(f.original.x), 'Undo re-shows the restored position');
     f.verifyBonds();
     x.fire('input', 20);
     x.fire('keydown', undefined, { key: 'Escape' });
-    assert.deepEqual([placement.x, placement.y], [Math.PI, -Math.E], 'Escape restores the start pose');
+    assert.deepEqual([placement.x, placement.y], [f.original.x, f.original.y], 'Escape restores the start pose');
     assert.equal(app.tracks, app.pcbDocument.tracks, 'Escape ends the preview copper projection');
     assert.equal(app.history.canRedo(), true, 'A cancelled preview leaves redo intact');
     ids.get('pcbPropCompX').fire('input', 15);
@@ -387,7 +395,7 @@ for (const saved of [false, true]) {
     assert.equal(placement.x, 15);
     ids.get('pcbPropCompY').fire('input', -16);
     assert.equal(app.handleKeyDown({ key: 'Escape' }), true, 'Canvas Escape cancels a pending panel move');
-    assert.equal(placement.y, -Math.E);
+    assert.equal(placement.y, f.original.y);
     placement.locked = true;
     app.showComponentProperties('part');
     ids.get('pcbPropCompX').fire('change', 30);

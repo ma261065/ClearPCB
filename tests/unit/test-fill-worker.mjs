@@ -382,7 +382,7 @@ for (const mode of ['preview', 'preview-roundtrip', 'picture', 'sync', 'history'
             cancelPictureCopperRefresh(f.app);
             scheduleFillRefresh(f.app); flush();
             const latest = workers.at(-1);
-            assert.equal(latest.jobs.at(-1).inputs.texts[0].size, 3.123456789);
+            assert.equal(latest.jobs.at(-1).inputs.texts[0].size, 3.123);
             latest.finish(); await tick();
             assert.equal(f.counts.clear, 1);
         }

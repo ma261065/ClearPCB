@@ -29,6 +29,7 @@ import { pcbTextSegments } from './pcb-text.js';
 import { drawPictureCached } from '../../shared/pcb/picture-raster.js';
 import { paintViewerBackground } from './viewer-background.js';
 import { getComputedFill } from './computed-fill-cache.js';
+import { standalonePadWidth } from '../../shapes/pad-geometry.js';
 
 /** @typedef {{x:number,y:number}} Point */
 /** @typedef {{x:number,y:number,w:number,h:number,r?:number,points?:Point[]}} BoardBounds */
@@ -210,8 +211,7 @@ function _makeLayerStyle(r, g, b, o) {
     return { h: hsv.h, s: hsv.s, v: hsv.v, o };
 }
 
-// HSV in the panel-slider units (H 0-359, S/V 0-100) plus alpha as a byte
-// (0-255). Stored normalised: h degrees, s/v/o in 0-1.
+// HSV degrees and percentages plus alpha as a byte; stored as h degrees and s/v/o in 0-1.
 /** @param {number} h @param {number} s @param {number} v @param {number} oByte */
 function _makeLayerStyleHSV(h, s, v, oByte) {
     return { h, s: s / 100, v: v / 100, o: oByte / 255 };
@@ -787,12 +787,11 @@ export class Board2D {
         const copperLayer = `${this.side}-copper`;
         for (const pad of (d.pads || [])) {
             if (pad.layers !== 'both' && pad.layers !== copperLayer) continue;
-            const ratio = ['stadium', 'rectangle', 'oval'].includes(pad.shape) ? pad.ratio || 2 : 1;
             const shape = pad.shape === 'round' ? 'circle'
                 : pad.shape === 'oval' ? 'ellipse'
                     : pad.shape === 'stadium' ? 'oval' : 'rect';
             this._fillPad(ctx, pad.x, pad.y,
-                pad.size * ratio + 2 * MASK_EXPANSION, pad.size + 2 * MASK_EXPANSION,
+                standalonePadWidth(pad) + 2 * MASK_EXPANSION, pad.size + 2 * MASK_EXPANSION,
                 shape, -(pad.rotation || 0) * Math.PI / 180);
         }
         for (const shape of (d.boardShapes || [])) {
@@ -943,11 +942,10 @@ export class Board2D {
         }
         for (const pad of (d.pads || [])) {
             if (pad.layers !== 'both' && pad.layers !== copperLayer) continue;
-            const ratio = ['stadium', 'rectangle', 'oval'].includes(pad.shape) ? pad.ratio || 2 : 1;
             const shape = pad.shape === 'round' ? 'circle'
                 : pad.shape === 'oval' ? 'ellipse'
                     : pad.shape === 'stadium' ? 'oval' : 'rect';
-            this._fillPad(cctx, pad.x, pad.y, pad.size * ratio, pad.size, shape,
+            this._fillPad(cctx, pad.x, pad.y, standalonePadWidth(pad), pad.size, shape,
                 -(pad.rotation || 0) * Math.PI / 180);
         }
         cctx.restore();

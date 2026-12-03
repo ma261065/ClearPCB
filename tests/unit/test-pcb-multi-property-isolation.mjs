@@ -20,6 +20,8 @@ const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 const { isPictureCopperRefreshPending } = await import('../../src/pcb/modules/refresh-state.js');
 const { ProjectDocument } = await import('../../src/core/ProjectDocument.js');
 const { CommandHistory } = await import('../../src/core/CommandHistory.js');
+const { AddBoardShapeCommand } = await import('../../src/core/pcb-shape-commands.js');
+const { AddFillCommand } = await import('../../src/core/pcb-fill-commands.js');
 const { captureBoardShapeState } = await import('../../src/core/pcb-board-shapes.js');
 const { Track } = await import('../../src/shapes/track.js');
 const { CopperFill } = await import('../../src/shapes/copper-fill.js');
@@ -88,7 +90,9 @@ function fixture(kind, object) {
     app.project = new ProjectDocument();
     app.pcbDocument = app.project.pcbDocument;
     const model = app.pcbDocument;
-    (kind === 'track' ? model.tracks : model.boardShapes).push(object);
+    if (kind === 'shape') new AddBoardShapeCommand(model, object).execute();
+    else if (kind === 'fill') new AddFillCommand(model, object).execute();
+    else model.tracks.push(object);
     const cachedFill = kind === 'fill' ? object : fill('polygon');
     if (cachedFill !== object) model.boardShapes.push(cachedFill);
     setComputedFill(cachedFill, [{ outer: cachedFill.getOutline(), holes: [] }]);
@@ -237,7 +241,8 @@ for (const test of cases) {
 {
     const f = fixture('shape', shape('rect'));
     const image = shape('image'), region = fill('circle');
-    f.model.boardShapes.push(image, region);
+    new AddBoardShapeCommand(f.model, image).execute();
+    new AddFillCommand(f.model, region).execute();
     const before = f.model.captureGeometry();
     const entries = [
         { kind: 'shape', object: f.object }, { kind: 'shape', object: image }, { kind: 'fill', object: region },

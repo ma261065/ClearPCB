@@ -35,6 +35,8 @@ import { cancelPcbPosePreviews } from './edit-lifecycle.js';
 import { forgetBoardShapeClearance, getBoardShapeClearance } from './clearance-overlay.js';
 import { areShapeCopperCutsDeferred, setShapeCopperCutsDeferred } from './picture-refresh.js';
 import { getPcbInteraction, setPcbInteraction } from './pcb-interactions.js';
+import { pcbDelta } from '../../shared/pcb/position.js';
+import { committedShapeGeometry } from '../../core/pcb-shape-positions.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../core/PcbDocument.js').PcbDocument} PcbDocument */
 /** @typedef {import('../../core/pcb-board-shapes.js').BoardShape} BoardShape */
@@ -318,25 +320,46 @@ export function updatePcbPaste(app, world) {
         state.dx = dx; state.dy = dy;
         app.viewport?.setCrosshair(position);
         if (app.viewport?.svg) app.viewport.svg.style.cursor = 'crosshair';
-        for (const { track, nodes } of state.tracks) {
-            for (const [id, point] of nodes) {
-                const node = track.nodes.get(id);
-                if (!node) throw new Error('A pasted track node is no longer available.');
-                node.x = point.x + dx; node.y = point.y + dy;
-            }
-            track.invalidate();
-        }
-        for (const { item, x, y } of state.terminals) { item.x = x + dx; item.y = y + dy; }
-        for (const { shape, before } of state.shapes) applyShapeGeometry(shape, translateShapeGeometry(before, dx, dy));
-        for (const { fill, before } of state.fills) {
-            if (fill.kind === 'circle') { fill.x = before.x + dx; fill.y = before.y + dy; }
-            fill.outline.forEach((/** @type {Point} */ point, /** @type {number} */ index) => { point.x = before.outline[index].x + dx; point.y = before.outline[index].y + dy; });
-        }
+        applyPasteDelta(state, dx, dy);
         renderPayload(app, state.payload, true);
         if (state.select) renderPcbSelectionAnchors(app);
     } catch (error) {
         cancelPcbPaste(app);
         throw error;
+    }
+}
+
+/** @param {PcbPasteState} state @param {number} dx @param {number} dy @param {boolean} [commit] */
+function applyPasteDelta(state, dx, dy, commit = false) {
+    for (const { track, nodes } of state.tracks) {
+        for (const [id, point] of nodes) {
+            const node = track.nodes.get(id);
+            if (!node) throw new Error('A pasted track node is no longer available.');
+            node.x = point.x + dx; node.y = point.y + dy;
+        }
+        track.invalidate();
+    }
+    for (const { item, x, y } of state.terminals) { item.x = x + dx; item.y = y + dy; }
+    for (const { shape, before } of state.shapes) {
+        /** @type {BoardShapeGeometry} */
+        let geometry = translateShapeGeometry(before, dx, dy);
+        if (commit && before.frame) {
+            geometry = committedShapeGeometry(shape.kind, before, geometry);
+            shape.rectangleFrame = geometry.frame;
+        }
+        applyShapeGeometry(shape, geometry);
+    }
+    for (const { fill, before } of state.fills) {
+        if (fill.kind === 'circle') { fill.x = before.x + dx; fill.y = before.y + dy; }
+        fill.outline.forEach((/** @type {Point} */ point, /** @type {number} */ index) => {
+            point.x = before.outline[index].x + dx; point.y = before.outline[index].y + dy;
+        });
+        if (commit && before.frame) {
+            const geometry = committedShapeGeometry(fill.kind, { points: before.outline, frame: before.frame },
+                { points: fill.outline });
+            fill.outline = geometry.points || [];
+            fill.rectangleFrame = geometry.frame;
+        }
     }
 }
 
@@ -388,6 +411,7 @@ export function endPcbPaste(app) {
             }
         }
         assertFresh(state.model, state.payload);
+        applyPasteDelta(state, pcbDelta(state.dx || 0), pcbDelta(state.dy || 0), true);
         release(app, state);
         app.history.execute(command);
         if (state.select && state.payload.shapes.length === 1) showBoardShapeProperties(app, state.payload.shapes[0]);

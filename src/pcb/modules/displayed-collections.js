@@ -47,8 +47,8 @@ export const PREVIEW_SOURCES = Object.freeze(/** @type {PreviewSource[]} */ ([
     { name: 'pad rotation', collections: ['pads'], preview: getPadRotationPreview },
     { name: 'shape rotation', collections: ['boardShapes'], preview: getBoardShapeRotationPreview },
     { name: 'track Properties', collections: ['tracks'], preview: getTrackPropertyPreview },
-    { name: 'via Properties', collections: ['vias'], preview: getViaPropertyPreview },
-    { name: 'pad Properties', collections: ['pads'], preview: getPadPropertyPreview },
+    { name: 'via Properties', collections: ['vias', 'tracks'], preview: getViaPropertyPreview },
+    { name: 'pad Properties', collections: ['pads', 'tracks'], preview: getPadPropertyPreview },
     { name: 'shape Properties', collections: ['boardShapes'], preview: getBoardShapePropertyPreview },
 ]).map(source => Object.freeze(source)));
 

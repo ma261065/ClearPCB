@@ -284,6 +284,18 @@ const panel = () => document.body.appendChild(document.createElement('div'));
     fire(flipH, 'click');
     fire(flipV, 'click');
     assert.deepEqual(ran, ['flipH']);
+    renderPropertyActions(container, [{ title: 'Transform', actions: [
+        { id: 'flipH', label: 'Flip Updated', run: () => ran.push('updated') },
+        { id: 'flipV', label: 'Flip V', disabled: true, run: () => ran.push('flipV') },
+    ] }]);
+    assert.equal(container.querySelector('#flipH'), flipH, 'compatible refresh retains the action button');
+    assert.equal(flipH.textContent, 'Flip Updated');
+    fire(flipH, 'click');
+    assert.deepEqual(ran, ['flipH', 'updated'], 'the retained button runs the latest action');
+    renderPropertyActions(container, [{ title: 'Transform', actions: [
+        { id: 'flipH', label: 'Flip H', disabled: true, run: () => ran.push('disabled') },
+    ] }]);
+    assert.equal(container.querySelector('#flipH').disabled, true, 'changed disabled state is reflected');
     const other = container.appendChild(document.createElement('div'));
     renderPropertyActions(container, []);
     assert.deepEqual(container.children, [other], 'replacing groups leaves other children alone');

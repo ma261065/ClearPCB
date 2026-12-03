@@ -23,9 +23,10 @@ import { beginDragSession, releaseDragSession } from './drag-session.js';
 import { bulgeRatio, distanceToSegment } from '../../core/geometry.js';
 import { formatNumberInputValue } from '../../core/number-inputs.js';
 import { pathHandleDescriptors } from '../../shapes/path-geometry.js';
-import { remapPathNodes, splitPathSegmentMetadata, deletePathVertex, collapseCollinearPath, deletePathSegment, setPathSegmentType, splitPathAtNode } from '../../shapes/path-operations.js';
-import { normalizeRectanglePoints, pointsFormRectangle } from '../../shapes/rectangle-frame.js';
+import { remapPathNodes, splitPathSegmentMetadata, deletePathVertex, collapseCollinearPath, deletePathSegment, setPathSegmentType, splitPathAtNode, pointsFormAxisAlignedRect } from '../../shapes/path-operations.js';
+import { exactPcbRectanglePoints } from '../../core/pcb-rectangle-frame.js';
 import { validBoardOutline } from '../../shared/pcb/board-outline.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
 import { loadBoardShapeData, cloneShapeGeometry, applyShapeGeometry, applyShapeSnapshot, captureBoardShapeState as shapeSnapshot } from '../../core/pcb-board-shapes.js';
 import { getBoardShapeNodeFocus, getBoardShapeSegmentFocus, getShapeDefaults, setBoardShapeNodeFocus, setBoardShapeSegmentFocus } from './board-shape-state.js';
 import { isLayerVisible } from './layers.js';
@@ -372,10 +373,10 @@ export function finishBoardShapeRotationPreview(app, commit = false) {
         if (!present || shape !== original) renderPcbSelectionAnchors(app);
         const input = /** @type {HTMLInputElement|null} */ (document.getElementById('pcbPropImageRot'));
         if (input && present) {
-            const points = original.points;
+            const points = exactPcbRectanglePoints(original.rectangleFrame, original.points);
             const rotation = ((-Math.atan2(points[1].y - points[0].y,
                 points[1].x - points[0].x) * 180 / Math.PI) % 360 + 360) % 360;
-            input.value = String(Math.round(rotation) % 360);
+            input.value = String(pcbAngle(rotation));
         }
     }
     return committed;
@@ -417,14 +418,9 @@ export function normalizeBoardPolylineKind(shape, { coordinateTolerance = 0 } = 
         /** @type {import('../../core/pcb-board-shapes.js').BoardShapeBase} */ (shape).kind = 'line';
         shape.filled = false;
         /** @type {import('../../core/pcb-board-shapes.js').BoardShapeBase} */ (shape).cornerRadius = undefined;
-    } else if (pointsFormRectangle(points, { coordinateTolerance })
+    } else if (pointsFormAxisAlignedRect(points)
         && !Object.values(shape.segmentBulges || {}).some(value => Math.abs(value) >= BULGE_EPS)) {
         /** @type {import('../../core/pcb-board-shapes.js').BoardShapeBase} */ (shape).kind = 'rect';
-        if (coordinateTolerance > 0 && !pointsFormRectangle(points)) {
-            shape.points = normalizeRectanglePoints(points, {
-                coordinateTolerance,
-            });
-        }
         shape.cornerRadius = Math.max(0, Number(shape.cornerRadius) || 0);
     } else {
         /** @type {import('../../core/pcb-board-shapes.js').BoardShapeBase} */ (shape).kind = 'polygon';
@@ -875,13 +871,13 @@ export function createBoardShapeSelectionAdapter(app, shape, id, profileArg = nu
                 throw new Error('Finish the current shape preview before rotating an image.');
             }
             if (!app.pcbDocument.boardShapes.includes(shape)) throw new Error('Cannot rotate a missing board shape.');
-            const center = { x: (shape.points[0].x + shape.points[2].x) / 2,
-                y: (shape.points[0].y + shape.points[2].y) / 2 };
-            const rotation = ((-Math.atan2(shape.points[1].y - shape.points[0].y,
-                shape.points[1].x - shape.points[0].x) * 180 / Math.PI) % 360 + 360) % 360;
             const before = shapeSnapshot(shape);
+            const points = exactPcbRectanglePoints(before.geom.frame, shape.points);
+            const center = { x: (points[0].x + points[2].x) / 2, y: (points[0].y + points[2].y) / 2 };
+            const rotation = ((-Math.atan2(points[1].y - points[0].y,
+                points[1].x - points[0].x) * 180 / Math.PI) % 360 + 360) % 360;
             boardShapeRotationPreviews.set(app, {
-                original: shape, shape, before, points: before.geom.points,
+                original: shape, shape, before, points,
                 center, start: { ...worldPos }, rotation, currentRotation: rotation,
             });
             beginRotationHandleDrag(app);
@@ -891,7 +887,7 @@ export function createBoardShapeSelectionAdapter(app, shape, id, profileArg = nu
         updateAnchorDrag(worldPos) {
             const rotationDrag = boardShapeRotationPreviews.get(app);
             if (!rotationDrag || rotationDrag.original !== shape) return handleBoardShapeDrag(app, worldPos);
-            const { center, start, rotation, points } = rotationDrag;
+            const { center, start, rotation, points, before } = rotationDrag;
             const next = pointerRotation(center, start, worldPos, rotation);
             if (next === rotationDrag.currentRotation) return;
             if (!rotationDrag.boardShapes) {
@@ -905,7 +901,7 @@ export function createBoardShapeSelectionAdapter(app, shape, id, profileArg = nu
             }
             const displayed = rotationDrag.shape;
             displayed.points = next === rotation
-                ? points.map(/** @param {Point} point */ point => ({ ...point }))
+                ? before.geom.points.map(/** @param {Point} point */ point => ({ ...point }))
                 : rotatedImagePoints(points, center, next - rotation);
             schedulePictureCopperRefresh(app, displayed);
             renderBoardShape(app, displayed, { liveDrag: true });
@@ -1286,6 +1282,9 @@ export function showBoardShapeContextMenu(app, shape, clientX, clientY, worldPos
     setBoardShapeSegmentFocus(app, segmentIndex != null ? { shapeId: shape.id, segment: segmentIndex } : null);
     const items = boardShapeContextActions(app, shape, typeof vertexIndex === 'number' ? vertexIndex : null,
         typeof segmentIndex === 'number' ? segmentIndex : null, true);
+    if (node && shape.layer !== 'board-outline') {
+        items.push(...boardShapeContextActions(app, shape).filter(item => item.text.startsWith('Delete ')));
+    }
     showBoardShapeProperties(app, shape);
     renderBoardShape(app, shape);
     renderBoardShapeHandles(app, shape);

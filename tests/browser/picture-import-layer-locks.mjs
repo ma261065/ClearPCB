@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { openPcb } from './helpers/editor-helpers.mjs';
+import { openPcb, screenPoint, viewCentre, viewportSettled } from './helpers/editor-helpers.mjs';
 
 export const scenarios = [{
     name: 'picture-import-layers-show-grey-lock-markers',
@@ -67,6 +67,15 @@ export const scenarios = [{
         await page.waitForFunction(() => !document.querySelector('#pcb-picture-import .app-modal-ok').disabled);
         assert.equal(await artwork.getAttribute('data-preview-state'), 'ready',
             'Choosing a valid layer restores the artwork preview');
+        const conversion = page.locator('#pcb-picture-import select[name="conversion"]');
+        assert.deepEqual(await conversion.locator('option').evaluateAll(options => options.map(option => option.value)),
+            ['pixels', 'trace', 'halftone']);
+        await conversion.selectOption('trace');
+        await page.waitForFunction(() => document.querySelector('#pcb-picture-import .picture-summary').textContent.includes('Contours:'));
+        assert.equal(await page.locator('#pcb-picture-import .app-modal-ok').isDisabled(), false);
+        assert.equal(await page.locator('#pcb-picture-import input[name="simplify"]').isVisible(), true);
+        await conversion.selectOption('pixels');
+        await page.waitForFunction(() => document.querySelector('#pcb-picture-import .picture-summary').textContent.includes('Rectangles:'));
         const available = await select.evaluate(control => ({
             color: getComputedStyle(control).color,
             optionColor: getComputedStyle(control.selectedOptions[0]).color,
@@ -98,5 +107,134 @@ export const scenarios = [{
             'Showing a now-unlocked image destination makes it selectable');
         await page.locator('#pcb-picture-import [data-cancel]').click();
         assert.equal(await page.locator('#pcb-picture-import').count(), 0);
+    },
+}, {
+    name: 'PCB bottom images stay behind top tracks pads and silk',
+    async run(page, url) {
+        await openPcb(page, url);
+        const centre = await viewCentre(page, 'pcb');
+        await page.evaluate(async centre => {
+            const app = window.bootstrap.pcbApp;
+            const { pictureShape } = await import('/src/shared/pcb/picture-raster.js');
+            const { renderBoardShape } = await import('/src/pcb/modules/board-shape-render.js');
+            const { Track } = await import('/src/shapes/track.js');
+            const { AddTrackCommand } = await import('/src/pcb/modules/track-commands.js');
+            const { placeFootprints } = await import('/src/pcb/modules/schematic-sync.js');
+            const { PCB_LAYERS } = await import('/src/pcb/modules/layers.js');
+            for (const layer of PCB_LAYERS) layer.visible = true;
+            const pin = { number: '1', x: 0, y: 0, width: 2, height: 2, shape: 'rect',
+                layer: 'top', drill: 0, mask: true, paste: false };
+            const bounds = { x: -1, y: -1, width: 2, height: 2 };
+            placeFootprints(app, new Map([['image-layer-pad', {
+                ...centre, reference: 'U1', side: 'top', rotation: 0, mirror: false, refVisible: false,
+                pads: new Map([['1', { ...centre }]]),
+                padOffsets: [{ ...pin, padId: '1' }],
+                geometry: { pads: [pin], outline: bounds, courtyard: bounds, silks: [] },
+            }]]));
+            app.history.execute(new AddTrackCommand(app, new Track({
+                layer: 'top-copper', width: 2,
+                points: [{ x: centre.x - 4, y: centre.y }, { x: centre.x - 2, y: centre.y }],
+            })));
+            const silk = { id: 'top-silk-probe', kind: 'circle', layer: 'top-silk', filled: true,
+                x: centre.x + 3, y: centre.y, radius: 1, lineWidth: 0.1 };
+            app.boardShapes.push(silk);
+            renderBoardShape(app, silk);
+            const image = { ...pictureShape({
+                width: 4, height: 4, rectangles: [{ x: 0, y: 0, width: 4, height: 4 }],
+            }, { widthMm: 12, layer: 'bottom-silk', center: centre }), id: 'bottom-image-probe' };
+            app.boardShapes.push(image);
+            renderBoardShape(app, image);
+        }, centre);
+        await page.mouse.move(0, 0);
+        await viewportSettled(page, 'pcb');
+        const points = await Promise.all([[-3, 0], [0.65, 0.65], [3, 0], [0, 3]]
+            .map(([dx, dy]) => screenPoint(page, 'pcb', centre.x + dx, centre.y + dy)));
+        for (const layer of ['bottom-silk', 'bottom-document', 'top-silk']) {
+            const { colors, trackOpacity } = await page.evaluate(async layer => {
+                const app = window.bootstrap.pcbApp;
+                const { renderBoardShape } = await import('/src/pcb/modules/board-shape-render.js');
+                const { PCB_LAYERS } = await import('/src/pcb/modules/layers.js');
+                const image = app.boardShapes.find(shape => shape.id === 'bottom-image-probe');
+                image.layer = layer;
+                renderBoardShape(app, image);
+                return {
+                    colors: ['top-copper', 'top-silk', layer].map(id =>
+                        PCB_LAYERS.find(item => item.id === id).color.match(/[\da-f]{2}/gi).map(hex => parseInt(hex, 16))),
+                    trackOpacity: Number(getComputedStyle(app.getLayerGroup('top-copper')
+                        .querySelector('.pcb-track')).strokeOpacity),
+                };
+            }, layer);
+            const screenshot = await page.screenshot();
+            const pixels = await page.evaluate(async ({ bytes, points }) => {
+                const image = await createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }));
+                const canvas = new OffscreenCanvas(image.width, image.height);
+                const context = canvas.getContext('2d');
+                context.drawImage(image, 0, 0);
+                const scale = image.width / window.innerWidth;
+                const pixels = points.map(point => [...context.getImageData(
+                    Math.floor(point.x * scale), Math.floor(point.y * scale), 1, 1).data].slice(0, 3));
+                image.close();
+                return pixels;
+            }, { bytes: [...screenshot], points });
+            const [copper, silk, imageColor] = colors;
+            const trackColor = copper.map((channel, i) =>
+                Math.round(channel * trackOpacity + imageColor[i] * (1 - trackOpacity)));
+            const expected = layer === 'top-silk'
+                ? [imageColor, imageColor, imageColor, imageColor]
+                : [trackColor, copper, silk, imageColor];
+            for (const [index, label] of ['track', 'pad', 'silk', 'uncovered image'].entries()) {
+                assert.ok(pixels[index].every((channel, i) => Math.abs(channel - expected[index][i]) <= 8),
+                    `${layer}: ${label} has the correct visible color (${pixels[index]} vs ${expected[index]})`);
+            }
+        }
+    },
+}, {
+    name: 'PCB image hover shows a one pixel frame at different zoom levels',
+    async run(page, url) {
+        await openPcb(page, url);
+        const centre = await viewCentre(page, 'pcb');
+        const expected = await page.evaluate(async centre => {
+            const app = window.bootstrap.pcbApp;
+            const { pictureShape } = await import('/src/shared/pcb/picture-raster.js');
+            const { shapePathD } = await import('/src/shared/pcb/board-shape-geometry.js');
+            const { renderBoardShape } = await import('/src/pcb/modules/board-shape-render.js');
+            const { syncPcbSelection } = await import('/src/pcb/modules/selection-registry.js');
+            const image = { ...pictureShape({ width: 3, height: 3,
+                rectangles: [{ x: 1, y: 1, width: 1, height: 1 }] },
+            { widthMm: 6, layer: 'top-silk', center: centre }), id: 'hover-frame-image' };
+            app.boardShapes.push(image);
+            renderBoardShape(app, image);
+            syncPcbSelection(app);
+            return shapePathD(image);
+        }, centre);
+        for (const zoom of [150, 1000]) {
+            await page.evaluate(({ zoom, centre }) => {
+                const v = window.bootstrap.pcbApp.viewport;
+                v.zoomToLevel(v.zoomPercents.indexOf(zoom));
+                v.viewBox.x = centre.x - v.viewBox.width / 2;
+                v.viewBox.y = centre.y - v.viewBox.height / 2;
+                v._updateViewBox();
+                v._notifyViewChanged();
+            }, { zoom, centre });
+            await viewportSettled(page, 'pcb');
+            const point = await screenPoint(page, 'pcb', centre.x + 2, centre.y + 2);
+            await page.mouse.move(point.x, point.y);
+            const outline = page.locator('.pcb-image-hover-outline');
+            await outline.waitFor({ state: 'visible' });
+            assert.equal(await outline.getAttribute('d'), expected, 'Hovering transparent margins shows the whole frame');
+            assert.deepEqual(await outline.evaluate(el => ({
+                width: getComputedStyle(el).strokeWidth, effect: getComputedStyle(el).vectorEffect,
+            })), { width: '1px', effect: 'non-scaling-stroke' }, `${zoom}%: the frame stays one screen pixel`);
+            const exported = await page.evaluate(async () => {
+                const { clonePcbViewportForExport } = await import('/src/pcb/modules/pcb-export.js');
+                return clonePcbViewportForExport(window.bootstrap.pcbApp).svgNode
+                    .querySelectorAll('.pcb-image-hover-outline').length;
+            });
+            assert.equal(exported, 0, 'Hover frames do not leak into exported artwork');
+            assert.equal(await outline.count(), 1, 'Export leaves the live outline untouched');
+            const blank = await screenPoint(page, 'pcb', centre.x + 4, centre.y);
+            await page.mouse.move(blank.x, blank.y);
+            await outline.waitFor({ state: 'detached' });
+        }
     },
 }];

@@ -44,14 +44,17 @@ export function snapPadPlacement(app, point) {
 /**
  * Hit-test: find a pad whose bounding box contains the world position.
  * Returns `{ type:'pad', componentId, pinNumber }` or null. Pad shape
- * is approximated by the bounding box from padOffsets.
- * @param {Pick<PcbEditor, 'placements'>} app
+ * is approximated by the bounding box from padOffsets. Overlapping pads prefer
+ * the active copper side, then the last-drawn placement.
+ * @param {Pick<PcbEditor, 'placements'> & Partial<Pick<PcbEditor, 'activeLayer'>>} app
  * @param {Point} worldPos
  */
 export function hitTestPad(app, worldPos) {
     const topVisible = isLayerVisible('top-copper');
     const bottomVisible = isLayerVisible('bottom-copper');
     if (!topVisible && !bottomVisible) return null;
+    const preferBottom = app.activeLayer === 'bottom-copper';
+    let hit = null, hitRank = -1;
     for (const [componentId, pl] of app.placements) {
         if (!pl?.padOffsets) continue;
         // For 90°/270° placement rotations the pad's footprint-local
@@ -78,11 +81,15 @@ export function hitTestPad(app, worldPos) {
                 worldPos.x >= pos.x - w && worldPos.x <= pos.x + w
                 && worldPos.y >= pos.y - h && worldPos.y <= pos.y + h
             ) {
-                return { type: 'pad', componentId, pinNumber: off.number };
+                const rank = onBoth || (preferBottom ? onBottom : onTop) ? 1 : 0;
+                if (rank >= hitRank) {
+                    hit = { type: 'pad', componentId, pinNumber: off.number };
+                    hitRank = rank;
+                }
             }
         }
     }
-    return null;
+    return hit;
 }
 
 /**

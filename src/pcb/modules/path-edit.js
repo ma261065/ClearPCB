@@ -90,7 +90,8 @@ export function pathContextActions({ node, segment, curved, standalone = false, 
  */
 export function pathPropertyActions(items, prefix, prepare) {
     return items.length ? [{ title: 'Actions', actions: items.map((item, index) => ({
-        id: `${prefix}${index}`, label: item.text, title: item.text,
+        id: `${prefix}${index}`,
+        label: /^Delete (?!node$|segment$)/.test(item.text) ? '🗑 Delete' : item.text, title: item.text,
         run: () => { if (prepare()) item.onClick(); },
     })) }] : [];
 }

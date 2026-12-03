@@ -1,5 +1,5 @@
 import { FileManager } from './FileManager.js';
-import { LEGACY_OPAMP_PAD_PIN, validateEditableProject } from './project-format.js';
+import { validateEditableProject, validatePcbPadBonds } from './project-format.js';
 import { compactProjectAliases } from './project-field-aliases.js';
 import { SchematicDocument } from './SchematicDocument.js';
 import { PcbDocument } from './PcbDocument.js';
@@ -8,41 +8,6 @@ import { extractComponents } from './netlist.js';
 import { createPcbFootprint } from './pcb-footprint.js';
 import { disconnectIncompatiblePadNodes, repositionPadConnectedNodes } from './pcb-placement-geometry.js';
 import { flushSettledChanges } from '../shared/ui/settled-input.js';
-
-const BOND_POSITION_TOLERANCE = 0.001;
-
-/**
- * @param {{components: import('../components/Component.js').Component[]}} schematicPrepared
- * @param {import('./PcbDocument.js').PcbPreparedData} pcbPrepared
- * @param {import('./PcbDocument.js').PcbData|null|undefined} pcbData
- */
-function validatePcbPadBonds(schematicPrepared, pcbPrepared, pcbData) {
-    const state = new PcbPlacementState();
-    state.load(pcbData?.placements);
-    const placements = state.resolve(extractComponents(schematicPrepared), { persistAutoSlots: false });
-    for (const [trackIndex, track] of (pcbPrepared?.tracks || []).entries()) {
-        for (const [nodeId, connection] of track.padConnections) {
-            const path = `pcb.tracks[${trackIndex}].pdc.${nodeId}`;
-            const sourceConnection = pcbData?.tracks?.[trackIndex]?.pdc?.[nodeId];
-            const node = track.nodes.get(nodeId);
-            if (!node) throw new Error(`${path}: Pad bond references a missing track node.`);
-            const placement = placements.get(String(connection.componentId));
-            if (!placement) throw new Error(`${path}: Pad bond references a missing component placement.`);
-            const pad = placement.pads.get(String(connection.pinNumber))
-                || [...placement.pads.values()].find(candidate =>
-                    String(candidate.number) === String(connection.pinNumber));
-            if (!pad) throw new Error(`${path}: Pad bond references a missing physical pad.`);
-            if (sourceConnection && Reflect.has(sourceConnection, LEGACY_OPAMP_PAD_PIN)) {
-                node.x = pad.x;
-                node.y = pad.y;
-                Reflect.deleteProperty(sourceConnection, LEGACY_OPAMP_PAD_PIN);
-            }
-            if (Math.hypot(node.x - pad.x, node.y - pad.y) > BOND_POSITION_TOLERANCE) {
-                throw new Error(`${path}: Pad bond node must be at the physical pad position [${pad.x}, ${pad.y}].`);
-            }
-        }
-    }
-}
 
 /** @typedef {{id: string, reference: string, locked: boolean, footprintShapes: string[]}} ComponentInfo */
 /** @typedef {import('./project-field-aliases.js').JsonRecord} JsonRecord */
@@ -54,7 +19,7 @@ function validatePcbPadBonds(schematicPrepared, pcbPrepared, pcbData) {
  *   onProjectChanged?: () => void,
  *   onComponentReferenceChanged?: (id: string) => void,
  *   onSchematicChanged?: () => void,
- *   onDocumentReplaced?: (reason: 'new'|'open'|'import') => void,
+ *   onDocumentReplaced?: (reason: 'new'|'open'|'import'|'close') => void,
  *   getViewSettings?: () => object|undefined,
  *   loadSection?: Function,
  *   prepareSection?: Function,
@@ -66,6 +31,25 @@ function validatePcbPadBonds(schematicPrepared, pcbPrepared, pcbData) {
  *   restoreSectionDirty?: (dirty: boolean) => void,
  * }} ProjectView
  */
+
+/** @param {import('./PcbDocument.js').PcbPreparedData} pcb @param {Parameters<typeof extractComponents>[0]} schematic */
+function migrateRoundedPlacementBonds(pcb, schematic) {
+    const saved = pcb.data?.placements;
+    if (!saved) return;
+    const state = new PcbPlacementState();
+    state.load(saved);
+    const changed = new Set(Object.entries(saved).filter(([id, placement]) => {
+        const rotation = Number(placement?.rotation) || 0;
+        const rounded = state.overrides.get(id)?.rotation ?? 0;
+        const delta = ((rotation - rounded + 180) % 360 + 360) % 360 - 180;
+        return Math.abs(delta) > 1e-10;
+    }).map(([id]) => id));
+    if (!changed.size) return;
+    const components = extractComponents(schematic).filter(component => changed.has(component.id));
+    for (const [id, placement] of state.resolve(components)) {
+        repositionPadConnectedNodes(pcb.tracks, id, placement.pads);
+    }
+}
 
 /**
  * Neutral owner of the single ClearPCB project document.
@@ -110,6 +94,8 @@ export class ProjectDocument {
         this._lifecycle = {};
         /** @type {((loading: boolean) => void|Promise<void>)|null} */
         this.onLoadingChange = null;
+        /** @type {(() => void|Promise<void>)|null} */
+        this.onCloseWithoutSaving = null;
     }
 
     /**
@@ -245,7 +231,7 @@ export class ProjectDocument {
     /**
      * Notify views only after replacement and file-identity updates succeed.
      * Each editor owns its own tabs and any new-document setup UI.
-     * @param {'new'|'open'|'import'} reason
+     * @param {'new'|'open'|'import'|'close'} reason
      */
     notifyDocumentReplaced(reason) {
         for (const view of this.views.values()) {
@@ -329,10 +315,11 @@ export class ProjectDocument {
             const prepared = this.schematic
                 ? await this.schematic.prepareSection?.(projectData)
                 : this.schematicDocument.prepare(projectData);
+            validatePcbPadBonds(prepared.components, projectData.pcb);
             const pcbPrepared = this.pcb
                 ? await this.pcb.prepareSection?.(projectData.pcb || null)
                 : PcbDocument.prepare(projectData.pcb || null);
-            validatePcbPadBonds(prepared, pcbPrepared, projectData.pcb);
+            if (pcbPrepared && prepared) migrateRoundedPlacementBonds(pcbPrepared, prepared);
             this.fileManager.touch();
             try {
                 await this.schematic?.loadSection?.(projectData, /** @type {never} */ (prepared));
@@ -356,7 +343,7 @@ export class ProjectDocument {
     }
 
     /** Clear views or their headless models before adopting a new file identity. */
-    async reset() {
+    async reset({ autosave = true } = {}) {
         if (this.fileManager.saving || this.fileManager.loading) {
             throw new Error('A file operation is already in progress.');
         }
@@ -367,7 +354,7 @@ export class ProjectDocument {
             await this.pcb?.clearSection?.();
             if (!this.pcb) this.pcbDocument.clear();
             // FileManager's JS default parameter infers empty-array literals; the serialized project is the same runtime shape.
-            this.fileManager.newDocument(this.serialize());
+            this.fileManager.newDocument(this.serialize(), { autosave });
         } finally {
             this.fileManager.loading = false;
         }
@@ -394,10 +381,12 @@ export class ProjectDocument {
 
     /** Create a new blank document (prompts if unsaved). @returns {Promise<void>} */
     async newDocument() { flushSettledChanges(); await this._lifecycle.new?.(); }
-    /** Open a document from disk (prompts if unsaved). @returns {Promise<void>} */
-    async open() { flushSettledChanges(); await this._lifecycle.open?.(); }
-    /** Re-open a file from the recents list (prompts if unsaved). @param {string} name @returns {Promise<void>} */
-    async openRecent(name) { flushSettledChanges(); await this._lifecycle.openRecent?.(name); }
+    /** Close the current project (prompts to save if unsaved). @returns {Promise<void>} */
+    async close() { flushSettledChanges(); await this._lifecycle.close?.(); }
+    /** Open a document from disk (prompts if unsaved). @returns {Promise<boolean>} */
+    async open() { flushSettledChanges(); return await this._lifecycle.open?.() === true; }
+    /** Re-open a file from the recents list (prompts if unsaved). @param {string} name @returns {Promise<boolean>} */
+    async openRecent(name) { flushSettledChanges(); return await this._lifecycle.openRecent?.(name) === true; }
     /** Save the document, prompting for a location if needed. @returns {Promise<*>} */
     async save() { flushSettledChanges(); return this._lifecycle.save?.(); }
     /** Save the document to a new location. @returns {Promise<*>} */

@@ -105,8 +105,8 @@ primary press to the active tool through `pressPcbTool`, and pointer movement
 with no interaction under way to its hover (`hoverPcbTool`).
 
 `pcb/modules/pcb-tools.js` holds one entry per tool (`PCB_TOOLS`): its press, its
-hover or cursor preview (`follow`), the layers it places on (`targets`), the layer
-the status bar names and the tip it shows, its Properties panel and its ribbon button. The press, hover,
+hover or cursor preview (`follow`), the layers it places on (`targets`), its
+status-bar tip, its Properties panel and its ribbon button. The press, hover,
 status bar, ribbon, Properties and placement checks all read that entry, and each
 tool's press lives in its owner module (`pressViaTool` in `via-tool.js`,
 `pressTextTool` in `text-properties.js`, …). `pressPcbTool` refuses to start a
@@ -122,7 +122,8 @@ adapter, so locked placements never enter drag state
 (`test-pcb-select-press`).
 Select-tool hover coalescing and overlap/cursor feedback live in
 `pcb/modules/pcb-hover.js`; the select tool's hover calls that scheduler, while
-component and text hover drawing remains with each entity's owner module.
+component and text hover drawing remains with each entity's owner module. Leaving the
+canvas or deactivating the PCB editor cancels pending hover and net-tooltip work.
 
 Layer visibility and lock changes are handled in `pcb/modules/layer-changes.js`, which
 registers handlers with `pcb/modules/layers.js`; the layer panel and render-pref
@@ -157,6 +158,12 @@ that accept it. A same-kind selection that holds a locked member uses that share
 panel instead of its specialised batch panel. Its Locked row appears whenever any
 member has its own lock (the board outline has none) and shows a mixed state.
 Every selected locked object shows its lock icon.
+
+PCB Properties offers a `Delete` action for selected objects and groups, using
+the same lock and ownership rules as the Delete key. Components and their
+references remain schematic-owned; the action directs users to the schematic.
+The board outline cannot be deleted. Path node and segment actions retain their
+existing focused-target behavior and distinguish node and segment deletion.
 
 The selection lock icon dispatches `unlock-shape` with the click position; the
 editor answers with a menu of the applicable choices: unlock the object (an
@@ -303,8 +310,32 @@ policy.
 
 ## Selection
 
-`syncPcbSelection()` runs on every hover and click query, so it reuses one
-adapter per model object (adapters read live state lazily). It rebuilds the
+Normal PCB hover and click share target priority: a footprint pin selects its
+owning component first; otherwise another object under the pointer takes
+precedence over the component body. The component boundary is the fallback when
+no such object is hit. Overlapping pins prefer the active copper side, then
+topmost placement order. Selected edit handles take precedence over underlying
+pins, so a track midpoint's (+) handle still inserts a node over a component pad.
+Selected track copper also takes precedence over pins: dragging moves the whole
+track or refined segment, and click-release refines the segment or node without
+selecting the component. Deselecting the track restores normal pin priority.
+Moving a track node away from its original position drops its old pad bond,
+including nodes moved indirectly by a via or standalone pad. Undo restores both
+the original position and bond; redo detaches it again.
+Shift+Click still cycles the complete overlap list, including opposite-side
+components and objects beneath pins.
+
+Net hover highlights every physical footprint pad sharing a logical pin number,
+including segmented thermal pads. Logical netlist pins expand to their physical
+pad IDs once per highlight pass, so an explicit track connection to one thermal
+pad does not double-highlight it. Track and segment selection still highlight
+their specific physical pad connections.
+
+`syncPcbSelection()` runs on click queries and on hover when track or via
+add/remove commands have changed the entries. Those commands also clear the old net hover
+so the next pointer update redraws the current connectivity, including after
+undo or redo. Selection sync reuses one adapter per model object (adapters read
+live state lazily). It rebuilds the
 entry list and selection flags only when the set of entities changes;
 otherwise it calls `SelectionManager.invalidateHitCache()` and
 `SelectionManager.invalidateSelectionCache()`. Pad bounds and copper-fill
@@ -396,6 +427,16 @@ explicit refreshes and viewport updates keep using the settled cut cache, so
 settled pour holes remain until drop. Discarded rotations do not repour
 unchanged copper.
 
+The 2D editor's `pcb/modules/layer-groups.js` paints bottom-side layers before
+top-side layers, including silk and document artwork. Filled bottom-side images
+therefore stay behind top-side tracks, pads and artwork. Drill openings, vias,
+holes and interaction overlays retain their shared foreground groups.
+
+Image hover (including net hover) also draws the image's rectangular frame with
+a one-pixel, non-scaling stroke in its hover color. The frame follows rotation
+and clears with the hover; selected images retain their existing selection
+outline. Hover frames are excluded from exports and panel previews.
+
 Copper-removal hatching is drawn by `pcb/modules/removal-hatch.js` as an SVG
 `<pattern>` fill in the same editor-owned `<defs data-pcb-defs>`. It is not a
 canvas overlay, so holes, copper cuts and higher SVG layers cover it in normal
@@ -472,7 +513,7 @@ and rotation handle at the preview pose. Settling commits the changed position
 and/or angle as one history operation; Escape and panel disposal restore the
 complete starting pose.
 
-Live numeric pad properties (size, ratio, drill and rotation) use a separate
+Live numeric pad properties (position, size, ratio, drill and rotation) use a separate
 fixed-selection projection in `pad-commands.js`. The first changed value copies
 the selected pads and their collection once; later inputs reuse those copies
 and retain animation-frame-coalesced SVG rendering. Identical values do not
@@ -495,7 +536,7 @@ collection precedence is terminal movement, rotation handle, numeric properties,
 then canonical state; starting a pad move or rotation commits pending numeric
 properties first.
 
-Via diameter/drill properties use the corresponding fixed-selection projection
+Via position, diameter and drill properties use the corresponding fixed-selection projection
 in `track-commands.js`, exposed through `PCBApp.vias` after movement previews.
 First-change snapshots use current authored values, so edits after undo/redo do
 not depend on values from panel opening. Copies and collection identity are reused,
@@ -513,6 +554,12 @@ preview mapping is still available. Repeated pointer updates over an attached
 track node therefore retain the same valid command target when the preview ends.
 Panel replacement, Escape, deactivation, loading, locks and visibility changes
 clean up previews and queued frames, and save/export readiness includes them.
+Pad and via X/Y fields use PCB world coordinates in millimetres, with Y increasing
+upward in the panel. For multiple selected pads or vias, the fields move the
+centre of their combined bounds without changing their relative positions.
+Position previews also project attached, layer-compatible track nodes using the
+same attachment rule as terminal dragging. The terminal and nodes commit as one
+undoable operation; locked tracks refuse the move.
 
 Direct track numeric properties use a single-track projection in
 `track-commands.js`: whole-track/selected-edge width, whole-track/node corner
@@ -632,11 +679,17 @@ the selected-pad field binding without storing default pads on `PCBApp`.
 The Design ribbon and New Track/Via property editors share the same commit path.
 `track-draw.js` owns Track tool layer/net defaults and the New Track panel;
 the cursor's snapping is `track-snap.js`, and the ratlines and net guide line are
-`ratsnest.js`. It finishes drawn tracks through `track-commit.js`, which builds the exact history
+`ratsnest.js`. Background pour coverage preserves grid and H/V/45 magnets on both
+copper layers; pour contact context is resolved at the snapped endpoint. Pads,
+vias and authored copper remain connection targets.
+It finishes drawn tracks through `track-commit.js`, which builds the exact history
 command(s) for drawn track runs and layer-change vias. Shared physical copper
 connection discovery for drawn tracks, drags and ratlines lives in
 `track-connections.js`, so the draw owner commits without reaching back through
 `PCBApp` private members.
+New layer-transition vias reserve clearance in foreign-net pours just like new
+tracks; cached pour coverage is not a new short. Existing via contacts and direct
+contacts with foreign pads, tracks or authored copper still undergo Net validation.
 The PCB save toast lives in `save-toast.js` and the top-level SVG definition cache in
 `svg-defs.js`; copper cut and removal-hatch callers use those owner APIs directly instead of private
 editor callbacks.
@@ -648,8 +701,8 @@ unit/router preferences are also saved project edits. Temporarily blank or inval
 dimensions retain the last valid model value and show native field validation.
 Project preparation rejects nonpositive/nonfinite dimensions before replacing
 live content. These numeric fields opt out of shared two-decimal formatting.
-Project serialization still rounds dimensions to four decimals at the file
-boundary. Local defaults store canonical millimetre values and read stored
+Committed PCB dimensions and project serialization use three decimal places.
+Local defaults store canonical millimetre values and read stored
 display-unit strings under the same storage key.
 
 `pcb/modules/board-outline-resize.js` owns board-outline handles, board-size

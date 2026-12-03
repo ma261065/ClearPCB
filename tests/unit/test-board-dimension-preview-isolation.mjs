@@ -18,6 +18,7 @@ import { bindSettledChange, flushSettledChanges } from '../../src/shared/ui/sett
 import { getBoardOutlineResize } from '../../src/pcb/modules/board-outline-resize.js';
 import { fakeElement, installFakeDom } from './helpers/fake-dom.mjs';
 import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
+import { pcbCoordinate } from '../../src/shared/pcb/position.js';
 
 let allocations = 0;
 class Element {
@@ -42,7 +43,7 @@ const fields = { width: 'pcbPropBoardW', height: 'pcbPropBoardH', radius: 'pcbPr
 
 function fixture(existing = true, deferred = false) {
     const project = new ProjectDocument(), model = project.pcbDocument;
-    const initial = { width: 40.123456789, height: 30.234567891, radius: 2.345678912 };
+    const initial = { width: 40.124, height: 30.235, radius: 2.346 };
     Object.assign(model.board, initial);
     if (existing) model.setBoardOutline(rectangleBoardOutline(initial.width, initial.height, initial.radius));
     const fill = new CopperFill({ outline: [{ x: 1, y: -1 }, { x: 10, y: -1 }, { x: 10, y: -10 }] });
@@ -164,15 +165,21 @@ for (const mode of ['width', 'height', 'both', 'property-width', 'property-heigh
                     execute(command);
                 };
                 complete(true);
-                assert.deepEqual(model.board, expected);
+                assert.deepEqual(model.board, { width: pcbCoordinate(expected.width),
+                    height: pcbCoordinate(expected.height), radius: pcbCoordinate(expected.radius) });
                 assert.equal(pours(), 1);
                 assert.equal(app.history.undoStack.length, 1);
                 const after = model.captureGeometry();
                 app.history.undo();
                 assert.deepEqual(model.board, board);
                 if (canonical) assert.deepEqual(model.captureGeometry(), geometry);
-                else assert.deepEqual(getBoardOutline(model), rectangleBoardOutline(board.width, board.height, board.radius),
-                    'Existing SetBoardOutlineCommand undo semantics create the previous rectangle');
+                else {
+                    const restored = getBoardOutline(model);
+                    assert.equal(restored.kind, 'rect', 'Undo creates the previous rectangle');
+                    assert.equal(restored.rectangleFrame.width, board.width);
+                    assert.equal(restored.rectangleFrame.height, board.height);
+                    assert.equal(restored.cornerRadius, board.radius);
+                }
                 app.history.redo();
                 assert.deepEqual(model.captureGeometry(), after);
                 assert.equal(group.children.length, 1);
@@ -255,6 +262,30 @@ console.log(`PASS ${cases} generic dimension isolation cases: numeric/resize, se
     flushSettledChanges();
     assert.equal(getBoardDimensionPreview(app), undefined);
     assert.deepEqual(model.board, before, 'Disposed callbacks cannot reauthor the model');
+}
+
+for (const mode of ['numeric', 'resize']) {
+    const { app, model, inputs, bind } = fixture();
+    const before = model.captureGeometry(), redo = { execute() {}, undo() {} };
+    app.history.redoStack.push(redo);
+    if (mode === 'numeric') {
+        bind();
+        const input = inputs.get(fields.width);
+        input.value = String(model.board.width + 0.0002);
+        input.emit('input');
+        assert.ok(getBoardDimensionPreview(app), 'Sub-grid input still previews at full precision');
+        input.emit('change');
+        flushSettledChanges();
+    } else {
+        const start = boardOutlineHandles(app).find(handle => handle.id === 'width');
+        assert.equal(beginBoardOutlineResize(app, start), true);
+        updateBoardOutlineResize(app, { x: start.x + 0.0002, y: start.y });
+        assert.ok(getBoardDimensionPreview(app), 'Sub-grid drag still previews at full precision');
+        endBoardOutlineResize(app);
+    }
+    assert.deepEqual(model.captureGeometry(), before);
+    assert.equal(app.history.undoStack.length, 0, 'A dimension that rounds back to its original value is a no-op');
+    assert.deepEqual(app.history.redoStack, [redo], 'A rounded no-op preserves redo');
 }
 
 for (const numeric of [false, true]) {
@@ -370,7 +401,7 @@ for (const key of [{ key: 'Escape' }, { key: 'z', ctrlKey: true }, { key: 'y', c
     endBoardOutlineResize(app);
     assert.equal(app.history.undoStack.length, 0, 'Resize returning to the starting dimensions is a no-op');
 }
-for (const mode of ['rectangle', 'default-rectangle', 'circle', 'same-size-circle']) {
+for (const mode of ['rectangle', 'default-rectangle', 'near-default-rectangle', 'circle', 'same-size-circle']) {
     const { app, model } = fixture(false);
     if (mode === 'same-size-circle') Object.assign(model.board, { width: 30, height: 30, radius: 0 });
     const before = model.captureGeometry(), originalDimensions = { ...model.board };
@@ -422,28 +453,31 @@ for (const mode of ['rectangle', 'default-rectangle', 'circle', 'same-size-circl
     } else if (mode === 'rectangle') {
         controls.get('#boardDlgWidth').value = '66.123456789';
         controls.get('#boardDlgWidth').emit('input');
+    } else if (mode === 'near-default-rectangle') {
+        controls.get('#boardDlgWidth').value = String(originalDimensions.width + 0.0002);
+        controls.get('#boardDlgWidth').emit('input');
     }
     assert.deepEqual(model.captureGeometry(), before);
     assert.equal(getBoardDimensionPreview(app), undefined, 'Dimensions dialog remains command-only');
     if (circle) listeners.get('keydown')({ key: 'Enter' });
     else controls.get('#boardDlgOk').emit('click');
     const expectedWidth = mode === 'same-size-circle' ? 30
-        : mode === 'default-rectangle' ? originalDimensions.width : 66.123456789;
-    assert.equal(model.board.width, expectedWidth);
+        : mode.endsWith('default-rectangle') ? originalDimensions.width : circle ? 66.124 : 66.123;
+    assert.ok(Math.abs(model.board.width - expectedWidth) < 1e-10);
     const outline = getBoardOutline(model);
     assert.equal(outline.kind, circle ? 'circle' : 'rect');
     if (circle) {
-        assert.equal(model.board.height, expectedWidth);
+        assert.ok(Math.abs(model.board.height - expectedWidth) < 1e-10);
         assert.equal(model.board.radius, 0);
         assert.equal(outline.radius, expectedWidth / 2);
-        assert.equal(outline.x, expectedWidth / 2);
-        assert.equal(outline.y, -expectedWidth / 2);
+        assert.equal(outline.x, pcbCoordinate(expectedWidth / 2));
+        assert.equal(outline.y, pcbCoordinate(-expectedWidth / 2));
     } else {
         assert.equal(model.board.height, originalDimensions.height);
         assert.equal(model.board.radius, originalDimensions.radius);
     }
-    assert.equal(app.history.undoStack.length, mode === 'default-rectangle' ? 0 : 1);
-    assert.equal(dirty, mode === 'default-rectangle' ? 1 : 0);
+    assert.equal(app.history.undoStack.length, mode.endsWith('default-rectangle') ? 0 : 1);
+    assert.equal(dirty, mode.endsWith('default-rectangle') ? 1 : 0);
     assert.equal(boardDimensionsDialog(app), null);
     const saved = model.serialize();
     const copy = new ProjectDocument().pcbDocument;
@@ -452,16 +486,19 @@ for (const mode of ['rectangle', 'default-rectangle', 'circle', 'same-size-circl
     assert.equal(getBoardOutline(copy).kind, circle ? 'circle' : 'rect');
     assert.ok(Math.abs(copy.board.width - expectedWidth) <= 0.0001,
         'Reloaded dimensions reflect geometry rounded to the file format precision');
-    if (mode !== 'default-rectangle') {
+    if (!mode.endsWith('default-rectangle')) {
         const created = structuredClone(outline);
         app.history.undo();
-        assert.deepEqual(getBoardOutline(model), rectangleBoardOutline(
-            originalDimensions.width, originalDimensions.height, originalDimensions.radius));
+        const restored = getBoardOutline(model);
+        assert.equal(restored.kind, 'rect');
+        assert.equal(restored.rectangleFrame.width, originalDimensions.width);
+        assert.equal(restored.rectangleFrame.height, originalDimensions.height);
+        assert.equal(restored.cornerRadius, originalDimensions.radius);
         app.history.redo();
         assert.deepEqual(getBoardOutline(model), created);
     }
     controls.get('#boardDlgOk').emit('click');
-    assert.equal(app.history.undoStack.length, mode === 'default-rectangle' ? 0 : 1,
+    assert.equal(app.history.undoStack.length, mode.endsWith('default-rectangle') ? 0 : 1,
         'Closed dialog controls cannot create another outline');
 }
 console.log('PASS Escape/undo/redo cancellation, large-board stationary pickup and command-only dimensions dialog');

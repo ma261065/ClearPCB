@@ -4,23 +4,6 @@ import { getBuiltInPackageOptions, withBuiltInPackage } from './BuiltInPackages.
 import { IdAllocator } from '../core/id-allocator.js';
 
 /**
- * Shrink a `~`-delimited footprint shape string for storage by rounding every
- * decimal coordinate to 4 dp (0.1 µm). KiCad ships pad/silk positions at 6
- * decimals (e.g. `PAD~RECT~1.2345678~-2.3456789~…`), which bloats the saved
- * document for no visual benefit. Non-numeric tokens (RECT, top, …) and plain
- * integers pass through untouched. Idempotent — safe to re-run at save time.
- * @param {*} s
- * @returns {*}
- */
-function _compactShapeStr(s) {
-    if (typeof s !== 'string') return s;
-    return s.replace(/-?\d+\.\d+(?:[eE][-+]?\d+)?/g, (m) => {
-        const n = Math.round(parseFloat(m) * 1e4) / 1e4;
-        return Number.isFinite(n) ? String(n) : m;
-    });
-}
-
-/**
  * @typedef {Record<string, string|number|boolean|null|undefined>} ComponentProperties
  * @typedef {{x: number, y: number, width: number, height: number}} ComponentFootprintBox
  * @typedef {{minX: number, minY: number, maxX: number, maxY: number}} ComponentBounds
@@ -30,7 +13,7 @@ function _compactShapeStr(s) {
  * @typedef {{[key:string]: any, type?: string}} ComponentSymbolGraphic
  * Kept permissive: parser-specific pin label metadata is optional and validated before rendering.
  * @typedef {{[key:string]: any, number: string|number, name?: string, x: number, y: number, orientation?: ComponentSymbolPinOrientation|string}} ComponentSymbolPin
- * @typedef {{width?: number, height?: number, origin?: {x:number, y:number}, graphics: ComponentSymbolGraphic[], pins: ComponentSymbolPin[], properties?: ComponentProperties, symbol?: ComponentSymbol, kicadName?: string, kicadTextOffset?: number, _boundsIncludePins?: boolean, _easyedaRawShapes?: string[], _kicadRaw?: unknown, _source?: string, _extends?: string}} ComponentSymbol
+ * @typedef {{width?: number, height?: number, origin?: {x:number, y:number}, graphics: ComponentSymbolGraphic[], pins: ComponentSymbolPin[], properties?: ComponentProperties, symbol?: ComponentSymbol, kicadName?: string, kicadTextOffset?: number, _boundsIncludePins?: boolean, _source?: string, _extends?: string}} ComponentSymbol
  * @typedef {{
  *   name: string,
  *   symbol?: ComponentSymbol,
@@ -68,7 +51,6 @@ function _compactShapeStr(s) {
  *   lcscPartNumber?: string,
  *   kicadName?: string,
  *   _source?: string,
- *   _kicadRaw?: *,
  *   _easyedaResolved?: boolean,
  *   _easyedaParserVersion?: string,
  *   [key: string]: *
@@ -923,18 +905,18 @@ export class Component {
             if (this.definition.supplier_part_numbers) {
                 json.def.supplier_part_numbers = this.definition.supplier_part_numbers;
             }
-            // Persist footprint pad geometry so the PCB editor can render
-            // accurate footprints after save/reload. Round every coordinate to
-            // 4 dp (0.1 µm) on the way out — KiCad ships pad/silk positions at
-            // 6 decimals, which bloats the file for no visual benefit.
+            for (const key of ['mpn', 'manufacturer', 'lcscPartNumber', 'price', 'isBasic']) {
+                if (this.definition[key] != null) json.def[key] = this.definition[key];
+            }
+            // Shape strings are opaque source data, including coordinates,
+            // units, angles and identifiers; numeric rewriting is lossy.
             if (Array.isArray(this.definition.footprintShapes) && this.definition.footprintShapes.length) {
-                json.def.footprintShapes = this.definition.footprintShapes.map(_compactShapeStr);
+                json.def.footprintShapes = [...this.definition.footprintShapes];
             }
             if (this.definition.footprintBBox) {
                 const b = this.definition.footprintBBox;
                 json.def.footprintBBox = {
-                    x: _r4(b.x), y: _r4(b.y),
-                    width: _r4(b.width), height: _r4(b.height),
+                    x: b.x, y: b.y, width: b.width, height: b.height,
                 };
             }
             if (this.definition.footprintName) {

@@ -215,7 +215,6 @@ export class SearchManager {
     async _runRemoteSearch({ source, domain, storageQuery, cacheKey, isCacheValid, fetcher, shouldCache }) {
         const cached = this._getCachedSearchResults(cacheKey, isCacheValid);
         if (cached) {
-            console.log(`SearchManager: ${source} cache hit`);
             return cached;
         }
 

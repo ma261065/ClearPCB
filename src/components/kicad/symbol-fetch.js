@@ -21,12 +21,9 @@ import { KICAD_SYMBOLS_PROJECT_PATH } from '../kicad-index-format.js';
 export async function fetchSymbol(fetcher, library, symbolName) {
     const cacheKey = `${library}:${symbolName}`;
 
-    console.log(`KiCadFetcher: Fetching symbol ${library}:${symbolName}`);
-
     if (fetcher.symbolCache.has(cacheKey)) {
         const cached = fetcher.symbolCache.get(cacheKey);
         if (cached?.properties && Object.keys(cached.properties).length > 0) {
-            console.log('KiCadFetcher: Using cached symbol');
             return cached;
         }
     }
@@ -40,7 +37,6 @@ export async function fetchSymbol(fetcher, library, symbolName) {
                 if (symbol.symbol?._extends) {
                     await fetcher._resolveExtends(symbol, library);
                 }
-                symbol._kicadRaw = symContent;
                 symbol.kicadName = symbol.kicadName || symbolName;
                 fetcher.symbolCache.set(cacheKey, symbol);
                 return symbol;
@@ -50,7 +46,6 @@ export async function fetchSymbol(fetcher, library, symbolName) {
         // Symdir directory listing fallback: find a matching variant
         const matchedName = await fetcher._findMatchingSymbolInDir(library, symbolName);
         if (matchedName && matchedName !== symbolName) {
-            console.log(`KiCadFetcher: Resolved ${symbolName} → ${matchedName} via directory listing`);
             const dirContent = await fetcher._fetchSymbolFile(directSymDir, matchedName);
             if (dirContent) {
                 const symbol = fetcher._parseSymbolFromLibrary(dirContent, matchedName);
@@ -58,7 +53,6 @@ export async function fetchSymbol(fetcher, library, symbolName) {
                     if (symbol.symbol?._extends) {
                         await fetcher._resolveExtends(symbol, library);
                     }
-                    symbol._kicadRaw = dirContent;
                     symbol.kicadName = symbol.kicadName || matchedName;
                     fetcher.symbolCache.set(cacheKey, symbol);
                     return symbol;
@@ -67,9 +61,7 @@ export async function fetchSymbol(fetcher, library, symbolName) {
         }
 
         // Fetch the library file (legacy monolithic format)
-        console.log('KiCadFetcher: Fetching library file...');
         const libContent = await fetcher._fetchLibraryFile(library);
-        console.log(`KiCadFetcher: Library content received, length: ${libContent?.length || 0}`);
 
         if (!libContent) {
             console.error('KiCadFetcher: No library content received');
@@ -77,15 +69,12 @@ export async function fetchSymbol(fetcher, library, symbolName) {
         }
 
         // Parse and find the specific symbol
-        console.log('KiCadFetcher: Parsing symbol from library...');
         const symbol = fetcher._parseSymbolFromLibrary(libContent, symbolName);
 
         if (symbol) {
-            console.log('KiCadFetcher: Symbol parsed successfully');
             if (symbol.symbol?._extends) {
                 await fetcher._resolveExtends(symbol, library);
             }
-            symbol._kicadRaw = libContent;
             // Fallback: extract Footprint property from raw content if missing
             if (!symbol.properties || Object.keys(symbol.properties).length === 0) {
                 symbol.properties = symbol.properties || {};
@@ -121,17 +110,14 @@ export async function _fetchLibraryFile(fetcher, library) {
     const cacheKey = `kicad_lib_${library}`;
     const cached = storageManager.get(cacheKey);
     if (cached && typeof cached === 'string') {
-        console.log(`Using cached KiCad library: ${library}`);
         return cached;
     }
 
     const targetUrls = fetcher._buildSymbolLibraryUrlCandidates(library);
     const content = await fetcher._fetchFirstValidContentFromUrls(targetUrls, {
-        validator: value => fetcher._isValidKiCadSymbolContent(value),
-        logPrefix: `Fetching KiCad library: ${library}`
+        validator: value => fetcher._isValidKiCadSymbolContent(value)
     });
     if (content) {
-        console.log(`KiCad library ${library} fetched, size: ${content.length} bytes`);
         fetcher._cacheLibraryContent(cacheKey, library, content);
         return content;
     }
@@ -142,8 +128,7 @@ export async function _fetchLibraryFile(fetcher, library) {
     if (refreshedPath && !refreshedPath.endsWith('.kicad_symdir')) {
         const retryUrls = fetcher._buildRawUrlCandidates(fetcher.symbolsBase, refreshedPath);
         const retryContent = await fetcher._fetchFirstValidContentFromUrls(retryUrls, {
-            validator: value => fetcher._isValidKiCadSymbolContent(value),
-            logPrefix: `Fetching KiCad library (retry): ${library}`
+            validator: value => fetcher._isValidKiCadSymbolContent(value)
         });
         if (retryContent) {
             fetcher._cacheLibraryContent(cacheKey, library, retryContent);
@@ -309,8 +294,7 @@ export async function _fetchSymbolFile(fetcher, symDirPath, symbolName) {
     const fileName = `${symbolName}.kicad_sym`;
     const targetUrls = fetcher._buildRawUrlCandidates(fetcher.symbolsBase, `${symDirPath}/${fileName}`);
     return fetcher._fetchFirstValidContentFromUrls(targetUrls, {
-        validator: value => fetcher._isValidKiCadSymbolContent(value),
-        logPrefix: `Fetching KiCad symbol file: ${symDirPath}/${fileName}`
+        validator: value => fetcher._isValidKiCadSymbolContent(value)
     });
 }
 

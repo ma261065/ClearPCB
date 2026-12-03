@@ -1,4 +1,7 @@
 import { editTargets } from './edit-guard.js';
+import { pcbPosition, pcbPositionFields } from '../shared/pcb/position.js';
+import { roundedPadDimensions } from '../shapes/pad.js';
+import { pcbAngle } from '../shared/pcb/angle.js';
 /** @typedef {import('./PcbDocument.js').PcbDocument} PcbDocument */
 /** @typedef {import('../shapes/pad.js').Pad} Pad */
 /** @typedef {Partial<import('../shapes/pad.js').PadState>} PadState */
@@ -9,6 +12,10 @@ export class AddPadCommand {
     constructor(document, pad) { this.document = document; this.pad = pad; }
     lockTargets() { return []; }
     execute() {
+        const dimensions = roundedPadDimensions({ size: this.pad.size, drill: this.pad.drill });
+        Object.assign(this.pad, pcbPosition(this.pad));
+        Object.assign(this.pad, dimensions);
+        this.pad.rotation = pcbAngle(this.pad.rotation);
         if (!this.document.pads.includes(this.pad)) this.document.pads.push(this.pad);
     }
     undo() {
@@ -33,7 +40,13 @@ export class RemovePadCommand {
 export class ModifyPadCommand {
     /** @param {Pad} pad @param {PadState} before @param {PadState} after */
     constructor(pad, before, after) {
-        this.pad = pad; this.before = { ...before }; this.after = { ...after };
+        const position = pcbPositionFields(after);
+        if (typeof after.x === 'number' && after.x === before.x) position.x = after.x;
+        if (typeof after.y === 'number' && after.y === before.y) position.y = after.y;
+        this.pad = pad; this.before = { ...before }; this.after = roundedPadDimensions(position, before);
+        if (typeof this.after.rotation === 'number' && this.after.rotation !== before.rotation) {
+            this.after.rotation = pcbAngle(this.after.rotation);
+        }
     }
     /** @param {PadState} state */
     _apply(state) { this.pad.applyState(state); }
@@ -47,7 +60,7 @@ export class MovePadCommand {
     constructor(pad, from, to) {
         this.pad = pad;
         this.from = { x: from.x, y: from.y };
-        this.to = { x: to.x, y: to.y };
+        this.to = pcbPosition(to);
     }
     /** @param {Point} point */
     _apply(point) {

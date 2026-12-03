@@ -46,6 +46,70 @@ for (const errorName of ['NotAllowedError', 'SecurityError']) {
     assert.equal(deniedManager.saving, false, 'A fresh Save As can run after a denied write');
 }
 
+{
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    const timers = new Map();
+    let nextTimer = 0;
+    globalThis.setTimeout = (callback, delay) => {
+        assert.equal(delay, 5000);
+        const id = ++nextTimer;
+        timers.set(id, callback);
+        return id;
+    };
+    globalThis.clearTimeout = id => timers.delete(id);
+    try {
+        const stalled = new FileManager();
+        let grantPermission;
+        let writes = 0;
+        stalled.fileHandle = {
+            name: 'restored.cpcb',
+            queryPermission: () => new Promise(resolve => { grantPermission = resolve; }),
+            requestPermission: async () => { throw new Error('A stalled query must not request permission'); },
+        };
+        stalled.setFileName('restored.cpcb');
+        stalled.setDirty(true);
+        stalled.clearAutoSave = () => { throw new Error('A timed-out save must keep recovery data'); };
+        stalled.saveToHandle = async () => { writes++; return { success: true }; };
+        const pendingSave = stalled.save(project());
+        assert.equal(stalled.saving, true);
+        assert.equal((await stalled.save(project())).success, false, 'Concurrent saves remain blocked');
+        assert.equal(timers.size, 1);
+        [...timers.values()][0]();
+        const result = await pendingSave;
+        assert.equal(result.success, false);
+        assert.equal(result.errorName, 'TimeoutError');
+        assert.match(result.error, /permission check/);
+        assert.equal(stalled.saving, false, 'A hung restored-handle query releases the save guard');
+        assert.equal(stalled.isDirty, true);
+        assert.equal(timers.size, 0);
+        grantPermission('granted');
+        await Promise.resolve();
+        assert.equal(writes, 0, 'A late permission result must not start an abandoned write');
+
+        stalled.hasFileSystemAccess = () => true;
+        stalled._recordRecent = async () => {};
+        stalled.clearAutoSave = () => {};
+        assert.equal((await stalled.saveAs(project())).success, true, 'Save As works after timeout');
+        assert.equal(stalled.fileName, 'new.cpcb');
+        assert.equal(writes, 1);
+
+        let decidePermission;
+        const permissionPrompt = stalled._ensureWritePermission({
+            name: 'prompt.cpcb',
+            queryPermission: async () => 'prompt',
+            requestPermission: () => new Promise(resolve => { decidePermission = resolve; }),
+        });
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(timers.size, 0, 'The query timer is cleared before waiting for the user');
+        decidePermission('granted');
+        assert.equal(await permissionPrompt, true, 'A user permission prompt can wait without a timeout');
+    } finally {
+        globalThis.setTimeout = originalSetTimeout;
+        globalThis.clearTimeout = originalClearTimeout;
+    }
+}
+
 let releaseSave;
 let saved;
 manager._saveCurrent = (data) => {
@@ -301,6 +365,12 @@ assert.deepEqual(retryEvents, [], 'Cancelling recovery does not save or mark any
 allowRetry = true;
 assert.equal((await saveFile(retryApp)).success, true);
 assert.equal(serializations, 3, 'Save As takes a fresh snapshot after the permission prompt');
+assert.deepEqual(retryEvents, ['saveAs', 'clean', 'title', 'toast']);
+retryEvents.length = 0;
+retryApp.fileManager.save = async () => ({
+    success: false, error: 'File permission check timed out', errorName: 'TimeoutError',
+});
+assert.equal((await saveFile(retryApp)).success, true, 'A permission timeout offers Save As recovery');
 assert.deepEqual(retryEvents, ['saveAs', 'clean', 'title', 'toast']);
 const embedded = { name: 'Example', symbol: { width: 10, height: 10, graphics: [], pins: [] } };
 const component = createComponentFromData({ componentLibrary: {

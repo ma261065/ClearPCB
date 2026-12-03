@@ -47,7 +47,7 @@ for (const visible of [true, false]) {
     assert.deepEqual(serializeGridSettings(recovered.viewport), { ...saved, gridSize: 0.254 },
         'Non-preset saved grids select the nearest fixed preset');
     assert.equal(recovered.ui.gridSize.value, '0.254');
-    assert.equal(recovered.ui.gridSize.options.length, 6, 'Loading never appends a custom option');
+    assert.equal(recovered.ui.gridSize.options.length, 5, 'Loading never appends a custom option');
     assert.equal(recovered.ui.gridStyle.value, 'dots');
     assert.equal(recovered.ui.units.value, 'inch');
     assert.equal(recovered.ui.showGrid.checked, visible);
@@ -64,7 +64,7 @@ restoreGridSettings(legacy, { gridVisible: false, snapToGrid: true });
 assert.equal(legacy.viewport.snapToGrid, false);
 
 const metricValues = [0.1, 0.25, 0.5, 1];
-const inchValues = [0.0254, 0.127, 0.254, 0.635, 1.27, 2.54];
+const inchValues = [0.127, 0.254, 0.635, 1.27, 2.54];
 const fixed = editor();
 updateGridDropdown(fixed);
 assert.ok(fixed.ui.gridSize.children.every(child => child.tag === 'option'), 'No named group headings');
@@ -75,7 +75,7 @@ assert.equal(separator.value, '');
 assert.match(separator.textContent, /^\u2500+$/);
 assert.deepEqual(fixed.ui.gridSize.options.slice(5).map(option => Number(option.value)), inchValues);
 assert.deepEqual(fixed.ui.gridSize.options.slice(5).map(option => option.textContent),
-    ['0.0254 mm (0.001" / 1 mil)', '0.127 mm (0.005" / 5 mil)', '0.254 mm (0.01" / 10 mil)',
+    ['0.127 mm (0.005" / 5 mil)', '0.254 mm (0.01" / 10 mil)',
         '0.635 mm (0.025" / 25 mil)', '1.27 mm (0.05" / 50 mil)', '2.54 mm (0.1" / 100 mil)']);
 for (const size of inchValues) {
     fixed.viewport.gridSize = size;
@@ -91,12 +91,13 @@ for (const size of inchValues) {
 }
 for (const [units, value, expected] of [
     ['mm', 0.375, 0.254], ['inch', 0.375, 0.254], ['mm', 0.123456, 0.127],
-    ['mm', 0.0001, 0.0254], ['mm', 999, 2.54], ['mm', 0.75, 0.635],
+    ['mm', 0.0001, 0.1], ['mm', 999, 2.54], ['mm', 0.75, 0.635],
+    ['mm', 0.0254, 0.1], ['inch', 0.0254, 0.127], ['inch', 0.0001, 0.127],
 ]) {
     fixed.viewport.units = units;
     restoreGridSettings(fixed, { gridSize: value });
     assert.equal(fixed.viewport.gridSize, expected);
-    assert.equal(fixed.ui.gridSize.options.length, units === 'inch' ? 6 : 11);
+    assert.equal(fixed.ui.gridSize.options.length, units === 'inch' ? 5 : 10);
 }
 fixed.viewport.gridSize = 0.635;
 fixed.viewport.setGridSize = () => assert.fail('Refreshing an exact preset must not trigger another grid redraw');

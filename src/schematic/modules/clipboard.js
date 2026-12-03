@@ -10,6 +10,7 @@ import { isSchematicLocked } from '../../shapes/lock-owner.js';
 import { isSchematicDrawingActive } from './drawing.js';
 import { getSchematicInteraction, setSchematicInteraction } from './schematic-interactions.js';
 import { isComponentItem, isTextItem } from '../../core/schematic-items.js';
+import { DirectPinJunction } from './direct-pin-junction.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicItem} SchematicItem */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicDrawable} SchematicDrawable */
@@ -157,7 +158,7 @@ function serialiseItem(item, origin) {
  * @param {SchematicEditor} app
  */
 export function copySelection(app) {
-    const selection = app.selection.getSelection();
+    const selection = app.selection.getSelection().filter(item => !(item instanceof DirectPinJunction));
     if (selection.length === 0) return;
 
     // Deduplicate: skip field texts whose parent component is also selected,
@@ -180,7 +181,7 @@ export function copySelection(app) {
  * @param {SchematicEditor} app
  */
 export function cutSelection(app) {
-    const selection = app.selection.getSelection();
+    const selection = app.selection.getSelection().filter(item => !(item instanceof DirectPinJunction));
     if (selection.length === 0) return;
 
     // Only cut unlocked items

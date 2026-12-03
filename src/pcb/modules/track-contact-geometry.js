@@ -12,6 +12,7 @@ import earcut from '../../../assets/vendor/earcut.module.js';
 /** @typedef {{region:CopperRegion, indices:Uint32Array, bounds:Float64Array, triangleBounds:Float64Array}} PreparedCopperRegionContact */
 /** @typedef {{prepared:PreparedCopperRegionContact, contact:Contact, points?:Point[], triangles?:PreparedTriangle[]}} PreparedRegionEntry */
 /** @typedef {{items:any[], bounds:Bounds}} SpatialOrder Dynamic spatial index payloads are produced by generic spatial helpers. */
+/** @typedef {{points:Point[], bounds:Bounds, edges:import('../../core/spatial-pairs.js').SpatialEntry<{start:Point,end:Point}>[]}} ContourOrder */
 /** @typedef {Partial<import('../../core/pcb-board-shapes.js').BoardShape> & Record<string, any>} ContactBoardShape Copper contact shapes carry dynamic geometry metadata from several producers. */
 
 /** @type {WeakMap<CopperRegion, ContactBoardShape>} */
@@ -24,6 +25,8 @@ const validatedPreparations = new WeakSet();
 const terminalRegions = new WeakSet();
 /** @type {WeakMap<CopperRegion, SpatialOrder>} */
 const regionOrders = new WeakMap();
+/** @type {WeakMap<CopperRegion, {outer:ContourOrder, holes:ContourOrder[], contained:boolean}>} */
+const regionBoundaries = new WeakMap();
 
 /** Worker-transferable triangles/bounds; region and payload become read-only after adoption. */
 /** @param {CopperRegion} region @returns {PreparedCopperRegionContact} */
@@ -93,6 +96,7 @@ export function installCopperRegionContact(region, prepared) {
     });
     regionContacts.delete(region);
     regionOrders.delete(region);
+    regionBoundaries.delete(region);
     const shape = regionShapes.get(region);
     if (shape) Object.freeze(shape);
 }
@@ -225,6 +229,77 @@ function contactCandidates(ordered, query, tolerance) {
     return filterSpatialOrder(ordered.items, query, tolerance);
 }
 
+/** @param {Point[]} points @returns {ContourOrder} */
+function contourOrder(points) {
+    const edges = prepareSpatialOrder(points.map((start, index) => ({
+        start, end: points[(index + 1) % points.length],
+    })), ({ start, end }) => ({
+        minX: Math.min(start.x, end.x), minY: Math.min(start.y, end.y),
+        maxX: Math.max(start.x, end.x), maxY: Math.max(start.y, end.y),
+    }));
+    const bounds = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
+    for (const edge of edges) {
+        bounds.minX = Math.min(bounds.minX, edge.bounds.minX);
+        bounds.minY = Math.min(bounds.minY, edge.bounds.minY);
+        bounds.maxX = Math.max(bounds.maxX, edge.bounds.maxX);
+        bounds.maxY = Math.max(bounds.maxY, edge.bounds.maxY);
+    }
+    return { points, bounds, edges };
+}
+
+/** @param {Bounds} inner @param {Bounds} outer @param {number} margin */
+const boundsInside = (inner, outer, margin) => inner.minX - margin >= outer.minX
+    && inner.minY - margin >= outer.minY && inner.maxX + margin <= outer.maxX
+    && inner.maxY + margin <= outer.maxY;
+
+/** @param {CopperRegion} region */
+function orderedBoundaries(region) {
+    let boundaries = regionBoundaries.get(region);
+    if (!boundaries) {
+        const outer = contourOrder(region.outer), holes = region.holes.map(contourOrder);
+        boundaries = { outer, holes, contained: holes.every(hole => boundsInside(hole.bounds, outer.bounds, 0)) };
+        regionBoundaries.set(region, boundaries);
+    }
+    return boundaries;
+}
+
+/** @param {Contact} first @param {CopperRegion} second @param {number} tolerance */
+function contactInsideHole(first, second, tolerance) {
+    const b = orderedBoundaries(second);
+    if (!b.contained || !b.holes.length) return false;
+    let outer, bounds, halfWidth = 0;
+    if (first.region) {
+        if (!immutableRegion(first.region)) return false;
+        const a = orderedBoundaries(first.region);
+        if (!a.contained) return false;
+        outer = a.outer;
+        bounds = outer.bounds;
+    } else {
+        const geometry = first.geometry;
+        if (geometry.filled || geometry.circle || geometry.strokeSegments.length !== 1) return false;
+        const segment = geometry.strokeSegments[0];
+        outer = contourOrder([segment.start, segment.end]);
+        bounds = first.bounds;
+        halfWidth = segment.lineWidth / 2;
+    }
+    if (!outer.points.length) return false;
+    for (const hole of b.holes) {
+        if (!boundsInside(bounds, hole.bounds, tolerance)
+            || !pointInPolygon(outer.points[0], hole.points)) continue;
+        let separated = true;
+        for (const [edge, boundary] of spatialCrossPairsPrepared(outer.edges, hole.edges, halfWidth + tolerance)) {
+            if (copperGeometryTouches(
+                copperSegmentContact({ ...edge, width: halfWidth * 2 }).geometry,
+                copperSegmentContact({ ...boundary, width: 0 }).geometry)) {
+                separated = false;
+                break;
+            }
+        }
+        if (separated) return true;
+    }
+    return false;
+}
+
 const cache = new WeakMap();
 const geometryKeys = ['kind', 'x', 'y', 'radius', 'start', 'end', 'bulge', 'points',
     'lineWidth', 'segmentWidths', 'segmentBulges', 'filled', 'cornerRadius', 'nodeCornerRadii', 'copperMode', 'layer', 'copperSegment'];
@@ -348,6 +423,9 @@ export function copperContactsTouch(firstContact, secondContact) {
     if (!firstContact.region && !secondContact.region) {
         return copperGeometryTouches(firstGeometry, secondGeometry);
     }
+    const firstRegion = firstContact.region, secondRegion = secondContact.region;
+    if ((secondRegion && immutableRegion(secondRegion) && contactInsideHole(firstContact, secondRegion, tolerance))
+        || (firstRegion && immutableRegion(firstRegion) && contactInsideHole(secondContact, firstRegion, tolerance))) return false;
     const firstPrepared = firstContact.region ? preparedRegions.get(firstContact.region) : undefined;
     const secondPrepared = secondContact.region ? preparedRegions.get(secondContact.region) : undefined;
     if (firstPrepared && !secondContact.region) return preparedRegionTouches(firstPrepared, secondContact, tolerance);

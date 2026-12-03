@@ -2,6 +2,37 @@ import assert from 'node:assert/strict';
 import { openPcb, waitForPage } from './helpers/editor-helpers.mjs';
 
 export const scenarios = [{
+    name: 'board-view-toolbar-has-no-style-editor',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.evaluate(async () => {
+            const { openBoard3DViewer } = await import('/src/pcb/modules/board3d.js');
+            await openBoard3DViewer(window.bootstrap.pcbApp, { view: 'top' });
+        });
+        const host = page.locator('.cpcb3d-host');
+        const assertNoEditor = async () => {
+            assert.equal(await host.locator('[data-act="style"], .cpcb3d-stylewin').count(), 0);
+            assert.equal(await host.getByRole('button', { name: 'Styles' }).count(), 0);
+        };
+        await assertNoEditor();
+        assert.equal(await host.locator('[data-act="2dtop"]').isVisible(), true);
+        await host.locator('[data-act="2dbottom"]').click();
+        assert.equal(await host.locator('[data-act="2dbottom"]').evaluate(el => el.classList.contains('active')), true);
+        await host.locator('[data-act="fit"]').click();
+        await page.evaluate(async () => {
+            const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
+            getBoardViewPanel(window.bootstrap.pcbApp).setView('3d');
+        });
+        await waitForPage(page, () => !document.querySelector('.cpcb3d-spinner3d').classList.contains('show'));
+        await assertNoEditor();
+        assert.equal(await host.locator('[data-act="parts"]').isVisible(), true);
+        await host.locator('[data-act="fit"]').click();
+        await page.evaluate(async () => {
+            const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
+            getBoardViewPanel(window.bootstrap.pcbApp).close();
+        });
+    },
+}, {
     name: 'board-view-loading-spinners-are-independent',
     async run(page, url) {
         await openPcb(page, url);

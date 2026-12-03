@@ -514,7 +514,9 @@ export function openPanelizeDialog(app) {
         try {
             const railError = updatePanelRailConstraints(form);
             if (railError) throw new Error(railError);
-            const layout = buildPanelLayout(app, read());
+            const values = read();
+            buildPanelLayout(app, panelSettings(values));
+            const layout = buildPanelLayout(app, values);
             error.textContent = '';
             summary.textContent = `${layout.instances.length} boards; ${layout.bounds.w.toFixed(2)} x ${layout.bounds.h.toFixed(2)} mm`;
             apply.disabled = false;
@@ -556,7 +558,7 @@ export function openPanelizeDialog(app) {
     form.addEventListener('submit', event => {
         event.preventDefault();
         try {
-            const layout = buildPanelLayout(app, read());
+            const layout = buildPanelLayout(app, panelSettings(read()));
             app.history.execute(new SetPanelizationCommand(app, layout.settings));
             close();
             const bounds = layout.bounds;

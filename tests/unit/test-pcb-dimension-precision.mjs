@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict';
+import { PcbDesignSettings } from '../../src/core/PcbDesignSettings.js';
+import { panelSettings, PANEL_DEFAULTS } from '../../src/core/pcb-panelization.js';
+import { PcbPlacementState } from '../../src/core/PcbPlacementState.js';
+import { createPcbText, pcbTextDimensions, serializeCanonicalPcbText, serializePcbText } from '../../src/core/pcb-text.js';
+import { AddTextCommand, EditTextCommand, RemoveTextCommand } from '../../src/core/pcb-text-commands.js';
+import { PcbDocument } from '../../src/core/PcbDocument.js';
+import { CommandHistory } from '../../src/core/CommandHistory.js';
+
+const design = new PcbDesignSettings();
+design.update({ trackWidth: 0.23456, viaDiameter: 0.3004, viaDrill: 0.1504, units: 'inch' });
+assert.equal(design.values.trackWidth, 0.235);
+assert.equal(design.serialize().viaDrill, 0.15);
+assert.equal(design.values.units, 'inch');
+assert.equal(design.update({ trackWidth: 0.2349 }), false);
+const before = design.values;
+assert.throws(() => design.update({ trackWidth: 0.0004 }), /positive/);
+assert.throws(() => design.update({ viaDiameter: 0.29949, viaDrill: 0.19951 }), /Via Diameter/);
+assert.deepEqual(design.values, before);
+
+const panelInput = { ...PANEL_DEFAULTS, rowSpacing: 1.23456, verticalTabOffset: -1.23456,
+    tabWidth: 3.0004, holePitch: 0.8004 };
+const panel = panelSettings(panelInput);
+assert.equal(panel.rowSpacing, 1.235);
+assert.equal(panel.verticalTabOffset, -1.235);
+assert.equal(panel.rows, panelInput.rows);
+assert.equal(panelInput.rowSpacing, 1.23456);
+assert.equal(panelSettings(panelInput, { canonical: false }).rowSpacing, 1.23456, 'preview retains input precision');
+assert.throws(() => panelSettings({ ...PANEL_DEFAULTS, holeDiameter: 0.0004 }), /greater than zero/);
+assert.throws(() => panelSettings({ ...PANEL_DEFAULTS, holeDiameter: 0.5004, holePitch: 0.50049 }), /pitch/);
+assert.throws(() => panelSettings({ ...PANEL_DEFAULTS, tabWidth: 1.6004, holePitch: 0.80049 + 0.00002 }), /two hole pitches/);
+
+const placements = new PcbPlacementState();
+placements.load({ p: { x: 0, y: 0, refSize: 1.23456, refStrokeWidth: 0.12345, refRot: 12.34567 } });
+assert.equal(placements.overrides.get('p').refSize, 1.235);
+assert.equal(placements.serialize().p.refStrokeWidth, 0.123);
+assert.equal(placements.serialize().p.refRot, 12.35);
+assert.throws(() => placements.record('p', { x: 1, y: 2, refSize: 0.0004 }), /refSize/);
+assert.throws(() => placements.load({ p: { x: 0, y: 0, refStrokeWidth: 0.0004 } }), /refStrokeWidth/);
+assert.equal(placements.overrides.get('p').refSize, 1.235, 'failed load is atomic');
+placements.overrides.get('p').refStrokeWidth = 0.123456;
+placements.record('p', { ...placements.overrides.get('p'), refRot: 35 });
+assert.equal(placements.overrides.get('p').refStrokeWidth, 0.123456, 'unrelated metadata edits preserve existing values');
+
+const model = new PcbDocument();
+const history = new CommandHistory();
+const text = createPcbText({ id: 'text', size: 1.23456, strokeWidth: 0.12345, rotation: 12.34567 });
+assert.equal(text.size, 1.23456, 'creation retains preview precision');
+assert.equal(serializeCanonicalPcbText(text).size, 1.235);
+assert.equal(serializePcbText(text).size, 1.23456, 'history and geometry snapshots retain precision');
+history.execute(new AddTextCommand(model, text));
+assert.equal(text.size, 1.235);
+history.execute(new EditTextCommand(model, text.id, { size: 2.34567 }));
+assert.equal(text.size, 2.346);
+assert.equal(text.strokeWidth, 0.123);
+assert.equal(text.rotation, 12.35);
+history.undo();
+assert.equal(text.size, 1.235);
+history.redo();
+assert.equal(text.size, 2.346);
+assert.throws(() => new EditTextCommand(model, text.id, { strokeWidth: 0.0004 }), /positive/);
+assert.throws(() => pcbTextDimensions({ size: NaN }), /positive/);
+text.size = 2.34567;
+history.execute(new RemoveTextCommand(model, text.id));
+history.undo();
+assert.equal(model.texts.get(text.id).size, 2.34567, 'deletion undo retains exact prior snapshot');
+console.log('PASS PCB dimension rounding, validation, snapshots and history');

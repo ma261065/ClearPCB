@@ -1,18 +1,30 @@
+import { pcbAngle } from '../shared/pcb/angle.js';
+
 /** @param {number} value */
 export function formatNumberInputValue(value) {
     return value.toFixed(2);
 }
 
-/** Whole degrees shown by `data-number-format="rotation"` inputs. */
+/** @param {number} value */
+export function formatPreciseNumberInputValue(value) {
+    return value.toFixed(4).replace(/(\.\d{2}[1-9]?)0+$/, '$1');
+}
+
+/** @param {number} value */
+export function formatPositionInputValue(value) {
+    return (Math.abs(value) < 0.0005 ? 0 : value).toFixed(3);
+}
+
+/** PCB degrees shown by `data-number-format="rotation"` inputs. */
 /** @param {number} rotation */
 export function displayRotationDegrees(rotation) {
-    return Math.round(rotation) % 360;
+    return pcbAngle(rotation);
 }
 
 /** @param {Element} input */
 export function formatNumberInput(input) {
     const numberInput = /** @type {HTMLInputElement} */ (input);
-    if (!numberInput.matches('input[type="number"]') || ['rotation', 'precise'].includes(numberInput.dataset.numberFormat || '')) return;
+    if (!numberInput.matches('input[type="number"]') || ['rotation', 'precise', 'position'].includes(numberInput.dataset.numberFormat || '')) return;
     const value = numberInput.valueAsNumber;
     if (!Number.isFinite(value)) return;
     const formatted = numberInput.dataset.numberFormat === 'integer' ? String(value) : formatNumberInputValue(value);

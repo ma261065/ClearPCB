@@ -1,6 +1,8 @@
 import { Command } from '../../core/CommandHistory.js';
 import { editTargets } from '../../core/edit-guard.js';
 import { setComponentReference } from '../../core/SchematicDocument.js';
+import { connectedDirectPinNets, directPinRefs } from '../../core/direct-pin-nets.js';
+import { collectCoincidentComponentPins, SCHEMATIC_CONNECTION_TOLERANCE } from '../../core/component-pin-connectivity.js';
 import { Component } from '../../components/Component.js';
 import { applySchematicItemState } from '../../core/schematic-state.js';
 /**
@@ -40,6 +42,35 @@ import { isWireItem as isWire, isNetItem as isNet, isTextItem as isTextShape, is
 /** @param {unknown} item @returns {item is {attachedLabels: Set<TextShape>}} */
 function hasAttachedLabels(item) {
     return typeof item === 'object' && item !== null && 'attachedLabels' in item && item.attachedLabels instanceof Set;
+}
+
+/** @param {SchematicEditor} app */
+function captureDirectPinNets(app) {
+    return app.document?.directPinNets ? structuredClone(app.document.directPinNets) : null;
+}
+
+/** @param {SchematicEditor} app @param {import('../../core/direct-pin-nets.js').DirectPinNet[]|null} before @param {boolean} undo */
+function reconcileDirectPinNets(app, before, undo) {
+    if (!before || !app.document) return;
+    app.document.directPinNets = undo ? structuredClone(before)
+        : connectedDirectPinNets(app.document.directPinNets, app.components);
+}
+
+/** @param {SchematicEditor} app @param {Wire[]} wires @param {string} net */
+function renameDirectPinNetsForWires(app, wires, net) {
+    if (!app.document?.directPinNets.length || !wires.length) return;
+    for (const group of collectCoincidentComponentPins(app.components)) {
+        const refs = directPinRefs(group);
+        const touches = wires.some(wire => [...wire.pinConnections.values()].some(conn =>
+            refs.some(pin => pin.componentId === conn.componentId && pin.pinNumber === String(conn.pinNumber)))
+            || [...wire.nodes.values()].some(node =>
+                Math.hypot(node.x - group.point.x, node.y - group.point.y) < SCHEMATIC_CONNECTION_TOLERANCE));
+        if (!touches) continue;
+        for (const entry of app.document.directPinNets) {
+            if (entry.pins.every(pin => refs.some(ref =>
+                pin.componentId === ref.componentId && pin.pinNumber === ref.pinNumber))) entry.net = net;
+        }
+    }
 }
 
 /**
@@ -224,6 +255,7 @@ export class MoveShapesCommand extends Command {
         this.app = app;
         this.itemIds = items.map(s => s.id);
         this.netLabels = captureStickyNetLabels(app, new Set(this.itemIds));
+        this.directPinNets = captureDirectPinNets(app);
         this.dx = dx;
         this.dy = dy;
     }
@@ -254,6 +286,7 @@ export class MoveShapesCommand extends Command {
             }
         }
         this._updateStickyWires();
+        reconcileDirectPinNets(this.app, this.directPinNets, false);
         this.app.renderShapes(true);
     }
     
@@ -268,6 +301,7 @@ export class MoveShapesCommand extends Command {
             }
         }
         this._updateStickyWires();
+        reconcileDirectPinNets(this.app, this.directPinNets, true);
         this.app.renderShapes(true);
     }
 
@@ -299,6 +333,7 @@ export class ModifyShapeCommand extends Command {
         this.shapeId = shape.id;
         this.beforeState = beforeState;
         this.afterState = afterState;
+        this.directPinNets = shape instanceof Component ? captureDirectPinNets(app) : null;
     }
     
     /** Apply the after-state to restore the modification. */
@@ -307,6 +342,8 @@ export class ModifyShapeCommand extends Command {
         const shape = this._findItem(this.shapeId);
         if (shape) {
             this._applyState(shape, this.afterState);
+            reconcileDirectPinNets(this.app, this.directPinNets, false);
+            if (this.directPinNets) this.app.renderShapes(true);
         }
     }
     
@@ -315,6 +352,8 @@ export class ModifyShapeCommand extends Command {
         const shape = this._findItem(this.shapeId);
         if (shape) {
             this._applyState(shape, this.beforeState);
+            reconcileDirectPinNets(this.app, this.directPinNets, true);
+            if (this.directPinNets) this.app.renderShapes(true);
         }
     }
     
@@ -394,6 +433,10 @@ export class ModifyPropertyCommand extends Command {
             newValue
         }));
         this.prop = prop;
+        this.directPinNets = ['x', 'y', 'rotation', 'mirror'].includes(prop)
+            ? captureDirectPinNets(app) : null;
+        this.wireNetDirectPinNets = prop === 'net' && items.some(item => item.type === 'wire')
+            ? captureDirectPinNets(app) : null;
     }
 
     /**
@@ -502,6 +545,15 @@ export class ModifyPropertyCommand extends Command {
         if (netLabels.length) applyStickyConnections(this.app, {
             movedIds: new Set(this.entries.map(entry => entry.id)), netLabels,
         });
+        if (this.wireNetDirectPinNets && this.app.document) {
+            if (useNew) {
+                const wires = this.entries.map(entry => lookup.get(entry.id)).filter(isWire);
+                renameDirectPinNetsForWires(this.app, wires, String(this.entries[0].newValue));
+            } else {
+                this.app.document.directPinNets = structuredClone(this.wireNetDirectPinNets);
+            }
+        }
+        reconcileDirectPinNets(this.app, this.directPinNets, !useNew);
         this.app.renderShapes(true);
     }
 
@@ -530,6 +582,7 @@ export class DeleteComponentsCommand extends Command {
             ? `Delete ${components[0].reference || 'component'}`
             : `Delete ${components.length} components`);
         this.app = app;
+        this.directPinNets = captureDirectPinNets(app);
         // Build index map in one pass O(N)
         const indexMap = new Map();
         for (let i = 0; i < app.components.length; i++) {
@@ -596,6 +649,7 @@ export class DeleteComponentsCommand extends Command {
             }
         }
         app.components.length = writeIdx;
+        reconcileDirectPinNets(app, this.directPinNets, false);
         // In-place filter field texts from shapes: O(N)
         if (ftsToRemove.size > 0 || attachedToRemove.size > 0) {
             writeIdx = 0;
@@ -632,6 +686,7 @@ export class DeleteComponentsCommand extends Command {
     /** Re-insert the components at their original positions and restore field texts. */
     undo() {
         const app = this.app;
+        reconcileDirectPinNets(app, this.directPinNets, true);
         const sorted = [...this.componentsData].sort((a, b) => a.index - b.index);
         const shapeSet = new Set(app.shapes);
         for (const data of sorted) {
@@ -824,6 +879,7 @@ export class TransformComponentCommand extends Command {
         this.app = app;
         this.type = type;
         this.netLabels = captureStickyNetLabels(app, new Set(components.map(component => component.id)));
+        this.directPinNets = captureDirectPinNets(app);
         this.entries = components.map(c => ({
             id: c.id,
             oldX: c.x,
@@ -870,6 +926,7 @@ export class TransformComponentCommand extends Command {
             refreshComponentPose(comp, { rebuild: true });
         }
         this._updateStickyWires();
+        reconcileDirectPinNets(this.app, this.directPinNets, useOld);
         this.app.renderShapes(true);
     }
 

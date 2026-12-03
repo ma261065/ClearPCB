@@ -26,6 +26,7 @@ function changeGeometry(geometry, dx) {
     if (geometry.points) for (const p of geometry.points) p.x += dx;
     else if (geometry.start) for (const p of [geometry.start, geometry.end, geometry.bulge]) p.x += dx;
     else geometry.x += dx;
+    if (geometry.frame) geometry.frame.x += dx;
 }
 
 for (const variant of variants) {
@@ -70,9 +71,12 @@ for (const variant of variants) {
     history.execute(modify);
     assert.deepEqual(cloneShapeGeometry(shape), expectedMove);
     assert.equal(shape.net, 'GND');
-    assert.equal(shape.segmentWidths[0], 0.345678);
+    assert.equal(shape.segmentWidths[0], 0.346);
     assert.equal(shape.segmentBulges[0], 0.123456);
-    if (['line', 'rect', 'polygon'].includes(shape.kind)) assert.equal(shape.nodeCornerRadii[0], 0.234567);
+    if (['line', 'rect', 'polygon'].includes(shape.kind)) {
+        assert.equal(shape.nodeCornerRadii[0], 0.235);
+        assert.equal(shape.cornerRadius, 0.123);
+    }
     if (shape.kind === 'image') assert.equal(shape.artwork, artwork, 'Read-only artwork is not duplicated per edit');
     states.push(state());
     const mutated = cloneShapeGeometry(shape);
@@ -84,8 +88,8 @@ for (const variant of variants) {
     modify.execute();
     assert.deepEqual(state(), states.at(-1), 'Applied state never exposes command snapshots to live edits');
     if (shape.kind === 'line') {
-        assert.equal(model.serializeEntities().boardShapes[1].points[0].x, 4.2346);
-        assert.equal(shape.points[0].x, point.x + 3, 'Only saved geometry is rounded');
+        assert.equal(model.serializeEntities().boardShapes[1].points[0].x, 4.235);
+        assert.equal(shape.points[0].x, 4.235, 'Committed geometry and saved geometry use the same coordinate');
     }
     const remove = new RemoveBoardShapeCommand(model, shape);
     history.execute(remove);
@@ -117,9 +121,28 @@ for (const variant of variants) {
 
 {
     const model = new PcbDocument();
-    const outline = rectangleBoardOutline(20, 10, 1);
-    model.boardShapes.push(outline);
-    model.syncBoardOutlineDimensions();
+    const shape = { id: 'precise-circle', kind: 'circle', layer: 'top-silk',
+        x: 1, y: 2, radius: 2.34567, lineWidth: 0.23456 };
+    new AddBoardShapeCommand(model, shape).execute();
+    assert.equal(shape.radius, 2.346);
+    assert.equal(shape.lineWidth, 0.235);
+    const saved = model.serialize();
+    const reopened = new PcbDocument();
+    reopened.load(saved);
+    const restored = reopened.boardShapes.find(item => item.id === shape.id);
+    assert.equal(restored.radius, shape.radius);
+    assert.equal(restored.lineWidth, shape.lineWidth);
+    const before = captureBoardShapeState(shape);
+    assert.throws(() => new ModifyBoardShapeCommand(model, shape, before,
+        { ...before, lineWidth: 0.0004 }), /collapses/);
+    assert.deepEqual(captureBoardShapeState(shape), before);
+    shape.lineWidth = 0.0004;
+    assert.throws(() => model.serializeEntities(), /collapses/, 'Saving cannot silently produce a zero-width shape');
+}
+
+{
+    const model = new PcbDocument();
+    const outline = model.setBoardOutline(rectangleBoardOutline(20, 10, 1));
     const board = model.board;
     for (const Command of [AddBoardShapeCommand, RemoveBoardShapeCommand]) {
         const command = new Command(model, outline);
@@ -134,11 +157,12 @@ for (const variant of variants) {
     for (let cycle = 0; cycle < 2; cycle++) {
         assert.equal(modify.execute(), true);
         assert.equal(model.board, board);
-        assert.equal(model.serializeBoardDimensions().width, 6.2469, 'Headless outline edits update saved dimensions');
+        assert.equal(model.serializeBoardDimensions().width, 6.246, 'Headless outline edits update saved dimensions');
         assert.equal(model.board.radius, 1, 'Legacy corner-radius metadata matches the editor synchronization');
-        assert.equal(outline.radius, 3.123456);
+        assert.equal(outline.radius, 3.123);
         assert.equal(modify.undo(), true);
-        assert.deepEqual(model.board, { width: 20, height: 10, radius: 1 });
+        assert.ok(Math.abs(model.board.width - 20) < 1e-9 && Math.abs(model.board.height - 10) < 1e-9);
+        assert.equal(model.board.radius, 1);
         assert.deepEqual(cloneShapeGeometry(outline), cloneShapeGeometry(initial));
     }
     const resized = cloneShapeGeometry(outline);
@@ -159,7 +183,8 @@ for (const variant of variants) {
         { points: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 2, y: 0 }] });
     assert.equal(invalidMove.execute(), false);
     assert.deepEqual(outline, unchanged);
-    assert.deepEqual(model.board, { width: 20, height: 10, radius: 1 });
+    assert.ok(Math.abs(model.board.width - 20) < 1e-9 && Math.abs(model.board.height - 10) < 1e-9);
+    assert.equal(model.board.radius, 1);
 }
 assert.equal(typeof document, 'undefined');
 assert.equal(typeof window, 'undefined');

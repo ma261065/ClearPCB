@@ -71,8 +71,7 @@ worker communicate via `postMessage`:
 ### RouteInput
 
 `buildRouteInput(app)` in `pcb/modules/route-input.js` builds this payload.
-`pcb/modules/autorouter-actions.js` consumes it for routing sessions, unless a
-loaded test board supplied a stored `RouteInput`.
+`pcb/modules/autorouter-actions.js` consumes it for routing sessions.
 
 | Field             | Type                | Description                         |
 |-------------------|---------------------|-------------------------------------|

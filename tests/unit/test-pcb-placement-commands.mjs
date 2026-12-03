@@ -35,15 +35,15 @@ const style = new SetRefStyleCommand(state, 'part', before, after);
 before.refSize = 999;
 after.refSize = 999;
 history.execute(style);
-assert.equal(current().refSize, 2.345678);
-assert.equal(current().refRot, ((-90.123456 % 360) + 360) % 360);
-assert.equal(current().x, Math.PI, 'Style commands ignore unrelated input fields');
+assert.equal(current().refSize, 2.346);
+assert.equal(current().refRot, 269.88);
+assert.equal(current().x, 3.142, 'Style commands ignore unrelated input fields');
 states.push(current());
 const saved = normalizePcbSection(model.serialize()).placements.part;
-assert.equal(saved.refSize, 2.3457);
-assert.equal(saved.refDx, 3.1416);
-assert.equal(current().refSize, 2.345678);
-assert.equal(current().refDx, Math.PI, 'Serialization does not round the model');
+assert.equal(saved.refSize, 2.346);
+assert.equal(saved.refDx, 3.142);
+assert.equal(current().refSize, 2.346);
+assert.equal(current().refDx, 3.142, 'Serialization does not mutate the model');
 overrides.get('part').refSize = 888;
 style.execute();
 assert.deepEqual(current(), states.at(-1), 'Live metadata edits cannot change command snapshots');
@@ -63,13 +63,13 @@ const pending = new SetPlacementLockedCommand(state, 'part', false);
 state.record('part', { ...current(), x: 77.123456, rotation: 123, side: 'top' });
 pending.execute();
 pending.undo();
-assert.equal(current().x, 77.123456, 'Metadata edits preserve newer canonical placement coordinates');
+assert.equal(current().x, 77.123, 'Metadata edits preserve newer canonical placement coordinates');
 assert.equal(current().rotation, 123);
 assert.equal(current().side, 'top');
 const sparseBefore = current();
 const sparse = new SetRefStyleCommand(state, 'part', { refSize: sparseBefore.refSize }, { refSize: 4.123456 });
 sparse.execute();
-assert.deepEqual(current(), { ...sparseBefore, refSize: 4.123456 });
+assert.deepEqual(current(), { ...sparseBefore, refSize: 4.123 });
 sparse.undo();
 assert.deepEqual(current(), sparseBefore);
 const staleProjection = { ...current(), locked: !current().locked, refVisible: !current().refVisible };
@@ -85,6 +85,28 @@ for (const command of [
 assert.deepEqual(overrides.get('untouched'), untouched);
 assert.equal(other.placementState.overrides.size, 0);
 
+{
+    const fresh = new PcbDocument().placementState;
+    const seed = { x: 1, y: 2, refSize: 1.234567, refStrokeWidth: 0.123456, refRot: 17 };
+    const baseline = capturePlacementOverride(seed);
+    const lock = new SetPlacementLockedCommand(fresh, 'new', true, seed);
+    lock.execute();
+    assert.deepEqual(fresh.overrides.get('new'), { ...baseline, locked: true }, 'First unrelated edit preserves seeded style');
+    lock.undo();
+    assert.deepEqual(fresh.overrides.get('new'), baseline);
+    const noOp = new SetRefStyleCommand(fresh, 'new', { refSize: seed.refSize }, { refSize: 1.2346 });
+    noOp.execute();
+    assert.deepEqual(fresh.overrides.get('new'), baseline, 'Normalized no-op preserves unrelated dimensions');
+    const edit = new SetRefStyleCommand(fresh, 'new',
+        { refSize: seed.refSize, refStrokeWidth: seed.refStrokeWidth },
+        { refSize: 2.345678, refStrokeWidth: seed.refStrokeWidth });
+    edit.execute();
+    assert.deepEqual(fresh.overrides.get('new'), { ...baseline, refSize: 2.346 });
+    edit.undo();
+    assert.deepEqual(fresh.overrides.get('new'), baseline, 'Undo restores exact seed');
+    assert.throws(() => new SetRefStyleCommand(fresh, 'new', { refSize: seed.refSize }, { refSize: 0.0004 }), /positive/);
+}
+
 for (const create of [
     (state, seed) => new SetPlacementLockedCommand(state, 'new', true, seed),
     (state, seed) => new SetPlacementRefVisibleCommand(state, 'new', false, seed),
@@ -96,13 +118,13 @@ for (const create of [
     const artwork = {};
     artwork.self = artwork;
     const seed = { x: Math.PI, y: -Math.E, elements: [artwork], pads: new Map(), reference: 'R1' };
-    const baseline = capturePlacementOverride(seed);
+    const baseline = capturePlacementOverride({ ...seed, x: 3.142, y: -2.718 });
     const command = create(fresh.placementState, seed);
     assert.equal(fresh.serializeSection(), null, 'Constructing a command must not seed or dirty the model');
     seed.x = 999;
     command.execute();
     const recorded = fresh.placementState.overrides.get('new');
-    assert.equal(recorded.x, Math.PI);
+    assert.equal(recorded.x, 3.142);
     assert.deepEqual(Object.keys(recorded), Object.keys(baseline), 'Only authored fields are retained from generated artwork');
     assert.doesNotThrow(() => JSON.stringify(fresh.serialize()));
     command.undo();

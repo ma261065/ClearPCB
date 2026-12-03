@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { ProjectDocument } from '../../src/core/ProjectDocument.js';
 import { Component } from '../../src/components/Component.js';
 import { createPcbFootprint } from '../../src/core/pcb-footprint.js';
-import { captureResolvedPlacement, applyPlacementSide } from '../../src/core/pcb-placement-geometry.js';
+import { captureResolvedPlacement, applyPlacementSide, updatePlacementPadPositions } from '../../src/core/pcb-placement-geometry.js';
 import { FlipPlacementCommand } from '../../src/core/pcb-placement-commands.js';
 import { prepareFabricationSnapshot } from '../../src/pcb/modules/fabrication-snapshot.js';
 import { generatePickAndPlace } from '../../src/pcb/modules/assembly.js';
@@ -55,8 +55,10 @@ const drillCommand = drill => `X${drill.x.toFixed(3)}Y${(-drill.y).toFixed(3)}`
     + (drill.slot ? `G85X${drill.slot.x2.toFixed(3)}Y${(-drill.slot.y2).toFixed(3)}` : '');
 for (const side of ['top', 'bottom']) for (const mirror of [false, true]) for (const rotation of [0, 37, 90]) {
     const placement = { x: 20, y: -20, rotation, mirror, side, refVisible: false,
-        reference: 'J1', padOffsets: structuredClone(footprint.padOffsets), silks: structuredClone(footprint.geometry.silks) };
+        reference: 'J1', padOffsets: structuredClone(footprint.padOffsets), pads: new Map(),
+        silks: structuredClone(footprint.geometry.silks) };
     applyPlacementSide(placement, side);
+    updatePlacementPadPositions(placement);
     const app = board(new Map([['part', placement]]));
     const snapshot = await prepareFabricationSnapshot(app, { computeFills: false });
     assert.deepEqual(structuredClone(snapshot.placements), snapshot.placements, 'Worker-transferable hole geometry');
@@ -66,15 +68,26 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) for (c
     assert.equal(drills.filter(drill => !drill.plated).length, 2);
     assert.equal(drills.filter(drill => drill.slot).length, 2);
     const npth = drills.find(drill => !drill.plated && !drill.slot);
-    assert.deepEqual({ x: npth.x, y: npth.y }, placementPose(placement).xf(1, 0));
+    const npthExact = placementPose(placement).xf(1, 0);
+    assert.deepEqual({ x: npth.x, y: npth.y }, {
+        x: Number(npthExact.x.toFixed(3)), y: Number(npthExact.y.toFixed(3)),
+    });
     const files = exportGerbers(snapshot);
     for (const drill of drills) {
         assert.ok(files.get(drill.plated ? 'board-PTH.drl' : 'board-NPTH.drl').includes(drillCommand(drill)));
     }
     assert.match(files.get('board-NPTH.drl'), /TYPE=NON_PLATED/);
-    assert.equal(resolvePadFlashes(snapshot.placements).length, 3);
+    const flashes = resolvePadFlashes(snapshot.placements);
+    assert.equal(flashes.length, 3);
     const copper = resolveCopperPads(app);
     assert.equal(copper.length, 3);
+    for (let index = 0; index < flashes.length; index++) {
+        const centre = placement.pads.get(placement.padOffsets[index].padId);
+        assert.deepEqual({ x: centre.x, y: centre.y }, { x: flashes[index].x, y: flashes[index].y });
+        assert.deepEqual({ x: copper[index].x, y: copper[index].y }, { x: flashes[index].x, y: flashes[index].y });
+        assert.equal(centre.x, Number(centre.x.toFixed(3)));
+        assert.equal(centre.y, Number(centre.y.toFixed(3)));
+    }
     const platedSlot = drills.find(drill => drill.plated && drill.slot);
     assert.deepEqual(copper[2].slot, { x1: platedSlot.x, y1: platedSlot.y,
         x2: platedSlot.slot.x2, y2: platedSlot.slot.y2 }, 'Electrical and fabrication slot axes use radians');
@@ -157,4 +170,33 @@ command.undo();
 assert.equal(generatePickAndPlace(csvPlacement()), originalCsv);
 assert.throws(() => generatePickAndPlace(new Map([['top', { reference: 'U2', side: 'top', mirror: true }]])),
     /U2 is mirrored/);
+
+for (const side of ['top', 'bottom']) {
+    for (const [rotation, expected] of [
+        [0, '0.00'], [90, '270.00'], [180, '180.00'], [270, '90.00'],
+        [-90, '90.00'], [450, '270.00'], [-450, '90.00'], [720, '0.00'],
+        [37.25, '322.75'], [0.001, '0.00'],
+    ]) {
+        const placement = { reference: 'U1', x: 12.5, y: -8.25, side, rotation };
+        const csv = generatePickAndPlace(new Map([['u1', placement]]));
+        const [header, row] = csv.trim().split('\r\n');
+        const fields = Object.fromEntries(header.split(',').map((name, i) => [name, row.split(',')[i]]));
+        const label = `${side}, rotation ${rotation}`;
+        assert.equal(fields.Rotation, expected, `${label}: assembly uses normalized CCW degrees`);
+        assert.equal(fields.Layer, side === 'bottom' ? 'Bottom' : 'Top', label);
+        const angle = Number(fields.Rotation) * Math.PI / 180;
+        for (const pad of [{ dx: -2, dy: 1 }, { dx: 3, dy: -0.5 }]) {
+            const x = side === 'bottom' ? -pad.dx : pad.dx;
+            const y = -pad.dy;
+            const exported = {
+                x: Number(fields['Mid X']) + x * Math.cos(angle) - y * Math.sin(angle),
+                y: Number(fields['Mid Y']) + x * Math.sin(angle) + y * Math.cos(angle),
+            };
+            const board = placementPose(placement).xf(pad.dx, pad.dy);
+            assert.ok(Math.abs(exported.x - board.x) < 0.001
+                && Math.abs(exported.y + board.y) < 0.001,
+            `${label}: assembly rotation reconstructs the Gerber/Y-up pad position`);
+        }
+    }
+}
 console.log('PASS imported round/slotted NPTH, PTH slot axes, save/load, detached fabrication, full-slot pour clearance, edge routing/panels and mirrored assembly preflight');

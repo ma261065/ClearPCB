@@ -29,6 +29,11 @@ import { bindSettledChange } from './settled-input.js';
 
 export const MIXED_LABEL = 'Mixed';
 
+/** @param {string} label @param {number} count */
+export function selectionPropertyTitle(label, count) {
+    return count > 1 ? `${label} (${count} selected)` : label;
+}
+
 /**
  * @typedef {{value: string, label: string, disabled?: boolean, title?: string,
  *   dataset?: Record<string, string>}} PropertyOption
@@ -90,7 +95,7 @@ const element = (tag, className = '') => {
 const isFocused = control => typeof document !== 'undefined' && document.activeElement === control;
 
 /** Number formats that keep their own digits (core/number-inputs.js leaves them too). */
-const OWN_DIGITS = new Set(['rotation', 'precise', 'integer']);
+const OWN_DIGITS = new Set(['rotation', 'precise', 'integer', 'position']);
 
 /**
  * A value as its control shows it. Number fields show two decimals like every number
@@ -151,6 +156,7 @@ class Row {
         this.pending = false;
         /** The last number value committed. */
         this.committed = NaN;
+        this.positionStepDirection = 1;
         this.build();
         this.row.addEventListener('pointerdown', event => {
             if (event.button !== 0 || !this.field.disabled) return;
@@ -224,6 +230,21 @@ class Row {
                 : !['ArrowUp', 'ArrowDown'].includes(/** @type {KeyboardEvent} */ (event).key)) return;
             this.release?.();
             this.seedMixedNumber();
+            if (this.field.numberFormat === 'position') {
+                this.positionStepDirection = pointer
+                    ? (/** @type {PointerEvent} */ (event).clientY < this.control.getBoundingClientRect().top + this.control.offsetHeight / 2 ? 1 : -1)
+                    : /** @type {KeyboardEvent} */ (event).key === 'ArrowUp' ? 1 : -1;
+                this.pointerPositionStep = pointer;
+                this.pointerPositionValue = this.control.value === display(this.field, this.field.value)
+                    ? this.field.value : Number(this.control.value);
+            }
+            if (!pointer && this.field.numberFormat === 'position' && this.control.value === display(this.field, this.field.value)) {
+                this.control.value = String(this.field.value);
+            }
+            // The value attribute anchors the native step grid at the current fractional angle.
+            if (this.field.numberFormat === 'rotation' && Number.isFinite(this.control.valueAsNumber)) {
+                this.control.setAttribute('value', this.control.value);
+            }
             setAttr(this.control, 'step', this.field.step);
             this.steppingNumber = true;
             const hold = this.field.hold;
@@ -239,6 +260,7 @@ class Row {
                 if (this.release === release) this.release = null;
                 this.steppingNumber = false;
                 setAttr(this.control, 'step', 'any');
+                if (this.field.numberFormat === 'rotation') this.control.removeAttribute('value');
                 hold?.end();
             };
             this.release = release;
@@ -259,9 +281,12 @@ class Row {
     buildNumber() {
         const input = this.control = element('input');
         input.type = 'number';
+        let steppedValue = NaN;
+        let steppedText = '';
         // A normalized value (clamped, wrapped) replaces what was entered.
         /** @returns {number} */
         const parse = () => {
+            if (this.field.numberFormat === 'position' && input.value === steppedText) return steppedValue;
             const value = this.field.parse ? this.field.parse(input.value)
                 : (input.value.trim() === '' ? NaN : Number(input.value));
             if (!Number.isFinite(value) || !this.field.normalize) return value;
@@ -272,17 +297,42 @@ class Row {
         };
         /** @param {Event} [event] */
         const preview = event => {
+            if (event?.type === 'input') steppedText = '';
             // Text the renderer showed (not typed or stepped) is not an edit, as in a browser.
-            if (input.value === this.shown) return;
-            const value = parse();
+            if (input.value === this.shown && !this.steppingNumber) return;
+            let value = parse();
+            if (event?.type === 'input' && this.steppingNumber && this.pointerPositionStep
+                && this.field.numberFormat === 'position' && Number.isFinite(this.pointerPositionValue)) {
+                const stepper = /** @type {HTMLInputElement} */ (input.cloneNode());
+                stepper.value = String(this.pointerPositionValue);
+                if (this.positionStepDirection > 0) stepper.stepUp();
+                else stepper.stepDown();
+                value = stepper.valueAsNumber;
+                if (Number.isFinite(value) && this.field.normalize) value = this.field.normalize(value);
+                this.pointerPositionValue = value;
+            }
+            // A rounded display can make a held native spinner repeat its previous grid value.
+            if (event?.type === 'input' && this.steppingNumber && !this.pointerPositionStep && this.field.numberFormat === 'position'
+                && Number.isFinite(value) && this.positionStepDirection * (value - this.field.value) <= 1e-9) {
+                value = this.field.value + this.positionStepDirection * /** @type {number} */ (this.field.step);
+            }
             // The change that follows an Enter commit repeats the committed value.
             if (event?.type === 'change' && !this.pending && value === this.committed) return;
             this.dirty = true;
             this.pending = true;
             if (Number.isFinite(value)) {
                 this.invalidNumberCanceled = false;
+                if (this.field.numberFormat === 'position' && this.steppingNumber) {
+                    steppedValue = value;
+                    steppedText = display(this.field, value);
+                    input.value = steppedText;
+                }
                 if (this.steppingNumber && this.field.formatStepped) input.value = display(this.field, value);
                 this.field.preview?.(value);
+                // A step can change the exact position without changing its rounded text;
+                // in that case the browser does not fire a change event.
+                if (event?.type === 'input' && this.steppingNumber && this.pointerPositionStep
+                    && this.field.numberFormat === 'position' && input.value === this.shown) settled.schedule();
             } else if (this.field.cancel?.()) {
                 this.invalidNumberCanceled = true;
             }
@@ -303,7 +353,7 @@ class Row {
                 this.restore();
             }
         };
-        bindSettledChange(input, commitCurrent);
+        const settled = bindSettledChange(input, commitCurrent);
         input.addEventListener('blur', commitCurrent);
         input.addEventListener('keydown', event => {
             if (!['ArrowUp', 'ArrowDown'].includes(event.key)) this.steppingNumber = false;
@@ -387,7 +437,7 @@ class Row {
             // Text that already reads as the described number stays as entered.
             const text = String(control.value ?? '').trim();
             const exact = !initial && !field.mixed && text !== '' && text !== this.shown && Number(text) === field.value;
-            if (!editing && !exact) this.restore();
+            if (!editing && (!exact || field.numberFormat === 'position')) this.restore();
             else if (!editing) {
                 this.dirty = false;
                 if (exact) this.shown = text;
@@ -506,36 +556,61 @@ export function renderPropertyFields(container, fields, { placeholder = '', onDi
     return new Map([...rows].map(([key, row]) => [key, row.control]));
 }
 
-/** @type {WeakMap<HTMLElement, HTMLElement[]>} */
+/** @typedef {{button: HTMLButtonElement, action: PropertyAction}} RenderedAction */
+/** @typedef {{section: HTMLElement, title: string, actions: RenderedAction[]}} RenderedActionGroup */
+/** @typedef {{groups: RenderedActionGroup[], onDisabledClick?: DisabledPropertyClick}} RenderedActions */
+/** @type {WeakMap<HTMLElement, RenderedActions>} */
 const renderedActions = new WeakMap();
 
 /**
- * Show action groups (titled button groups, e.g. Transform) in `container`, replacing
- * the groups shown there before; the container's other children are left alone.
+ * Show action groups (titled button groups, e.g. Transform) in `container`,
+ * retaining compatible buttons across panel refreshes.
  * @param {HTMLElement} container
  * @param {PropertyActionGroup[]} groups
  * @param {{onDisabledClick?: DisabledPropertyClick}} [options]
  */
 export function renderPropertyActions(container, groups = [], { onDisabledClick } = {}) {
-    for (const old of renderedActions.get(container) || []) old.parentNode?.removeChild(old);
-    const shown = groups.map(group => {
+    const previous = renderedActions.get(container);
+    if (previous && previous.groups.length === groups.length && groups.every((group, i) => {
+        const old = previous.groups[i];
+        return old.section.parentNode === container && old.title === group.title
+            && old.actions.length === group.actions.length && group.actions.every((action, j) =>
+                old.actions[j].action.id === action.id && !!old.actions[j].action.disabled === !!action.disabled);
+    })) {
+        previous.onDisabledClick = onDisabledClick;
+        groups.forEach((group, i) => group.actions.forEach((action, j) => {
+            const old = previous.groups[i].actions[j];
+            old.action = action;
+            old.button.textContent = action.label;
+            old.button.title = action.title || '';
+        }));
+        return;
+    }
+    for (const old of previous?.groups || []) old.section.parentNode?.removeChild(old.section);
+    /** @type {RenderedActions} */
+    const state = { groups: [], onDisabledClick };
+    state.groups = groups.map(group => {
         const section = element('div', 'ribbon-group prop-action-group');
         section.dataset.group = group.title;
         const title = element('div', 'ribbon-group-title');
         title.textContent = group.title;
         const items = element('div', 'ribbon-group-items prop-actions');
+        /** @type {RenderedAction[]} */
+        const actions = [];
         for (const action of group.actions) {
             const button = element('button', 'prop-action');
+            const rendered = { button, action };
+            actions.push(rendered);
             button.type = 'button';
             button.id = action.id;
             button.textContent = action.label;
             if (action.title) button.title = action.title;
             button.disabled = !!action.disabled;
-            button.addEventListener('click', () => { if (!action.disabled) action.run(); });
+            button.addEventListener('click', () => { if (!rendered.action.disabled) rendered.action.run(); });
             if (action.disabled) {
                 const wrapper = element('span', 'prop-action-disabled');
                 wrapper.addEventListener('pointerdown', event => {
-                    if (event.button === 0) onDisabledClick?.({ x: event.clientX, y: event.clientY });
+                    if (event.button === 0) state.onDisabledClick?.({ x: event.clientX, y: event.clientY });
                 });
                 wrapper.appendChild(button);
                 items.appendChild(wrapper);
@@ -543,9 +618,9 @@ export function renderPropertyActions(container, groups = [], { onDisabledClick 
         }
         section.append(title, items);
         container.appendChild(section);
-        return section;
+        return { section, title: group.title, actions };
     });
-    renderedActions.set(container, shown);
+    renderedActions.set(container, state);
 }
 
 /** A field description by key, for panels' tests and hosts. */

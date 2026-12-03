@@ -33,7 +33,7 @@ const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 
 function fixture(shape = 'rectangle', layers = 'both') {
     const project = new ProjectDocument(), model = project.pcbDocument;
-    const pad = new Pad({ shape, layers, x: Math.PI, y: -Math.E, rotation: 37.123456789,
+    const pad = new Pad({ shape, layers, x: Math.PI, y: -Math.E, rotation: 37.12,
         size: 1.23456789, ratio: 3.123456789, drill: 0.456789123, net: 'GND' });
     const unrelated = new Pad({ x: 30, y: 30 });
     const attached = new Track({ points: [{ x: pad.x, y: pad.y }, { x: 10, y: 10 }] });

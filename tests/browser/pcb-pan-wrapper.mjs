@@ -1,7 +1,82 @@
 import assert from 'node:assert/strict';
 import { openPcb, viewportSettled } from './helpers/editor-helpers.mjs';
 
+async function imageDifference(page, before, after) {
+    return page.evaluate(async ([before, after]) => {
+        const images = await Promise.all([before, after].map(bytes =>
+            createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }))));
+        const arrays = images.map(image => {
+            const canvas = new OffscreenCanvas(image.width, image.height);
+            const context = canvas.getContext('2d');
+            context.drawImage(image, 0, 0);
+            return context.getImageData(0, 0, image.width, image.height).data;
+        });
+        let changed = 0;
+        for (let index = 0; index < arrays[0].length; index += 4) {
+            if ([0, 1, 2].some(channel =>
+                Math.abs(arrays[0][index + channel] - arrays[1][index + channel]) > 12)) changed++;
+        }
+        images.forEach(image => image.close());
+        return changed / (arrays[0].length / 4);
+    }, [[...before], [...after]]);
+}
+
 export const scenarios = [{
+    name: 'PCB opening at retained zoom paints sharp artwork before the first pan',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.locator('#ribbonPCB [data-tab="pcb-file"]').click();
+        await page.locator('#pcbRibbonNew').click();
+        const discard = page.locator('.app-modal-overlay button', { hasText: 'Yes' });
+        if (await discard.count()) await discard.click();
+        await page.locator('.app-modal-overlay button', { hasText: 'OK' }).click();
+        await viewportSettled(page, 'pcb');
+        await page.evaluate(() => {
+            const v = window.bootstrap.pcbApp.viewport;
+            v.zoomToLevel(v.zoomPercents.indexOf(150));
+        });
+        await page.locator('.mode-tab[data-mode="schematic"]').click();
+        await viewportSettled(page, 'schematic');
+        await page.evaluate(async () => {
+            const { loadOpenedProject } = await import('/src/schematic/modules/files.js');
+            const data = window.bootstrap.project.serialize();
+            data.pcb.boardShapes.push(...Array.from({ length: 40 }, (_, index) => ({
+                id: `fine-silk-${index}`, kind: 'line', layer: 'top-silk',
+                lineWidth: 0.1, filled: false, copperMode: 'add', plated: false, net: '',
+                points: [{ x: 10, y: -20 - index * 0.5 }, { x: 50, y: -25 - index * 0.5 }],
+            })));
+            await loadOpenedProject(window.bootstrap.schematicApp,
+                { success: true, data, fileName: 'fine-silk.cpcb' });
+            window.bootstrap.pcbApp.preload();
+        });
+        await page.locator('.mode-tab[data-mode="pcb"]').click();
+        await viewportSettled(page, 'pcb');
+        const clip = await page.evaluate(() => {
+            const app = window.bootstrap.pcbApp;
+            const v = app.viewport;
+            if (v.zoomPercents[v.zoomIndex] !== 150) throw new Error('Opening did not retain the PCB zoom');
+            const style = getComputedStyle(v.panWrapper);
+            if (style.transform !== 'none' || style.willChange !== 'auto') {
+                throw new Error('Idle PCB artwork must not retain a transformed raster layer');
+            }
+            const bounds = app.getLayerGroup('top-silk').getBoundingClientRect();
+            return { x: bounds.x - 2, y: bounds.y - 2, width: bounds.width + 4, height: bounds.height + 4 };
+        });
+        const initial = await page.screenshot({ clip });
+        await page.evaluate(() => {
+            const v = window.bootstrap.pcbApp.viewport;
+            v.startPan(0, 0);
+            v.updatePan(1, 0);
+            v.updatePan(0, 0);
+            v.endPan();
+        });
+        await viewportSettled(page, 'pcb');
+        const fresh = await page.screenshot({ clip });
+        const difference = await imageDifference(page, initial, fresh);
+        assert.ok(difference < 0.002,
+            `Initial fine artwork must match a fresh paint without needing a pan (${difference})`);
+    },
+}, {
     name: 'PCB wrapper pan moves HTML without touching SVG and preserves input',
     async run(page, url) {
         await openPcb(page, url);
@@ -56,7 +131,7 @@ export const scenarios = [{
             return { transform: v.panWrapper.style.transform, viewBox: v.svg.getAttribute('viewBox'),
                 panning: v.isPanning };
         });
-        assert.equal(after.transform, 'translate3d(0px, 0px, 0px)');
+        assert.equal(after.transform, 'none');
         assert.notEqual(after.viewBox, start.viewBox);
         assert.equal(after.panning, false);
 
@@ -76,7 +151,7 @@ export const scenarios = [{
         });
         assert.equal(rebased.first, rebased.restart, 'Second pan button does not jump the wrapper');
         assert.equal(rebased.zoom, 'translate3d(0px, 0px, 0px)', 'Zoom rebases onto sharp SVG geometry');
-        assert.equal(rebased.released, 'translate3d(0px, 0px, 0px)');
+        assert.equal(rebased.released, 'none');
     },
 }, {
     name: 'PCB wrapper pan retains grid and offscreen artwork without clipped edges',
@@ -106,23 +181,7 @@ export const scenarios = [{
             await page.evaluate(() => window.bootstrap.pcbApp.viewport.endPan());
             await viewportSettled(page, 'pcb');
             const after = await page.screenshot({ clip });
-            const difference = await page.evaluate(async ([before, after]) => {
-                const images = await Promise.all([before, after].map(bytes =>
-                    createImageBitmap(new Blob([Uint8Array.from(bytes)], { type: 'image/png' }))));
-                const arrays = images.map(image => {
-                    const canvas = new OffscreenCanvas(image.width, image.height);
-                    const context = canvas.getContext('2d');
-                    context.drawImage(image, 0, 0);
-                    return context.getImageData(0, 0, image.width, image.height).data;
-                });
-                let changed = 0;
-                for (let index = 0; index < arrays[0].length; index += 4) {
-                    if ([0, 1, 2].some(channel =>
-                        Math.abs(arrays[0][index + channel] - arrays[1][index + channel]) > 12)) changed++;
-                }
-                images.forEach(image => image.close());
-                return changed / (arrays[0].length / 4);
-            }, [[...during], [...after]]);
+            const difference = await imageDifference(page, during, after);
             assert.ok(difference < 0.01,
                 `Artwork and grid must already be visible before release (${fraction}: ${difference})`);
         }

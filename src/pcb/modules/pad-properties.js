@@ -8,17 +8,23 @@
  * ModifyPadCommand (per pad) when the field's run settles.
  */
 import { noteEditSettled } from './refresh-state.js';
+import { pcbSelectionDeleteActions } from './editor-actions.js';
+import { formatNumberInputValue, formatPositionInputValue } from '../../core/number-inputs.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
+import { selectionPropertyTitle } from '../../shared/ui/property-fields.js';
 import { pcbToolBlockNotice } from './tool-lifecycle.js';
-import { refreshBoxSelectionHighlights } from './box-select.js';
+import { getGroupPreview, refreshBoxSelectionHighlights } from './box-select.js';
 import { isLayerLocked, isLayerVisible, pcbLayerOption } from './layers.js';
 import { isPcbObjectLocked, lockedProperty } from './object-locks.js';
 import { ModifyPadCommand, beginPadPropertyPreview, canonicalPad, finishPadPropertyPreview } from './pad-commands.js';
+import { draggedVia } from './terminal-drag.js';
 import { padLayers, renderPad } from './pad.js';
 import { pictureRefreshHold, schedulePictureCopperRefresh } from './picture-refresh.js';
 import { setPropertyEditor } from './property-editors.js';
 import { getPcbSelection } from './selection-registry.js';
 import { CompoundCommand } from './track-commands.js';
 import { isEditorActive } from './pcb-editor-api.js';
+import { beginPositionTracks, updatePositionTracks, renderPositionTracks, positionTrackCommands, restorePositionTracks, terminalCentre } from './terminal-property-position.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../shapes/pad.js').Pad} Pad */
 /** @typedef {import('../../shared/ui/property-fields.js').PropertyField} PropertyField */
@@ -28,7 +34,7 @@ import { isEditorActive } from './pcb-editor-api.js';
 /** @typedef {'size'|'ratio'|'drill'|'rotation'} PadNumberPropertyKey */
 /** @typedef {{shape: string, layers: string, net: string, size: number, ratio: number, drill: number, rotation: number}} PadDefaults */
 /** @typedef {{defaults: PadDefaults, refreshPreview: () => void}} PadTool */
-/** @typedef {{pads: Pad[], active: boolean, affectsLayer: (layerId: string) => boolean, commit: () => void, cancel: () => void, dispose: () => void}} PadPropertyBinding */
+/** @typedef {{pads: Pad[], active: boolean, affectsLayer: (layerId: string) => boolean, commit: () => void, cancel: () => void, dispose: () => void, sync: () => void}} PadPropertyBinding */
 /** @typedef {ReturnType<Pad['captureState']>} PadState */
 /** @typedef {{pad: Pad, before: PadState, after: PadState}} PadPropertyChange */
 
@@ -51,13 +57,19 @@ export function showPadEditor(app, pad, tool) {
     let disposed = false;
     /** @type {PadPropertyPreview|null} */
     let preview = null;
-    /** @type {PadPropertyKey|null} */
+    /** @type {PadPropertyKey|'x'|'y'|null} */
     let activeProperty = null;
+    /** @type {{tracks:ReturnType<typeof beginPositionTracks>, centre:{x:number,y:number}, dx:number, dy:number}|null} */
+    let position = null;
     /** @type {number|null} */
     let renderFrame = null;
     /** What the panel shows: a pad's preview copy while a number edit is live. */
     /** @param {Pad} target */
-    const shown = target => preview?.copies.get(target) || target;
+    const shown = target => {
+        const drag = draggedVia(app);
+        return preview?.copies.get(target) || getGroupPreview(app)?.copies.get(target)
+            || (drag?.kind === 'pad' && drag.original === target ? drag.preview : target);
+    };
     const maxDrill = () => (pad ? Math.min(...pads.map((target) => shown(target).size)) : tool.defaults.size);
     const editable = () => !disposed && isEditorActive(app) && (!pad || pads.every((target) => !isPcbObjectLocked(app, 'pad', target)
         && target.visible !== false && padLayers(target).some(isLayerVisible)));
@@ -81,6 +93,7 @@ export function showPadEditor(app, pad, tool) {
          */
         const number = (key, id, label, extra) => ({
             key, id, type: 'number', label, value: current[key], mixed: mixed(key), disabled: readOnly, hold,
+            ...(key === 'rotation' ? { numberFormat: 'rotation', format: formatNumberInputValue } : {}),
             preview: /** @param {number} value */ value => previewNumber(key, value),
             commit: () => binding.commit(),
             cancel: () => { const active = preview !== null; binding.cancel(); return active; },
@@ -108,14 +121,16 @@ export function showPadEditor(app, pad, tool) {
                 } },
             { key: 'net', id: 'pcbPropPadNet', type: 'net', label: 'Net', value: current.net || '', mixed: mixed('net'),
                 disabled: readOnly, nets: app.netNames(), commit: /** @param {string} value */ value => apply('net', value) },
+            ...(pad ? positionFields(readOnly) : []),
             number('size', 'pcbPropPadSize', 'Size (mm)', { min: 0.05, step: 0.05 }),
             ...(showRatio ? [number('ratio', 'pcbPropPadRatio', 'Ratio', { min: 1, step: 0.1 })] : []),
             number('drill', 'pcbPropPadDrill', 'Drill (mm)', { min: 0, max: maxDrill(), step: 0.05, title: '0 = no hole',
                 normalize: value => Math.min(value, maxDrill()) }),
             ...(showRotation ? [number('rotation', 'pcbPropPadRotation', 'Rotation (°)', { step: 1,
-                normalize: value => ((value % 360) + 360) % 360 })] : []),
+                normalize: pcbAngle })] : []),
         ];
-        return /** @type {PropertyPanel} */ ({ title: pad ? 'Pad' : 'New Pad', fields, actions: notice?.actions });
+        return /** @type {PropertyPanel} */ ({ title: pad ? selectionPropertyTitle('Pad', pads.length) : 'New Pad', fields,
+            actions: pad ? pcbSelectionDeleteActions(app, lockEntries) : notice?.actions });
     };
     const refresh = () => { if (!disposed) app.refreshPropertyPanel(describe()); };
 
@@ -155,6 +170,7 @@ export function showPadEditor(app, pad, tool) {
         renderFrame = requestAnimationFrame(() => {
             renderFrame = null;
             for (const target of preview?.copies.values() || []) renderPad(target, /** @param {string} layer */ layer => app.getLayerGroup(layer));
+            if (position) renderPositionTracks(app, position.tracks);
             refreshBoxSelectionHighlights(app);
         });
     };
@@ -167,15 +183,21 @@ export function showPadEditor(app, pad, tool) {
     const finish = commit => {
         if (!preview) return;
         if (commit && !editable()) commit = false;
+        const move = position;
+        const dimension = activeProperty === 'size' || activeProperty === 'drill' ? activeProperty : null;
+        position = null;
         preview = null;
         noteEditSettled(app);
         activeProperty = null;
         cancelLiveRender();
+        if (move) restorePositionTracks(app, move.tracks);
         try {
             finishPadPropertyPreview(app, commit ? /** @param {PadPropertyChange[]} changes */ changes => {
+                /** @type {import('../../core/CommandHistory.js').HistoryCommand[]} */
                 const commands = changes.map(({ pad, before, after }) => new ModifyPadCommand(app, pad, before, after));
+                if (move) commands.push(...positionTrackCommands(app, move.tracks, move.dx, move.dy));
                 app.history.execute(commands.length === 1 ? commands[0] : new CompoundCommand(commands));
-            } : undefined);
+            } : undefined, dimension);
         } finally {
             refreshBoxSelectionHighlights(app);
             refresh();
@@ -210,9 +232,44 @@ export function showPadEditor(app, pad, tool) {
         renderLivePads();
         refresh();
     };
+    /** @param {boolean} disabled @returns {PropertyField[]} */
+    function positionFields(disabled) {
+        const centre = terminalCentre(pads.map(shown));
+        return /** @type {Array<'x'|'y'>} */ (['x', 'y']).map(axis => ({
+            key: axis, id: `pcbPropPad${axis.toUpperCase()}`, type: 'number',
+            label: `${axis.toUpperCase()} (mm)`, value: axis === 'y' ? -centre.y || 0 : centre.x,
+            step: app.viewport?.gridSize || 0.1, disabled, hold, numberFormat: 'position', format: formatPositionInputValue,
+            preview: value => {
+                if (!editable() || !Number.isFinite(value)) return;
+                if (preview && activeProperty !== axis) binding.commit();
+                const current = terminalCentre(pads.map(shown));
+                const next = axis === 'y' ? -value : value;
+                if (current[axis] === next) return;
+                preview ??= beginPadPropertyPreview(app, pads);
+                position ??= { tracks: beginPositionTracks(app, pads, 'pad'),
+                    centre: terminalCentre(pads), dx: 0, dy: 0 };
+                preview.tracks = position.tracks.tracks;
+                activeProperty = axis;
+                if (axis === 'x') position.dx = next - position.centre.x;
+                else position.dy = next - position.centre.y;
+                for (const [target, copy] of preview.copies) {
+                    const before = /** @type {PadState} */ (preview.before.get(target));
+                    copy.x = before.x + position.dx;
+                    copy.y = before.y + position.dy;
+                    schedulePictureCopperRefresh(app, copy);
+                }
+                updatePositionTracks(position.tracks, position.dx, position.dy);
+                renderLivePads();
+                refresh();
+            },
+            commit: () => binding.commit(),
+            cancel: () => { const active = preview !== null; binding.cancel(); return active; },
+        }));
+    }
     /** @type {PadPropertyBinding} */
     const binding = {
         pads,
+        sync: refresh,
         affectsLayer: layerId => pads.some((target) => padLayers(target).includes(layerId)),
         get active() { return preview !== null; },
         commit: () => finish(editable()),

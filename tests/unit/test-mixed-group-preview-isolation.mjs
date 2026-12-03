@@ -144,6 +144,39 @@ function fixture(deferred = false, component = false) {
         work: () => [allocations, fills, ratsnest, board] };
 }
 
+{
+    const f = fixture(false, true);
+    f.model.placementState.record('a', { x: 10, y: -10, rotation: 37 });
+    const placement = f.project.resolvePcbLayout().placements.get('a');
+    f.app.placements.set('a', placement);
+    const pad = placement.pads.get('1');
+    for (const track of [f.track, f.attached]) Object.assign(track.nodes.get('n0'), { x: pad.x, y: pad.y });
+    Object.assign(f.via, { x: pad.x, y: pad.y });
+    const initial = { x: pad.x, y: pad.y };
+    const assertConnected = expected => {
+        const centre = f.app.placements.get('a').pads.get('1');
+        assert.deepEqual({ x: centre.x, y: centre.y }, expected);
+        assert.deepEqual(f.track.nodes.get('n0'), expected);
+        assert.deepEqual(f.attached.nodes.get('n0'), expected);
+        assert.deepEqual({ x: f.via.x, y: f.via.y }, expected);
+    };
+    beginGroupDrag(f.app, { x: 0, y: 0 });
+    updateGroupDrag(f.app, { x: 0.0625, y: -0.0625 }, { snap: false });
+    endGroupDrag(f.app);
+    const moved = { x: Number((initial.x + 0.063).toFixed(3)), y: Number((initial.y - 0.063).toFixed(3)) };
+    assertConnected(moved);
+    f.app.history.undo();
+    assertConnected(initial);
+    f.app.history.redo();
+    assertConnected(moved);
+    const reopened = new ProjectDocument();
+    await reopened.load(f.project.serialize());
+    const reloadedPad = reopened.resolvePcbLayout().placements.get('a').pads.get('1');
+    assert.deepEqual({ x: reloadedPad.x, y: reloadedPad.y }, moved);
+    assert.deepEqual(reopened.pcbDocument.tracks[0].nodes.get('n0'), moved);
+    assert.deepEqual({ x: reopened.pcbDocument.vias[0].x, y: reopened.pcbDocument.vias[0].y }, moved);
+}
+
 let cases = 0;
 for (const component of [false, true]) for (const deferred of [false, true]) for (const finish of [
     'commit', 'cancel', 'no-op', 'failure', 'missing', 'lock', 'hide', 'deactivate', 'load', 'shared', 'frozen', 'invalid',
@@ -197,7 +230,7 @@ for (const component of [false, true]) for (const deferred of [false, true]) for
         endGroupDrag(app);
         assert.equal(app.history.undoStack.length, 1);
         const after = model.serialize(), exact = track.captureState();
-        assert.equal(via.x, Math.PI + 7.123456789);
+        assert.equal(via.x, 10.265, 'Group movement commits the rounded shared delta');
         for (let cycle = 0; cycle < 2; cycle++) {
             app.history.undo(); assert.deepEqual(model.serialize(), before);
             app.history.redo(); assert.deepEqual(model.serialize(), after); assert.deepEqual(track.captureState(), exact);
@@ -325,7 +358,7 @@ for (const commit of [false, true]) {
     assert.deepEqual(model.serialize(), before);
     if (commit) {
         endGroupDrag(app);
-        assert.equal(shape.points[0].x, 33.123456789);
+        assert.equal(shape.points[0].x, 33.123);
         app.history.undo();
     } else cancelGroupDrag(app);
     assert.deepEqual(model.serialize(), before);

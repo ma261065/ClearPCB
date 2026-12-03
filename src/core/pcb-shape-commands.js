@@ -1,6 +1,7 @@
 import { editTargets } from './edit-guard.js';
-import { applyShapeGeometry, applyShapeSnapshot } from './pcb-board-shapes.js';
+import { applyShapeGeometry, applyShapeSnapshot, cloneShapeGeometry, commitShapeGeometry } from './pcb-board-shapes.js';
 import { validBoardOutline } from '../shared/pcb/board-outline.js';
+import { applyRoundedShapeDimensions, committedShapeGeometry, convertRotatedRectangleToPolygon, roundedShapeDimensions, roundedShapeGeometry } from './pcb-shape-positions.js';
 
 /** @typedef {import('./PcbDocument.js').PcbDocument} PcbDocument */
 /** @typedef {import('./pcb-board-shapes.js').BoardShape} BoardShape */
@@ -20,6 +21,7 @@ function applyEdit(document, shape, state, apply) {
         if (!validBoardOutline(candidate)) return false;
     }
     apply(shape, state);
+    commitShapeGeometry(shape, 'geom' in state ? state.geom : state);
     if (shape.layer === 'board-outline') document.syncBoardOutlineDimensions();
     return true;
 }
@@ -41,6 +43,9 @@ export class AddBoardShapeCommand {
     lockTargets() { return []; }
     execute() {
         if (this.shape.layer === 'board-outline') return;
+        applyRoundedShapeDimensions(this.shape);
+        if (this.shape.kind === 'rect') convertRotatedRectangleToPolygon(this.shape);
+        commitShapeGeometry(this.shape, roundedShapeGeometry(this.shape.kind, cloneShapeGeometry(this.shape)));
         if (!this.document.boardShapes.includes(this.shape)) this.document.boardShapes.push(this.shape);
         const number = /pshape_(\d+)/.exec(this.shape.id);
         if (number) this.document.shapeIdCounter = Math.max(this.document.shapeIdCounter, Number(number[1]) + 1);
@@ -79,7 +84,10 @@ export class MoveBoardShapeCommand {
         this.document = document;
         this.shape = shape;
         this.before = structuredClone(before);
-        this.after = structuredClone(after);
+        this.after = JSON.stringify(before) === JSON.stringify(after)
+            || (shape.layer === 'board-outline' && !validBoardOutline({ ...shape, ...after }))
+            ? structuredClone(after)
+            : committedShapeGeometry(shape.kind, this.before, structuredClone(after));
     }
 
     /** @param {import('./pcb-board-shapes.js').BoardShapeGeometry} geometry */
@@ -95,7 +103,12 @@ export class ModifyBoardShapeCommand {
         this.document = document;
         this.shape = shape;
         this.before = copySnapshot(before);
-        this.after = copySnapshot(after);
+        this.after = roundedShapeDimensions(copySnapshot(after));
+        if (this.before.kind !== this.after.kind || JSON.stringify(this.before.geom) !== JSON.stringify(this.after.geom)) {
+            this.after.geom = this.before.kind === this.after.kind
+                ? committedShapeGeometry(this.after.kind, this.before.geom, this.after.geom)
+                : roundedShapeGeometry(this.after.kind, this.after.geom);
+        }
     }
 
     /** @param {import('./pcb-board-shapes.js').BoardShapeSnapshot} state */

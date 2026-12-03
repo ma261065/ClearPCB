@@ -7,6 +7,7 @@ import { Pad } from '../../src/shapes/pad.js';
 import { Via } from '../../src/shapes/via.js';
 import { CopperFill } from '../../src/shapes/copper-fill.js';
 import { padFlashOutline } from '../../src/shared/pcb/board-geometry.js';
+import { pcbCoordinate } from '../../src/shared/pcb/position.js';
 import { buildCopperClusters } from '../../src/pcb/modules/copper-connectivity.js';
 import { getComputedFill, setComputedFill } from '../../src/pcb/modules/computed-fill-cache.js';
 import {
@@ -23,7 +24,7 @@ function element(tag = 'g') {
 const document = installFakeDom();
 document.createElementNS = (_namespace, tag) => element(tag);
 const { reconcileRatsnest } = await import('../../src/pcb/modules/ratsnest.js');
-const { collectBondedCopper } = await import('../../src/pcb/modules/track-connections.js');
+const { collectBondedCopper, copperBoardWith } = await import('../../src/pcb/modules/track-connections.js');
 const { adoptFillResults } = await import('../../src/pcb/modules/fill-refresh.js');
 
 const rectangle = (x, y, width, height) => [
@@ -107,21 +108,21 @@ const legacyPlacementFixture = () => {
 let cases = 0;
 for (const [make, edits] of [
     [padFixture, [
-        app => { app.pads[0].x += 1e-9; }, app => { app.pads[0].y -= 1e-9; },
+        app => { app.pads[0].x += 0.001; }, app => { app.pads[0].y -= 0.001; },
         app => { app.pads[0].rotation += 1e-9; }, app => { app.pads[0].size += 1e-9; },
-        app => { app.pads[0].ratio += 1e-9; }, app => { app.pads[0].drill += 1e-9; },
+        app => { app.pads[0].drill += 1e-9; },
         app => { app.pads[0].shape = 'oval'; },
         app => { app.pads[0] = new Pad({ ...app.pads[0].captureState(), x: 7.123456789 }); },
     ]],
     [viaFixture, [
-        app => { app.vias[0].x += 1e-9; }, app => { app.vias[0].y -= 1e-9; },
+        app => { app.vias[0].x += 0.001; }, app => { app.vias[0].y -= 0.001; },
         app => { app.vias[0].diameter += 1e-9; }, app => { app.vias[0].drill += 1e-9; },
         app => { app.vias[0].drill = 0; },
         app => { app.vias[0].slot = { x1: 2, y1: 2, x2: 3, y2: 2.3 }; },
     ]],
     [placementFixture, [
-        app => { app.placements.get('U1').x += 1e-9; },
-        app => { app.placements.get('U1').y += 1e-9; },
+        app => { app.placements.get('U1').x += 0.001; },
+        app => { app.placements.get('U1').y += 0.001; },
         app => { app.placements.get('U1').rotation += 1e-9; },
         app => { app.placements.get('U1').mirror = true; },
         app => { app.placements.get('U1').side = 'bottom'; },
@@ -131,7 +132,7 @@ for (const [make, edits] of [
         app => { app.placements.get('U1').padOffsets[0].slotLength = 0; },
     ]],
     [legacyPlacementFixture, ['x', 'y', 'width', 'height', 'drill'].map(key =>
-        app => { app.placements.get('U1').pads.get('1')[key] += 1e-9; })],
+        app => { app.placements.get('U1').pads.get('1')[key] += key === 'x' || key === 'y' ? 0.001 : 1e-9; })],
 ]) for (const edit of edits) {
     const app = make(), first = terminal(app), entry = resolveTerminalCopperContact(first);
     const saved = structuredClone(entry.shape.region);
@@ -139,10 +140,38 @@ for (const [make, edits] of [
     checkParity(first, entry);
     edit(app);
     const next = terminal(app), changed = resolveTerminalCopperContact(next, entry);
-    assert.notEqual(changed, entry, 'Changed full-precision physical inputs invalidate the contact');
+    assert.notEqual(changed, entry, 'Changed committed positions or full-precision physical dimensions invalidate the contact');
     assert.deepEqual(entry.shape.region, saved, 'Old contact owns its geometry independently of authored edits');
     checkParity(next, changed);
     assert.equal(resolveTerminalCopperContact(terminal(app), changed), changed);
+    cases++;
+}
+
+{
+    const app = padFixture(), pad = app.pads[0], history = new CommandHistory();
+    const original = pad.captureState(), cluster = terminal(app);
+    let entry = resolveTerminalCopperContact(cluster);
+    const width = cluster.pad.width, geometry = structuredClone(entry.shape.region);
+    const slightRatio = original.ratio + 1e-9;
+    history.execute(new ModifyPadCommand(pad, original, { ...original, ratio: slightRatio }));
+    assert.equal(pad.ratio, slightRatio, 'Ratio retains its full precision');
+    assert.equal(terminal(app).pad.width, width);
+    assert.ok(resolveTerminalCopperContact(terminal(app), entry) === entry,
+        'Changing a ratio without changing rounded physical width reuses the contact');
+    const beforeBoundary = pad.captureState();
+    const crossingRatio = (width + 0.000500001) / pad.size;
+    history.execute(new ModifyPadCommand(pad, beforeBoundary, { ...beforeBoundary, ratio: crossingRatio }));
+    const crossed = terminal(app);
+    assert.equal(crossed.pad.width, pcbCoordinate(width + 0.001));
+    const changed = resolveTerminalCopperContact(crossed, entry);
+    assert.ok(changed !== entry, 'Crossing a rounded width boundary invalidates the contact');
+    assert.deepEqual(entry.shape.region, geometry);
+    checkParity(crossed, changed);
+    history.undo();
+    entry = resolveTerminalCopperContact(terminal(app), changed);
+    assert.deepEqual(entry.shape.region, geometry);
+    history.redo();
+    assert.deepEqual(resolveTerminalCopperContact(terminal(app), entry).shape.region, changed.shape.region);
     cases++;
 }
 
@@ -235,6 +264,11 @@ function countSnapshots(run) {
         assert.ok(bonded.shapes.has(fill));
         assert.ok(bonded.padKeys.has('null|same-id'));
     }).snapshots, 0, 'Bonded traversal reuses the preceding ratsnest terminal pass');
+    assert.equal(countSnapshots(() => {
+        const prospective = copperBoardWith(app, { tracks: [...app.tracks] });
+        const bonded = collectBondedCopper(prospective, { via: app.vias[0] }, { includeShapes: true });
+        assert.ok(bonded.shapes.has(fill));
+    }).snapshots, 0, 'Prospective connection boards reuse the source editor terminal pass');
     assert.deepEqual(app.pcbDocument.captureGeometry(), saved);
     assert.deepEqual(app.pcbDocument.serialize(), serialized);
     assert.equal(getComputedFill(fill)[0], region);

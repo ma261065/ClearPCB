@@ -24,9 +24,11 @@
  */
 
 import { PolylineGraph } from './polyline-graph.js';
+import { roundedTrackDimensions } from '../core/pcb-track-positions.js';
 import { arcFromBulge } from './arc-edge.js';
 import { resolveTrackSegments } from './track-geometry.js';
 import { distanceToSegment } from '../core/geometry.js';
+import { pcbCoordinate } from '../shared/pcb/position.js';
 
 /** @typedef {{x:number,y:number}} Point */
 /** @typedef {{from:string,to:string,bulge?:number,layer?:string,width?:number}} TrackEdge */
@@ -364,10 +366,18 @@ export class Track extends PolylineGraph {
      * connections).
      */
     toJSON() {
+        roundedTrackDimensions(this.captureState());
         /** @type {ReturnType<PolylineGraph['toJSON']> & {type:string,n?:string,w?:number,l?:string,sbs?:SourceShapeRecord,pdc?:Record<string,PadConnection>}} */
         const json = { ...super.toJSON(), type: 'track' };
+        for (const [id, point] of this.nodes) json.nd[id] = [Number(point.x.toFixed(3)), Number(point.y.toFixed(3))];
+        if (json.cr !== undefined) json.cr = pcbCoordinate(json.cr);
+        if (json.ncr) json.ncr = Object.fromEntries(Object.entries(json.ncr).map(([id, value]) => [id, pcbCoordinate(value)]));
+        if (json.ew && typeof json.ew === 'object') {
+            json.ew = Object.fromEntries(Object.entries(/** @type {Record<string, number>} */ (json.ew))
+                .map(([id, value]) => [id, pcbCoordinate(value)]));
+        }
         if (this.net) json.n = this.net;
-        if (this.width !== 0.2) json.w = this.width;
+        if (this.width !== 0.2) json.w = pcbCoordinate(this.width);
         if (this.layer) json.l = this.layer;
         if (this.sourceBoardShape) json.sbs = this.sourceBoardShape;
         if (this.padConnections.size > 0) {

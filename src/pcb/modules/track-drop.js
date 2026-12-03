@@ -544,7 +544,7 @@ export function trackPointerCommands(app, view, drag) {
             } else showBondedNetConflict(app, nets);
             return [];
         }
-        const bonded = collectNodeConnections(prospectiveApp, placedNodes);
+        const bonded = collectNodeConnections(prospectiveApp, placedNodes, { newVias });
         const bondedNets = _bondedNets(bonded);
         const net = bondedNets.size === 1 ? [...bondedNets][0] : null;
         if (net) netCommand = new AdoptDroppedCopperNetCommand(app, bonded, net);

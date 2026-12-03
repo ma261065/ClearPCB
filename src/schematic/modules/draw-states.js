@@ -26,8 +26,7 @@ import { computeAnchorCollinearSnap, computeSegmentDragSnap, computeStickyWireSn
 import { gridSnapTolerance } from '../../core/grid-snap.js';
 import { renderGuideLines } from '../../shapes/axis-glow.js';
 import { clearPendingAnchorDrag, getPendingAnchorDrag, getSchematicDrag, setSchematicDrag, captureMoveDragStates } from './drag.js';
-import { detectTJunction, showAnchorContextMenu, showSegmentContextMenu, showLabelContextMenu, showComponentContextMenu } from './context-menu.js';
-import { hasAny3DModel } from '../../components/model3d-source.js';
+import { detectTJunction, showAnchorContextMenu, showSegmentContextMenu, showLabelContextMenu, showComponentContextMenu, showSchematicObjectContextMenu } from './context-menu.js';
 import { refreshLabelAttachmentOffset, TextAttachmentCommand } from './label-attachment.js';
 import { BatchCommand } from './commands.js';
 import { findJoinTarget, isJoinable } from '../../shapes/shape-join.js';
@@ -39,7 +38,7 @@ import { isCulled } from './schematic-view.js';
 import { findInlineEditableHit, isUnmodifiedPrimaryDoublePress } from '../../shared/ui/inline-edit-activation.js';
 import { getBoxSelectBounds, updateBoxSelectElement } from '../../shared/ui/box-selection.js';
 import { confirmPaste, updatePastePreview } from './clipboard.js';
-import { findComponentAt, getPlacingComponent, isComponentCodeTooltipPinned, pinComponentCodeTooltip, placeComponent, updateComponentPreview } from './components.js';
+import { findComponentAt, getPlacingComponent, placeComponent, updateComponentPreview } from './components.js';
 import { captureShapeState } from './selection.js';
 import { getShapeSegmentFocus, setShapeNodeFocus, setShapeSegmentFocus } from './shape-focus.js';
 import { isSchematicLocked } from '../../shapes/lock-owner.js';
@@ -51,9 +50,10 @@ import { getSchematicTextEdit } from './text-edit.js';
 import { isPastingClipboard } from './clipboard.js';
 import { isSchematicDrawingActive } from './drawing.js';
 import { getSchematicInteraction, setSchematicInteraction } from './schematic-interactions.js';
-import { applyWireSegmentLabelMovement, applyWireSegmentNodeMovement, beginBoxSelectSession, beginSelectionMove, canQueueMidpointAnchorDrag, collectMovingComponentIds, collectWireSegmentDragGuides, draggedTextForCrosshair, getDragTJunctionWireSet, getMoveDragSnappedTarget, getReusablePoint, handleDragEnd, mergeAnchorTJunctionGuides, movableSelection, promotePendingAnchorDragSession, propagateMovedWireJunctions, propagateWireSegmentLinkedMovement, queuePendingAnchorDrag, resolveMoveDragTarget, syncAnchorDragLinkedNodes, tryBeginWireSegmentDrag } from './drag-gestures.js';
+import { applyWireSegmentLabelMovement, applyWireSegmentNodeMovement, beginBoxSelectSession, beginSelectionMove, bridgeStickyPinNodes, canQueueMidpointAnchorDrag, collectMovingComponentIds, collectWireSegmentDragGuides, draggedTextForCrosshair, getDragTJunctionWireSet, getMoveDragSnappedTarget, getReusablePoint, handleDragEnd, mergeAnchorTJunctionGuides, movableSelection, promotePendingAnchorDragSession, propagateMovedWireJunctions, propagateWireSegmentLinkedMovement, queuePendingAnchorDrag, resolveMoveDragTarget, syncAnchorDragLinkedNodes, tryBeginWireSegmentDrag } from './drag-gestures.js';
 import { resolveDraggingComponentSnap, resolveNetLabelDragSnap, resolvePlacingComponentSnap } from './component-snap.js';
 import { isComponentItem, isNetItem, isTextItem, isWireItem, isPolylineItem, isGraphItem as isGraphShape } from '../../core/schematic-items.js';
+import { DirectPinJunction, directPinJunctionAt } from './direct-pin-junction.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../core/Viewport.js').Viewport} Viewport */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicItem} SchematicItem */
@@ -290,37 +290,6 @@ function findSchematicInlineEditableHit(app, point, eventTarget) {
     );
 }
 
-/**
- * @param {SchematicEditor} app
- * @param {Point} worldPos
- * @param {Point} screenPos
- */
-function handleComponentTooltipContextMenu(app, worldPos, screenPos) {
-    if (app.showComponentDebugTooltip === false) return;
-    const hitComponent = findComponentAt(app, worldPos);
-    if (hitComponent) pinComponentCodeTooltip(app, hitComponent, screenPos);
-    else app.updateComponentCodeTooltip(null, null, { forceHide: true });
-}
-
-/**
- * @param {SchematicEditor} app
- * @param {Point} worldPos
- * @param {Point} screenPos
- */
-function handleComponentTooltipMouseMove(app, worldPos, screenPos) {
-    const canShow = app.showComponentDebugTooltip !== false
-        && !getSchematicDrag(app) && !app.viewport.isPanning
-        && !getPlacingComponent(app) && !isComponentCodeTooltipPinned(app);
-    if (canShow) {
-        const hit = findComponentAt(app, worldPos);
-        app.updateComponentCodeTooltip(hit, screenPos);
-        return;
-    }
-    if (!isComponentCodeTooltipPinned(app)) {
-        app.updateComponentCodeTooltip(null, screenPos);
-    }
-}
-
 // ─── Context menu helpers ──────────────────────────────────────────
 
 /**
@@ -431,6 +400,12 @@ function handleSegmentContextMenu(app, worldPos, clientX, clientY, skipNodeCore 
  */
 function handleSelectContextMenu(app, worldPos, clientX, clientY) {
     const hit = app.selection.hitTest(worldPos);
+    if (hit && (isSchematicLocked(hit) || hit instanceof DirectPinJunction)) {
+        selectContextTargetShape(app, hit);
+        if (isComponentItem(hit)) showComponentContextMenu(app, hit, clientX, clientY);
+        else showSchematicObjectContextMenu(app, hit, clientX, clientY);
+        return true;
+    }
     if (hit && isTextItem(hit) && hit.fieldKey === 'label') {
         selectContextTargetShape(app, hit);
         showLabelContextMenu(app, hit, clientX, clientY);
@@ -441,13 +416,16 @@ function handleSelectContextMenu(app, worldPos, clientX, clientY) {
     if (handleSegmentContextMenu(app, worldPos, clientX, clientY, true)) return true;
     if (handleAnchorContextMenu(app, worldPos, clientX, clientY)) return true;
     if (handleSegmentContextMenu(app, worldPos, clientX, clientY)) return true;
+    if (hit && !isComponentItem(hit)) {
+        selectContextTargetShape(app, hit);
+        showSchematicObjectContextMenu(app, hit, clientX, clientY);
+        return true;
+    }
     return handleComponentContextMenu(app, worldPos, clientX, clientY);
 }
 
 /**
- * Show the component context menu ("Show 3D") when the right-click lands on a
- * placed component that carries a 3D OBJ model. Returns false otherwise so the
- * caller falls through to the debug-tooltip behaviour.
+ * Show the component context menu when the right-click lands on a placed component.
  * @param {SchematicEditor} app
  * @param {Point} worldPos
  * @param {number} clientX
@@ -456,7 +434,6 @@ function handleSelectContextMenu(app, worldPos, clientX, clientY) {
  */
 function handleComponentContextMenu(app, worldPos, clientX, clientY) {
     const comp = /** @type {Component|null} */ (findComponentAt(app, worldPos));
-    if (!hasAny3DModel(comp?.definition)) return false;
     if (!comp) return false;
     showComponentContextMenu(app, comp, clientX, clientY);
     return true;
@@ -596,7 +573,7 @@ export const idleState = {
             return;
         }
         if (isAdditiveSelectionModifier(event)) {
-            const hit = app.selection.hitTest(worldPos);
+            const hit = directPinJunctionAt(app, worldPos) || app.selection.hitTest(worldPos);
             if (hit) {
                 app.selection.toggle(hit);
                 app.renderShapes();
@@ -604,6 +581,15 @@ export const idleState = {
                 event.preventDefault();
                 return;
             }
+        }
+
+        const junction = directPinJunctionAt(app, worldPos);
+        if (junction) {
+            app.selection.select(junction, false);
+            app.renderShapes();
+            setSkipClickSelection(app, true);
+            event.preventDefault();
+            return;
         }
 
         // Anchor drag on selected shapes
@@ -643,6 +629,13 @@ export const idleState = {
         let hitShape = app.selection.hitTest(worldPos);
 
         if (hitShape) {
+            if (hitShape instanceof DirectPinJunction) {
+                app.selection.select(hitShape, false);
+                app.renderShapes();
+                setSkipClickSelection(app, true);
+                event.preventDefault();
+                return;
+            }
             const wasSelected = app.selection.isSelected(hitShape);
             const segmentTolerance = SNAP_SCREEN_PX / app.viewport.scale;
             const hitSegmentEdgeId = isPolylineItem(hitShape)
@@ -715,8 +708,6 @@ export const idleState = {
 
     /** @param {SchematicEditor} app */
     mousemove(app, event, { screenPos, worldPos, snapped }) {
-        handleComponentTooltipMouseMove(app, worldPos, screenPos);
-
         // Try to promote pending anchor drag
         if (getPendingAnchorDrag(app) && !getSchematicDrag(app)) {
             if (promotePendingAnchorDragSession(app, screenPos)) return;
@@ -805,10 +796,7 @@ export const idleState = {
 
     /** @param {SchematicEditor} app */
     rightclick(app, event, { screenPos, worldPos }) {
-        if (handleSelectContextMenu(app, worldPos, event.clientX, event.clientY)) {
-            return;
-        }
-        handleComponentTooltipContextMenu(app, worldPos, screenPos);
+        handleSelectContextMenu(app, worldPos, event.clientX, event.clientY);
     }
 };
 
@@ -842,8 +830,6 @@ export const toolActiveState = {
 
     /** @param {SchematicEditor} app */
     mousemove(app, event, { screenPos, worldPos, snapped }) {
-        handleComponentTooltipMouseMove(app, worldPos, screenPos);
-
         // Placement previews
         if (isPastingClipboard(app)) updatePastePreview(app, snapped);
         if (getPlacingComponent(app)) {
@@ -862,7 +848,6 @@ export const toolActiveState = {
 
     /** @param {SchematicEditor} app */
     rightclick(app, event, { screenPos, worldPos }) {
-        handleComponentTooltipContextMenu(app, worldPos, screenPos);
         app.setToolCursor(app.currentTool, app.viewport.svg);
     }
 };
@@ -883,8 +868,6 @@ export const drawingState = {
 
     /** @param {SchematicEditor} app */
     mousemove(app, event, { screenPos, worldPos, snapped }) {
-        handleComponentTooltipMouseMove(app, worldPos, screenPos);
-
         if (isPastingClipboard(app)) updatePastePreview(app, snapped);
         if (getPlacingComponent(app)) {
             const placement = resolvePlacingComponentSnap(app, snapped);
@@ -1018,6 +1001,7 @@ export const moveDragState = {
         const dy = snappedTarget.y - getSchematicDrag(app).lastSnapped.y;
 
         if (dx !== 0 || dy !== 0) {
+            if (!getDidSchematicDrag(app)) bridgeStickyPinNodes(app, movingCompIds);
             setDidSchematicDrag(app, true);
             getSchematicDrag(app).restoreStates ??= captureMoveDragStates(app, sel);
             getSchematicDrag(app).totalDx += dx;

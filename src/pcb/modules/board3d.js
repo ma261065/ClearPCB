@@ -40,14 +40,12 @@ import { loadClipper, isClipperReady } from './copper-fill-geom.js';
 import { VIEWER_BACKGROUND, paintViewerBackground } from './viewer-background.js';
 import { areDragOverlaysDeferred, clearBoardViewPanel, getBoardViewPanel, isBoardViewRefreshSuspended, isFillRefreshPending, isFillRefreshScheduled, isFillRefreshSuspended, setBoardViewPanel, setLastBoard2DSide } from './refresh-state.js';
 import { projectBaseName, savePcbBlob } from './pcb-export.js';
-import { hsvToRgb, getLayerStylesAppearance, setLayerStylesAppearance } from './board3d-params.js';
+import { getLayerStylesAppearance } from './board3d-params.js';
 import { objModelToMesh, fallbackBoxMesh } from './board3d-parts.js';
 import { createSilkArtworkMeshCache } from './board3d-layers.js';
 import { ensure3DStyles, build3DHost, ThreeScene } from './board3d-scene.js';
 import { boardSurfaceFrame, buildBoardSurfaceInputs, BOARD_SURFACE_ORDER, boardSurfaceMaterials, publishBoardSurfaces, createSurfacePublisher, createBoard3DSyncScheduler } from './board3d-surfaces.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
-/** @typedef {import('./board2d.js').LayerStyleKey} LayerStyleKey */
-/** @typedef {import('./board2d.js').LayerStyle} LayerStyle */
 
 /** @param {PcbEditor} app */
 export function board2DDataFromApp(app) {
@@ -310,85 +308,6 @@ export async function openBoard3DViewer(app, opts = {}) {
         applyMat(scene.silkMaterial, styles.silkscreen.o);
         applyMat(scene.padMaterial, styles.pads.o);
     };
-
-    /** @type {LayerStyleKey} */
-    let styleLayer = 'board';
-    /** @param {number} n */
-    const hex2 = (n) => Number(n).toString(16).padStart(2, '0').toUpperCase();
-    const updateStyleWindow = () => {
-        const styles = getLayerStylesAppearance();
-        const layer = styles[styleLayer] || styles.board;
-        const [r, g, b] = hsvToRgb(layer.h, layer.s, layer.v);
-        const hPaint = ((Math.round(layer.h) % 360) + 360) % 360;
-        const sPaint = Math.round(layer.s * 100);
-        const vPaint = Math.round(layer.v * 100);
-        const oByte = Math.round(layer.o * 255);
-        if (dom.styleLayer) dom.styleLayer.value = styleLayer;
-        if (dom.styleH) dom.styleH.value = String(hPaint);
-        if (dom.styleS) dom.styleS.value = String(sPaint);
-        if (dom.styleV) dom.styleV.value = String(vPaint);
-        if (dom.styleO) dom.styleO.value = String(oByte);
-        if (dom.styleHVal) dom.styleHVal.textContent = String(hPaint);
-        if (dom.styleSVal) dom.styleSVal.textContent = String(sPaint);
-        if (dom.styleVVal) dom.styleVVal.textContent = String(vPaint);
-        if (dom.styleOVal) dom.styleOVal.textContent = String(oByte);
-        if (dom.styleChip) {
-            dom.styleChip.style.background = `rgb(${r},${g},${b})`;
-        }
-        if (dom.styleChipOpaque) {
-            dom.styleChipOpaque.style.background =
-                `linear-gradient(0deg, rgba(${r},${g},${b},${layer.o}), rgba(${r},${g},${b},${layer.o})), ` +
-                'repeating-conic-gradient(#8a8f96 0 25%, #d2d6dc 0 50%) 50% / 10px 10px';
-        }
-        if (dom.styleRgb) {
-            dom.styleRgb.textContent =
-                `#${hex2(r)}${hex2(g)}${hex2(b)}  rgb(${r},${g},${b})  a ${oByte}/255`;
-        }
-        if (dom.stylePaint) {
-            dom.stylePaint.textContent =
-                `HSV: ${hPaint},${sPaint},${vPaint} · sRGB values (screenshots on wide-gamut displays may read differently)`;
-        }
-    };
-
-    /**
-     * @param {Partial<Record<LayerStyleKey, Partial<LayerStyle>>>} patch
-     * @param {{rebuild?: boolean}} [options]
-     */
-    const applyLayerStyleChange = (patch, { rebuild = true } = {}) => {
-        setLayerStylesAppearance(patch);
-        if (scene) {
-            if (rebuild) rebuildSurfaces();
-            applySceneLayerOpacity();
-            scene.requestRender();
-        }
-        if (board2d && (panel.view === 'top' || panel.view === 'bottom')) board2d.render();
-        updateStyleWindow();
-    };
-
-    dom.styleBtn?.addEventListener('click', () => {
-        dom.styleWin?.classList.toggle('hide');
-        updateStyleWindow();
-    });
-    dom.styleClose?.addEventListener('click', () => {
-        dom.styleWin?.classList.add('hide');
-    });
-    dom.styleLayer?.addEventListener('change', () => {
-        styleLayer = /** @type {LayerStyleKey} */ (String(dom.styleLayer.value || 'board'));
-        updateStyleWindow();
-    });
-    dom.styleH?.addEventListener('input', () => {
-        applyLayerStyleChange({ [styleLayer]: { h: Number(dom.styleH.value) } }, { rebuild: true });
-    });
-    dom.styleS?.addEventListener('input', () => {
-        applyLayerStyleChange({ [styleLayer]: { s: Number(dom.styleS.value) / 100 } }, { rebuild: true });
-    });
-    dom.styleV?.addEventListener('input', () => {
-        applyLayerStyleChange({ [styleLayer]: { v: Number(dom.styleV.value) / 100 } }, { rebuild: true });
-    });
-    dom.styleO?.addEventListener('input', () => {
-        applyLayerStyleChange({ [styleLayer]: { o: Number(dom.styleO.value) / 255 } }, { rebuild: false });
-    });
-    updateStyleWindow();
 
     /** Window/title text reflecting whether the flat 2D or orbit 3D view is active. */
     const popTitle = () =>

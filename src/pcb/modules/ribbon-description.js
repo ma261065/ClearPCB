@@ -8,7 +8,7 @@ import { PCB_DESIGN_MAX_MM, PCB_MIN_VIA_ANNULAR_RING } from '../../core/PcbDesig
 import { preparePcbRibbonTransition, selectPcbTool } from './tool-lifecycle.js';
 import { PCB_SHAPE_TOOLS as SHAPE_TOOLS, PCB_TOOLS, PCB_TOOL_PRESETS, normalizePcbTool, pcbToolAllLayersLocked, showPcbToolLayerLocks } from './pcb-tools.js';
 import { peekDrcPresentation } from './drc-state.js';
-import { clearRoutes, loadTestBoard, runAutoRoute } from './autorouter-actions.js';
+import { clearRoutes, runAutoRoute } from './autorouter-actions.js';
 import { exportBOM, exportDSN, exportGerber, exportPickAndPlace, importSES, openPanelize } from './fabrication-actions.js';
 import { canCutPcbSelection } from './pcb-clipboard.js';
 import { showPropertyLayerLock } from './object-locks.js';
@@ -214,14 +214,14 @@ export function createPcbRibbonDescription(app) {
                 ],
             },
             {
-                title: 'Layers',
+                title: 'Visibility',
                 className: 'ribbon-group--persistent ribbon-group--right',
                 items: [
                     E('div', { id: 'pcbLayerControl', className: 'pcb-layer-control' }, [
                         E('div', { id: 'pcbLayerTrigger', className: 'pcb-layer-trigger' }, [
                             E('span', { id: 'pcbLayerSwatch', className: 'pcb-layer-swatch' }),
-                            E('span', { id: 'pcbLayerLabel' }, 'Top Copper'),
-                            E('span', { className: 'pcb-layer-arrow' }, '▾'),
+                            E('span', { id: 'pcbLayerLabel' }, 'Layers'),
+                            E('span', { className: 'pcb-layer-arrow', attrs: { 'aria-hidden': 'true' } }),
                         ]),
                         E('div', { id: 'pcbLayerPanel', className: 'pcb-layer-panel' }),
                     ]),
@@ -247,7 +247,7 @@ export function createPcbRibbonDescription(app) {
                                 onOpen: (event) => void renderRecentFiles({
                                     container: event.menu,
                                     getFileManager: () => project()?.fileManager,
-                                    openRecent: name => project()?.openRecent(name),
+                                    openRecent: async name => { await project()?.openRecent(name); },
                                 }),
                             },
                             {
@@ -259,6 +259,7 @@ export function createPcbRibbonDescription(app) {
                             },
                             B('pcbRibbonSave', '💾 Save', 'Save (Ctrl+S)', { run: () => savePcbProject(app) }),
                             B('pcbRibbonSaveAs', '💾 Save As', 'Save As (Ctrl+Alt+S)', { run: () => savePcbProject(app, true) }),
+                            B('pcbRibbonClose', '✕ Close', 'Close the current file', { run: () => project()?.close() }),
                             B('pcbRibbonExportPdf', '🧾 Export PDF', 'Export PDF (Ctrl+Shift+P)', { run: () => app.savePdf() }),
                             B('pcbRibbonPrint', '🖨️ Print', 'Print (Ctrl+P)', { run: () => app.print() }),
                             { kind: 'button', attrs: { 'data-mcp-session': true }, title: 'Connect an AI through MCP', content: '🔌 AI Mode' },
@@ -416,10 +417,6 @@ export function createPcbRibbonDescription(app) {
                             options: [{ value: 'maze', label: 'Maze', selected: true }, { value: 'pathfinder', label: 'Pathfinder' }] },
                         B('pcbClearRoutes', '✕ Clear Routes', 'Clear all tracks and restore ratlines', { run: () => clearRoutes(app) }),
                     ] },
-                    { title: 'Test Boards', items: [
-                        B('pcbTestDense', '🔬 Dense', 'Load dense test board (42×40mm, 76 connections)', { run: () => loadTestBoard(app, 'test-board.json') }),
-                        B('pcbTestSpread', '🔬 Spread', 'Load spread test board (102×84mm, 76 connections)', { run: () => loadTestBoard(app, 'test-board-spread.json') }),
-                    ] },
                     { title: 'External Routing', items: [
                         B('pcbExportDSN', '📤 Export DSN', 'Export Specctra DSN for external router', { run: () => exportDSN(app) }),
                         B('pcbImportSES', '📥 Import SES', 'Import Specctra SES routed session', { run: () => importSES(app) }),
@@ -461,7 +458,6 @@ export function createPcbRibbonDescription(app) {
                             H([K('Ctrl+Shift+Click'), ' Cycle and keep other selections']),
                             H([K('Right-drag'), ' Pan']),
                             H([K('Scroll'), ' Zoom']),
-                            { kind: 'helpRow', children: [{ kind: 'checkbox', id: 'pcbDebugTooltip', label: 'Show footprint shape data' }] },
                             { kind: 'helpRow', children: [E('a', { attrs: { href: 'https://github.com/ma261065/ClearPCB', target: '_blank', rel: 'noopener' } }, 'ClearPCB on GitHub')] },
                             { kind: 'helpRow', children: [E('a', { attrs: { href: 'mailto:clearpcbdesign@gmail.com' } }, 'clearpcbdesign@gmail.com')] },
                             { kind: 'helpRow', children: [E('span', { id: 'pcb-version-display', className: 'help-version' })] },

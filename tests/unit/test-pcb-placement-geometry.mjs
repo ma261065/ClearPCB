@@ -26,8 +26,8 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
             const actual = pads.get(offset.padId);
             const x = Math.PI + sign * offset.dx * Math.cos(radians) - offset.dy * Math.sin(radians);
             const y = -Math.E + sign * offset.dx * Math.sin(radians) + offset.dy * Math.cos(radians);
-            assert.ok(Math.abs(actual.x - x) < 1e-12);
-            assert.ok(Math.abs(actual.y - y) < 1e-12);
+            assert.equal(actual.x, Number(x.toFixed(3)));
+            assert.equal(actual.y, Number(y.toFixed(3)));
             assert.equal(actual.number, offset.number);
         }
         assert.equal(placement.pads, pads);

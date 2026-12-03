@@ -52,6 +52,7 @@ const longProject = {
                 },
                 defaultReference: 'R', defaultValue: '1k', defaultProperties: {},
                 _source: 'Project', footprintName: 'R_0603',
+                footprintShapes: ['PAD~RECT~0~0~1~1~2~both~1~0~0.5'],
                 footprintBBox: { x: -1, y: -0.5, width: 2, height: 1 },
                 model3dObj: 'o resistor\n', has3d: true,
             },
@@ -77,11 +78,11 @@ const longProject = {
         tracks: [{
             type: 'track', id: 'track-1', color: '#fff', layer: 'top-copper',
             lineWidth: 0.2, visible: true, locked: false,
-            graphNodes: { a: [0, 0], b: [10, 0] }, graphEdges: { e: ['a', 'b'] },
+            graphNodes: { a: [10, 10], b: [10, 0] }, graphEdges: { e: ['a', 'b'] },
             closed: false, fill: false, fillAlpha: 0, cornerRadius: 0,
             nodeCornerRadii: {}, edgeBulges: {}, edgeLayers: {}, edgeWidths: {},
             net: 'GND', width: 0.2,
-            padConnections: { a: { componentId: 'component-1', pinNumber: '1' } },
+            padConnections: { a: { componentId: 'component-1', pinNumber: '2' } },
             sourceBoardShape: {
                 id: 'source-shape', kind: 'line', layer: 'top-copper', lineWidth: 0.2,
                 filled: false, copperMode: 'add', plated: false, net: '',
@@ -164,7 +165,7 @@ assert.deepEqual(compact.schematic.defs.R.sym.g[0], {
     a: 'middle', bl: 'middle', sw: 0.254,
 });
 assert.deepEqual(compact.schematic.defs.R.fbb, { x: -1, y: -0.5, w: 2, h: 1 });
-assert.deepEqual(compact.pcb.tracks[0].pdc.a, { cid: 'component-1', pn: '1' });
+assert.deepEqual(compact.pcb.tracks[0].pdc.a, { cid: 'component-1', pn: '2' });
 assert.deepEqual(compactProjectAliases(compact), compact, 'compaction is idempotent');
 assert.deepEqual(normalizeProjectAliases(compact), normalized, 'compact and long forms normalize identically');
 

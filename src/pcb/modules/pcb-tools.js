@@ -45,7 +45,6 @@ import { getViaPreviewWorld, pressViaTool, showViaToolProperties, updateViaPrevi
  * @property {() => string[]} [layers] Supported placement layer choices, in dropdown order.
  * @property {(layer: string) => import('./layers.js').PlacementLayer[]} [layerTargets]
  * @property {(app: PcbEditor, layer: string) => void} [setLayer]
- * @property {(app: PcbEditor) => string} [layer] - the layer the status bar names
  * @property {(app: PcbEditor) => boolean} [drawing] - a draw of this tool is under way, so a press continues it
  * @property {(app: PcbEditor, e: MouseEvent) => void} [hover] - pointer movement outside an interaction
  * @property {(app: PcbEditor, worldPos: WorldPoint) => void} [follow] - keep its cursor preview under the pointer
@@ -75,7 +74,7 @@ function shapeTool(kind, title, content, icon) {
         return (draw?.kind === kind && draw.layer) || resolveShapeDrawLayer(app, app.activeLayer);
     };
     return {
-        id: kind, button: { title, content, icon }, layer, targets: onLayer(layer),
+        id: kind, button: { title, content, icon }, targets: onLayer(layer),
         layers: () => PCB_LAYERS.filter(item => !PROP_HIDDEN_LAYERS.has(item.id)).map(item => item.id),
         setLayer: (app, id) => { app.activeLayer = id; },
         /** @param {PcbEditor} app */
@@ -106,7 +105,7 @@ export const PCB_TOOLS = Object.freeze(Object.fromEntries(/** @type {PcbTool[]} 
     {
         id: 'track', button: { id: 'pcbToolTrack', title: 'Route Track', content: '⏤ Track' },
         /** @param {PcbEditor} app */
-        layer: trackLayer, targets: onLayer(trackLayer), drawing: app => !!getTrackDraw(app),
+        targets: onLayer(trackLayer), drawing: app => !!getTrackDraw(app),
         layers: () => ['top-copper', 'bottom-copper'], setLayer: setTrackToolLayer,
         /** @param {PcbEditor} app */
         press: (app, _e, worldPos) => pressTrackTool(app, worldPos), hover: hoverTrackTool,
@@ -140,7 +139,7 @@ export const PCB_TOOLS = Object.freeze(Object.fromEntries(/** @type {PcbTool[]} 
     shapeTool('polygon', 'Draw Polygon', '⬠ Polygon', '⬠'),
     {
         id: 'text', button: { id: 'pcbToolText', title: 'Place Text', content: 'T Text' },
-        layer: textLayer, targets: onLayer(textLayer),
+        targets: onLayer(textLayer),
         layers: () => [...TEXT_LAYERS], setLayer: (app, layer) => { getTextToolDefaults(app).layer = layer; },
         /** @param {PcbEditor} app */
         press: (app, _e, worldPos) => pressTextTool(app, worldPos), showProperties: showTextToolProperties,
@@ -148,7 +147,7 @@ export const PCB_TOOLS = Object.freeze(Object.fromEntries(/** @type {PcbTool[]} 
     {
         id: 'fill', button: { id: 'pcbToolFill', title: 'Draw Copper Fill / Pour', content: '▦ Fill' },
         /** @param {PcbEditor} app */
-        layer: fillLayer, targets: app => [{ id: fillLayer(app) }, { id: fillLayer(app), fill: true }],
+        targets: app => [{ id: fillLayer(app) }, { id: fillLayer(app), fill: true }],
         layers: () => ['top-copper', 'bottom-copper'],
         layerTargets: id => [{ id }, { id, fill: true }],
         setLayer: (app, layer) => {
@@ -259,15 +258,6 @@ export function preparePcbToolLayer(app, tool) {
         ? app.activeLayer : layers.find(id => !pcbToolLayerLocked(tool, id));
     if (!layer) return;
     PCB_TOOLS[PCB_TOOL_PRESETS[tool]?.tool || normalizePcbTool(tool)]?.setLayer?.(app, layer);
-}
-
-/**
- * The layer the status bar names for the active tool.
- * @param {PcbEditor} app
- * @param {string} [tool]
- */
-export function pcbToolLayer(app, tool = app.currentTool) {
-    return PCB_TOOLS[tool]?.layer?.(app) || app.activeLayer;
 }
 
 /**

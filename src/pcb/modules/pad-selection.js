@@ -11,6 +11,7 @@ import {
 import { startPadDrag, updateViaDrag, finishViaDrag, cancelViaDrag } from './terminal-drag.js';
 import { getPropertyEditor } from './property-editors.js';
 import { areDragOverlaysDeferred } from './refresh-state.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../shapes/pad.js').Pad} Pad */
 /** @typedef {{x: number, y: number}} Point */
@@ -76,7 +77,7 @@ export function createPadSelectionAdapter(app, pad, id) {
             renderPad(copy, /** @param {string} layer */ (layer) => app.getLayerGroup(layer));
             updatePadHighlightGeometry(copy, app.getLayerGroup('selection-overlay'));
             const input = /** @type {HTMLInputElement|null} */ (document.getElementById('pcbPropPadRotation'));
-            if (input) input.value = String(Math.round(rotation) % 360);
+            if (input) input.value = String(pcbAngle(rotation));
         },
         endAnchorDrag(commit) {
             if (getPadRotationPreview(app)?.original !== pad) return;

@@ -11,6 +11,7 @@ const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 const { ProjectDocument } = await import('../../src/core/ProjectDocument.js');
 const { Component } = await import('../../src/components/Component.js');
 const { Track } = await import('../../src/shapes/track.js');
+const { Pad } = await import('../../src/shapes/pad.js');
 const { flushSettledChanges } = await import('../../src/shared/ui/settled-input.js');
 const { setPcbSelection } = await import('../../src/pcb/modules/selection-registry.js');
 
@@ -100,15 +101,8 @@ fire(canceledRadius, 'input');
 assert.equal(liveTrack.cornerRadius, 2, 'Invalid Corner Radius input restores the first selected Track');
 assert.equal(canceledTrack.cornerRadius, 0.75, 'Invalid Corner Radius input restores every selected Track');
 
-const makePad = (id, net, rotation) => ({
+const makePad = (id, net, rotation) => new Pad({
     id, net, shape: 'rectangle', size: 1, ratio: 2, drill: 0.4, rotation, layers: 'both',
-    captureState() {
-        return {
-            id: this.id, net: this.net, shape: this.shape, size: this.size, ratio: this.ratio,
-            drill: this.drill, rotation: this.rotation, layers: this.layers,
-        };
-    },
-    applyState(state) { Object.assign(this, state); },
 });
 app.pads = [
     makePad('p1', 'GND', 0),

@@ -24,6 +24,9 @@ import { clearanceOverlayState } from '../../src/pcb/modules/clearance-overlay.j
 import { isEditorActive, setEditorActive } from '../../src/pcb/modules/pcb-editor-api.js';
 import { installFakeDom, fakeElement } from './helpers/fake-dom.mjs';
 import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
+import { AddBoardShapeCommand } from '../../src/core/pcb-shape-commands.js';
+import { AddFillCommand } from '../../src/core/pcb-fill-commands.js';
+import { pcbRectangleFramePoints } from '../../src/core/pcb-rectangle-frame.js';
 
 let allocations = 0;
 function element(tag = 'g') {
@@ -54,7 +57,7 @@ function fixture(deferred = false) {
     const origin = placements.get('original-component').pads.get('1');
     const track = new Track({ points: [origin, { x: 10, y: 6 }],
         padConnections: { n0: { componentId: 'original-component', pinNumber: '1' } }, net: 'GND' });
-    const via = new Via({ x: Math.PI, y: -Math.E, net: 'GND' });
+    const via = new Via({ x: origin.x, y: origin.y, net: 'GND' });
     const pad = new Pad({ x: 20, y: 20, rotation: 37.123456789, net: 'VCC' });
     const rect = { id: 'source-rect', kind: 'rect', layer: 'top-silk', lineWidth: 0.2,
         points: [{ x: Math.PI, y: 30 }, { x: 8, y: 30 }, { x: 8, y: 36 }, { x: Math.PI, y: 36 }],
@@ -107,6 +110,33 @@ function fixture(deferred = false) {
         texts: [{ ...text }], fills: [fill.captureState(), circleFill.captureState()] };
     setPcbClipboard(app, clipboard);
     return { app, model, track, fill, clipboard, image, groups, work: () => [allocations, derived, crosshairs] };
+}
+
+{
+    const { app, model } = fixture();
+    const frame = { x: 10, y: 20, width: 8.1234, height: 3.6543, rotation: 0 };
+    const points = pcbRectangleFramePoints(frame);
+    const shape = { id: 'framed-shape', kind: 'rect', layer: 'top-silk', lineWidth: 0.2,
+        points, rectangleFrame: frame };
+    const fill = new CopperFill({ kind: 'rect', outline: points, frame });
+    new AddBoardShapeCommand(model, shape).execute();
+    new AddFillCommand(model, fill).execute();
+    const canonicalFrame = { x: 10, y: 20, width: 8.123, height: 3.654, rotation: 0 };
+    assert.deepEqual(shape.rectangleFrame, canonicalFrame);
+    assert.deepEqual(fill.rectangleFrame, canonicalFrame);
+    const payload = preparePcbPaste(app, { shapes: [structuredClone(shape)], fills: [fill.captureState()] });
+    beginPcbPaste(app, payload);
+    const state = getPcbPaste(app);
+    updatePcbPaste(app, { x: state.anchorWorld.x + 3, y: state.anchorWorld.y + 4 });
+    endPcbPaste(app);
+    for (const copied of [payload.shapes[0], payload.fills[0]]) {
+        assert.deepEqual(copied.rectangleFrame, { ...canonicalFrame, x: 13, y: 24 },
+            'Pasting translates the authoritative frame without refitting rounded corners');
+    }
+    app.history.undo();
+    app.history.redo();
+    assert.deepEqual(payload.shapes[0].rectangleFrame, { ...canonicalFrame, x: 13, y: 24 });
+    assert.deepEqual(payload.fills[0].rectangleFrame, { ...canonicalFrame, x: 13, y: 24 });
 }
 
 let cases = 0;
@@ -171,7 +201,25 @@ for (const imageOnly of [false, true]) for (const deferred of [false, true]) for
             endPcbPaste(app);
             assert.equal(app.history.undoStack.length, oldUndo.length + 1);
             assert.equal(app.history.redoStack.length, 0);
-            assert.deepEqual(model.boardShapes.slice(shapeCount, shapeCount + expected.length), expected);
+            const committed = model.boardShapes.slice(shapeCount, shapeCount + expected.length);
+            assert.deepEqual(committed, payload.shapes);
+            if (!imageOnly) {
+                const endpoint = payload.tracks[0].nodes.get('n0'), via = payload.vias[0];
+                assert.deepEqual(endpoint, { x: via.x, y: via.y },
+                    'Fractional paste translations keep coincident track endpoints and vias together');
+            }
+            for (let index = 0; index < committed.length; index++) {
+                const shape = committed[index], preview = expected[index];
+                assert.equal(shape.kind, preview.kind);
+                const center = item => item.points
+                    ? { x: item.points.reduce((sum, point) => sum + point.x, 0) / item.points.length,
+                        y: item.points.reduce((sum, point) => sum + point.y, 0) / item.points.length }
+                    : item.start || item;
+                const before = center(preview), after = center(shape);
+                assert.ok(Math.abs(before.x - after.x) <= 0.001 && Math.abs(before.y - after.y) <= 0.001);
+                assert.ok(Math.abs(after.x - Number(after.x.toFixed(3))) < 1e-10);
+                assert.ok(Math.abs(after.y - Number(after.y.toFixed(3))) < 1e-10);
+            }
             const after = model.captureGeometry();
             app.history.undo();
             assert.deepEqual(model.captureGeometry(), geometry);

@@ -8,7 +8,7 @@ import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
 
 installFakeDom();
 const { startBoardShapeDrag, handleBoardShapeDrag, endBoardShapeDrag } = await import('../../src/pcb/modules/board-shape-drag.js');
-const { cloneShapeGeometry } = await import('../../src/core/pcb-board-shapes.js');
+const { cloneShapeGeometry, commitShapeGeometry } = await import('../../src/core/pcb-board-shapes.js');
 const { pictureShape } = await import('../../src/shared/pcb/picture-raster.js');
 const { scheduleFillRefresh } = await import('../../src/pcb/modules/fill-refresh.js');
 const { reconcileRatsnest } = await import('../../src/pcb/modules/ratsnest.js');
@@ -44,6 +44,7 @@ try {
     for (const [fixture, handle, start] of fixtures) {
         for (const commit of [true, false]) {
             const shape = { ...structuredClone(fixture), id: 'shape', layer: 'top-copper', net: '', lineWidth: 0.2 };
+            if (shape.kind === 'rect' || shape.kind === 'image') commitShapeGeometry(shape, cloneShapeGeometry(shape));
             const original = cloneShapeGeometry(shape);
             let halos = 0;
             let fills = 0;

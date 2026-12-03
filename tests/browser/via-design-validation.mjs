@@ -42,4 +42,47 @@ export const scenarios = [{
         assert.equal(await drill.evaluate(input => input.validity.customError), false,
             'Exact unit conversion clears the Via dimension validation error');
     },
+}, {
+    name: 'pcb-pad-via-position-properties-move-connected-tracks',
+    async run(page, url) {
+        await openPcb(page, url);
+        for (const kind of ['pad', 'via']) {
+            await page.evaluate(async kind => {
+                const app = window.bootstrap.pcbApp;
+                const { Pad } = await import('/src/shapes/pad.js');
+                const { Via } = await import('/src/shapes/via.js');
+                const { Track } = await import('/src/shapes/track.js');
+                const { setPcbSelection } = await import('/src/pcb/modules/selection-registry.js');
+                const { showPcbSelectionProperties } = await import('/src/pcb/modules/selection-interaction.js');
+                const terminal = kind === 'pad'
+                    ? new Pad({ id: 'position-pad', x: 8, y: -9, net: 'N' })
+                    : new Via({ id: 'position-via', x: 8, y: -9, net: 'N' });
+                app.pcbDocument[kind === 'pad' ? 'pads' : 'vias'].push(terminal);
+                app.pcbDocument.tracks.push(new Track({ id: `position-track-${kind}`, net: 'N',
+                    points: [{ x: 8, y: -9 }, { x: 5, y: -9 }] }));
+                setPcbSelection(app, [{ kind, object: terminal }]);
+                showPcbSelectionProperties(app);
+            }, kind);
+            const prefix = kind === 'pad' ? 'Pad' : 'Via';
+            const x = page.locator(`#pcbProp${prefix}X`), y = page.locator(`#pcbProp${prefix}Y`);
+            assert.equal(await x.inputValue(), '8.000');
+            assert.equal(await y.inputValue(), '9.000', 'Y is displayed in the PCB Y-up convention');
+            await x.fill('-4');
+            await x.press('Enter');
+            await y.fill('3');
+            await y.press('Enter');
+            const position = () => page.evaluate(kind => {
+                const app = window.bootstrap.pcbApp;
+                const object = app.pcbDocument[kind === 'pad' ? 'pads' : 'vias'].find(item => item.id === `position-${kind}`);
+                const track = app.pcbDocument.tracks.find(item => item.id === `position-track-${kind}`);
+                const node = [...track.nodes.values()][0];
+                return { terminal: [object.x, object.y], node: [node.x, node.y] };
+            }, kind);
+            assert.deepEqual(await position(), { terminal: [-4, -3], node: [-4, -3] });
+            await page.evaluate(() => { window.bootstrap.pcbApp.history.undo(); window.bootstrap.pcbApp.history.undo(); });
+            assert.deepEqual(await position(), { terminal: [8, -9], node: [8, -9] });
+            await page.evaluate(() => { window.bootstrap.pcbApp.history.redo(); window.bootstrap.pcbApp.history.redo(); });
+            assert.deepEqual(await position(), { terminal: [-4, -3], node: [-4, -3] });
+        }
+    },
 }];

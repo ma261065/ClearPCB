@@ -19,15 +19,16 @@ import { isEditorActive } from './pcb-editor-api.js';
 import { endPcbPaste, isPcbPasteActive } from './pcb-paste.js';
 import { placeFloatingSelectionInteraction } from './selection-interaction.js';
 import { beginBoardOutlineResize, hitTestBoardOutlineHandle } from './board-outline-resize.js';
-import { getPcbSelection } from './selection-registry.js';
+import { getPcbSelection, getPcbSelectionHits, setPcbSelection } from './selection-registry.js';
 import { getShapeDraw, finishPolygonDraw, finishLineDraw, finishShapeDrawAtPoint } from './board-shape-draw.js';
-import { hitTestBoardShape, showBoardShapeContextMenu, dismissBoardShapeContextMenu } from './board-shapes.js';
+import { hitTestBoardShape, showBoardShapeContextMenu, dismissBoardShapeContextMenu, shapeKindLabel } from './board-shapes.js';
 import { hitTestBoardShapeVertex } from './board-shape-drag.js';
 import { hasBoxSelection, pointInBoxSelection } from './box-select.js';
 import { hitTestPcbSelectionAnchor } from './selection-anchors.js';
 import { activeTextInlineEdit, startTextInlineEdit, endTextInlineEdit } from './text-inline-edit.js';
 import { hitTestText } from './pcb-text-render.js';
-import { toggleDebugTooltipPin, updateDebugTooltip } from './debug-tooltip.js';
+import { cancelHoverUpdate } from './pcb-hover.js';
+import { hideNetTooltip } from './net-tooltip.js';
 import { updateCursorForTool } from './tool-lifecycle.js';
 import { PCB_PLACEMENT_TOOLS, followPcbTool, hoverPcbTool, pressPcbTool } from './pcb-tools.js';
 import { dispatchPcbPointerMove, releasePcbPointerGestures } from './pcb-interaction-routing.js';
@@ -35,13 +36,18 @@ import { getTrackDraw, addTrackWaypoint, finishTrackDraw } from './track-draw.js
 import { getFillDraw, finishFillDraw, finishFillDrawAtPoint } from './copper-fill-draw.js';
 import { settleFillGeometryPreview, showFillContextMenu } from './copper-fill-edit.js';
 import { settleComponentMovePreview } from './component-properties-host.js';
-import { hitTestTrack, hitTestLockedTrack, showTrackContextMenu } from './track-select.js';
+import { hitTestTrack, hitTestLockedTrack, showTrackContextMenu, dismissTrackContextMenu } from './track-select.js';
 import { showLockedLayerBubble } from './layers.js';
 import { isUnmodifiedPrimaryDoublePress } from '../../shared/ui/inline-edit-activation.js';
 import { hasAny3DModel } from '../../components/model3d-source.js';
-import { hitTestComponent, showComponent3DMenu } from './component-selection.js';
+import { openComponent3DPopout } from './component-selection.js';
 import { hitTestFill } from './copper-fill-selection.js';
 import { tryEditReferenceAt } from './ref-text-selection.js';
+import { showPcbSelectionProperties } from './selection-interaction.js';
+import { runPcbDeleteAction } from './editor-actions.js';
+import { isPcbObjectLocked } from './object-locks.js';
+import { setBoardShapeNodeFocus, setBoardShapeSegmentFocus } from './board-shape-state.js';
+import { showContextMenu } from '../../shared/ui/context-menu.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {{x: number, y: number}} Point */
 /** @typedef {{rightPan: Point|null, trackLeft: Point|null, trackRight: Point|null, fillRight: Point|null, shapeRight: Point|null, suppressContextMenu: boolean}} GestureState */
@@ -92,6 +98,10 @@ export function bindPcbMouseEvents(app) {
     const svg = app.viewport.svg;
     if (!svg) return;
     svg.addEventListener('mousedown', e => onMouseDown(app, e));
+    svg.addEventListener('mouseleave', () => {
+        cancelHoverUpdate(app);
+        hideNetTooltip(app);
+    });
     window.addEventListener('mousemove', e => {
         // A translated HTML wrapper leaves part of the fixed viewport uncovered.
         // Continue a pan there (and outside the canvas) without dispatching twice.
@@ -207,7 +217,6 @@ function onMouseDown(app, e) {
         if (getTrackDraw(app)) state.trackRight = screenPoint(e);
         if (getFillDraw(app)) state.fillRight = screenPoint(e);
         if (getShapeDraw(app)) state.shapeRight = screenPoint(e);
-        if (toggleDebugTooltipPin(app)) return;
     }
     const isPanButton = e.button === 1 || e.button === 2;
     const isPanTool = app.currentTool === 'pan' && e.button === 0;
@@ -246,7 +255,6 @@ function onMouseMove(app, e) {
         hoverPcbTool(app, e);
     }
     viewport.trackMouse(e);
-    updateDebugTooltip(app, e);
 }
 
 /** @param {PcbEditor} app @param {MouseEvent} e */
@@ -354,13 +362,14 @@ function finishTrackAtSnap(app) {
 }
 
 /**
- * Select tool: the context menu of the pour anchor, track, shape, pour or 3D component under the pointer.
+ * Select tool: show the context menu for the object under the pointer.
  * @param {PcbEditor} app
  * @param {MouseEvent} e
  */
 function onContextMenu(app, e) {
     e.preventDefault();
     dismissBoardShapeContextMenu();
+    dismissTrackContextMenu();
     // Never while drawing a track: right-click finishes the draw in that mode.
     if (!isEditorActive(app)) return;
     if (app.currentTool !== 'select' || getTrackDraw(app)) return;
@@ -368,9 +377,17 @@ function onContextMenu(app, e) {
     // A right-click that started a pan must not leave the viewport panning behind the menu.
     const endPan = () => { if (app.viewport?.isPanning) app.viewport.endPan(); };
     const fillAnchor = /** @type {(app: PcbEditor, point: Point, kinds?: string[]|null) => any} */ (hitTestPcbSelectionAnchor)(app, worldPos, ['fill']);
-    if (fillAnchor) {
+    if (fillAnchor && !isPcbObjectLocked(app, 'fill', fillAnchor.adapter.object)) {
         endPan();
         showFillContextMenu(app, fillAnchor.adapter.object, e.clientX, e.clientY, worldPos);
+        return;
+    }
+    const target = getPcbSelectionHits(app, worldPos)[0];
+    if (target && (target.locked || target.kind === 'pad' || target.kind === 'text'
+        || target.kind === 'reftext' || target.kind === 'component'
+        || target.kind === 'shape' && ['circle', 'image'].includes(target.object.kind))) {
+        endPan();
+        showPcbObjectContextMenu(app, target, e.clientX, e.clientY);
         return;
     }
     const hit = hitTestTrack(app, worldPos);
@@ -391,10 +408,31 @@ function onContextMenu(app, e) {
         showFillContextMenu(app, fill, e.clientX, e.clientY, worldPos);
         return;
     }
-    const compId = /** @type {string|null} */ (hitTestComponent(app, worldPos));
-    const placement = compId ? app.placements.get(compId) : null;
-    if (compId && hasAny3DModel(placement)) {
-        endPan();
-        showComponent3DMenu(app, compId, e.clientX, e.clientY);
+}
+
+/** @param {PcbEditor} app @param {import('./selection-registry.js').PcbSelectionEntry} target
+ * @param {number} clientX @param {number} clientY */
+function showPcbObjectContextMenu(app, target, clientX, clientY) {
+    const { kind, object } = target;
+    if (kind === 'shape' && object.layer === 'board-outline') return;
+    setPcbSelection(app, [{ kind, object }]);
+    showPcbSelectionProperties(app);
+    const name = kind === 'shape' ? (object.layer === 'hole' ? 'hole' : shapeKindLabel(object.kind).toLowerCase())
+        : kind === 'fill' ? 'copper fill' : kind === 'reftext' ? 'reference' : kind;
+    /** @type {import('../../shared/ui/context-menu.js').MenuItem[]} */
+    const items = [];
+    if (kind === 'component' && hasAny3DModel(app.placements.get(object))) {
+        items.push({ text: '🧊 Show 3D', onClick: () => openComponent3DPopout(app, object) });
     }
+    items.push({
+        text: `Delete ${name}`, disabled: isPcbObjectLocked(app, kind, object),
+        onClick: () => {
+            if (isPcbObjectLocked(app, kind, object)) return;
+            setBoardShapeNodeFocus(app, null);
+            setBoardShapeSegmentFocus(app, null);
+            setPcbSelection(app, [{ kind, object }]);
+            if (getPcbSelection(app, kind).includes(object)) runPcbDeleteAction(app);
+        },
+    });
+    showContextMenu('pcbTrackContextMenu', items, clientX, clientY);
 }

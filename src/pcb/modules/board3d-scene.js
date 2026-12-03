@@ -33,31 +33,6 @@ const CPCB3D_CSS = `
     .cpcb3d-host:not(.cpcb3d-docked) .cpcb3d-close{display:none}
   .cpcb3d-bar button.off{opacity:.5}
   .cpcb3d-bar .cpcb3d-sp{flex:1}
-    .cpcb3d-stylewin{position:absolute;top:50px;right:10px;z-index:12;
-        width:260px;padding:10px;border:1px solid #3a414a;border-radius:8px;
-        background:rgba(20,23,27,.96);box-shadow:0 8px 22px rgba(0,0,0,.35)}
-    .cpcb3d-stylewin.hide{display:none}
-    .cpcb3d-stylehead{display:flex;align-items:center;justify-content:space-between;
-        margin-bottom:8px;font-size:12px;color:#dbe3ec}
-    .cpcb3d-stylehead button{padding:2px 8px;font-size:12px;line-height:1}
-    .cpcb3d-stylerow{display:grid;grid-template-columns:18px 1fr 40px;
-        align-items:center;gap:6px;margin:5px 0;color:#a9b3bf;font-size:11px}
-    .cpcb3d-stylerow input[type="range"]{width:100%}
-    .cpcb3d-stylerow output{text-align:right;color:#dbe3ec;
-        font-variant-numeric:tabular-nums}
-    .cpcb3d-styleselect{width:100%;margin-bottom:8px;background:#2c3138;
-        color:#e6e6e6;border:1px solid #3a414a;border-radius:5px;padding:4px 6px;
-        font-size:12px}
-    .cpcb3d-stylepreview{display:flex;align-items:flex-start;gap:10px;margin-top:8px}
-    .cpcb3d-stylechipwrap{display:flex;flex-direction:column;align-items:center;gap:4px}
-    .cpcb3d-stylechip{width:54px;height:24px;border:1px solid #3a414a;
-        border-radius:4px;box-sizing:border-box}
-    .cpcb3d-stylechip-exact{width:72px;height:32px;border:0;outline:1px solid #3a414a;
-        border-radius:2px}
-    .cpcb3d-stylechiplabel{font-size:10px;color:#a9b3bf;line-height:1}
-    .cpcb3d-stylergb{font-size:11px;color:#dbe3ec;font-variant-numeric:tabular-nums}
-    .cpcb3d-stylepaint{display:block;margin-top:4px;font-size:11px;
-        color:#b8c2cd;font-variant-numeric:tabular-nums}
   .cpcb3d-status{font-size:12px;color:#9aa3ad}
   .cpcb3d-cv{position:absolute;inset:38px 0 0 0;width:100%;height:calc(100% - 38px);
         display:block;cursor:grab}
@@ -133,14 +108,7 @@ export function ensure3DStyles(doc) {
  *   spinner3d:HTMLElement, spinner2d:HTMLElement, btnParts:HTMLElement,
  *   btnTop:HTMLElement, btnIso:HTMLElement, btnFit:HTMLElement,
  *   btn2dTop:HTMLElement, btn2dBottom:HTMLElement, btn2dSave:HTMLElement,
- *   btn3dSave:HTMLElement, btnPop:HTMLElement, btnClose:HTMLElement, styleBtn:HTMLElement,
- *   styleWin:HTMLElement, styleClose:HTMLElement, styleLayer:HTMLSelectElement,
- *   styleH:HTMLInputElement, styleS:HTMLInputElement, styleV:HTMLInputElement,
- *   styleO:HTMLInputElement, styleHVal:HTMLOutputElement,
- *   styleSVal:HTMLOutputElement, styleVVal:HTMLOutputElement,
- *   styleOVal:HTMLOutputElement, styleChip:HTMLElement,
- *   styleChipOpaque:HTMLElement, styleRgb:HTMLOutputElement,
- *   stylePaint:HTMLOutputElement, hint:HTMLElement}}
+ *   btn3dSave:HTMLElement, btnPop:HTMLElement, btnClose:HTMLElement, hint:HTMLElement}}
  */
 export function build3DHost(doc) {
     ensure3DStyles(doc);
@@ -157,7 +125,6 @@ export function build3DHost(doc) {
     <button data-act="2dsave" title="Save this view as a PNG image">Save Image</button>
     <button data-act="fit">Fit</button>
     <button data-act="pop" title="Pop out to a separate window">⇱ Pop out</button>
-    <button data-act="style" title="Open color style editor">Styles</button>
     <span class="cpcb3d-sp"></span>
     <span class="cpcb3d-status"></span>
     <button class="cpcb3d-close" data-act="close" title="Close view" aria-label="Close view">X</button>
@@ -166,37 +133,7 @@ export function build3DHost(doc) {
   <canvas class="cpcb3d-cv2d"></canvas>
   <div class="cpcb3d-spinner cpcb3d-spinner3d"><div class="cpcb3d-ring"></div><div>Loading…</div></div>
   <div class="cpcb3d-spinner cpcb3d-spinner2d"><div class="cpcb3d-ring"></div><div>Loading…</div></div>
-  <div class="cpcb3d-hint">Drag to orbit · Right-drag to pan · Wheel to zoom</div>
-    <div class="cpcb3d-stylewin hide">
-        <div class="cpcb3d-stylehead">
-            <strong>Layer Styles</strong>
-            <button data-act="style-close" title="Close style editor">x</button>
-        </div>
-        <select class="cpcb3d-styleselect" data-act="style-layer" title="Layer target">
-            <option value="board">Board</option>
-            <option value="soldermask">Soldermask</option>
-            <option value="tracks">Tracks</option>
-            <option value="vias">Vias</option>
-            <option value="silkscreen">Silkscreen</option>
-            <option value="pads">Pads</option>
-        </select>
-        <div class="cpcb3d-stylerow"><span>H</span><input data-act="style-h" type="range" min="0" max="359" step="1" /><output data-act="style-h-val"></output></div>
-        <div class="cpcb3d-stylerow"><span>S</span><input data-act="style-s" type="range" min="0" max="100" step="1" /><output data-act="style-s-val"></output></div>
-        <div class="cpcb3d-stylerow"><span>V</span><input data-act="style-v" type="range" min="0" max="100" step="1" /><output data-act="style-v-val"></output></div>
-        <div class="cpcb3d-stylerow"><span>O</span><input data-act="style-o" type="range" min="0" max="255" step="1" /><output data-act="style-o-val"></output></div>
-        <div class="cpcb3d-stylepreview">
-            <div class="cpcb3d-stylechipwrap">
-                <div class="cpcb3d-stylechip cpcb3d-stylechip-exact" data-act="style-chip"></div>
-                <span class="cpcb3d-stylechiplabel">Paint RGB</span>
-            </div>
-            <div class="cpcb3d-stylechipwrap">
-                <div class="cpcb3d-stylechip" data-act="style-chip-opaque"></div>
-                <span class="cpcb3d-stylechiplabel">With Opacity</span>
-            </div>
-        </div>
-        <output class="cpcb3d-stylergb" data-act="style-rgb"></output>
-        <output class="cpcb3d-stylepaint" data-act="style-paint"></output>
-    </div>`;
+  <div class="cpcb3d-hint">Drag to orbit · Right-drag to pan · Wheel to zoom</div>`;
     const q = (/** @type {string} */ sel) => /** @type {any} */ (host.querySelector(sel));
     return {
         host,
@@ -215,22 +152,6 @@ export function build3DHost(doc) {
         btnFit: q('[data-act="fit"]'),
         btnPop: q('[data-act="pop"]'),
         btnClose: q('[data-act="close"]'),
-        styleBtn: q('[data-act="style"]'),
-        styleWin: q('.cpcb3d-stylewin'),
-        styleClose: q('[data-act="style-close"]'),
-        styleLayer: q('[data-act="style-layer"]'),
-        styleH: q('[data-act="style-h"]'),
-        styleS: q('[data-act="style-s"]'),
-        styleV: q('[data-act="style-v"]'),
-        styleO: q('[data-act="style-o"]'),
-        styleHVal: q('[data-act="style-h-val"]'),
-        styleSVal: q('[data-act="style-s-val"]'),
-        styleVVal: q('[data-act="style-v-val"]'),
-        styleOVal: q('[data-act="style-o-val"]'),
-        styleChip: q('[data-act="style-chip"]'),
-        styleChipOpaque: q('[data-act="style-chip-opaque"]'),
-        styleRgb: q('[data-act="style-rgb"]'),
-        stylePaint: q('[data-act="style-paint"]'),
         hint: q('.cpcb3d-hint'),
     };
 }

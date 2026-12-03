@@ -4,12 +4,10 @@ import { lockPositionOutsideOutline } from './selection-anchors.js';
 import { beginRotationHandleDrag, endRotationHandleDrag, rotationHandleAnchor, pointerRotation } from './rotation-handle.js';
 import { previewPlacementPose, restorePlacementPosePreview, finishPlacementPreview, MovePlacementCommand, RotatePlacementCommand, placementTransform, isPlacementMirrored } from './track-commands.js';
 import { worldToPlacementLocal } from './ref-text-geometry.js';
-import { dismissTrackContextMenu } from './track-select.js';
 import { setHoverHighlight } from './copper-halos.js';
 import { areClearancesVisible, getPadHaloGroup } from './clearance-overlay.js';
 import { getPcbInteraction, setPcbInteraction } from './pcb-interactions.js';
 import { isEditorActive } from './pcb-editor-api.js';
-import { showContextMenu } from '../../shared/ui/context-menu.js';
 import { hasAny3DModel, openComponent3DFromData, buildComponent3DTitle } from '../../components/model3d-source.js';
 import { hideNetTooltip } from './net-tooltip.js';
 import { updateTrackViewportCulling } from './track-render.js';
@@ -495,25 +493,6 @@ export function removeComponentHighlights(placement, className) {
 /** @param {PcbEditor} app */
 export function getHoveredComponent(app) {
     return hoveredComponents.get(app) || null;
-}
-
-/**
- * Show a small "Show 3D" context menu for a placed footprint that carries a
- * 3D OBJ model, at the given screen position. Takes the component id (not a
- * placement object) so the action resolves the *live* placement at click
- * time — mirroring the Properties button — and never acts on a placement
- * that was orphaned by an autosave/schematic re-sync between right-click
- * and selecting the menu item.
- * @param {PcbEditor} app
- * @param {string} compId
- * @param {number} clientX
- * @param {number} clientY
- */
-export function showComponent3DMenu(app, compId, clientX, clientY) {
-    if (!hasAny3DModel(app.placements.get(compId))) return;
-    dismissTrackContextMenu();
-    showContextMenu('pcbTrackContextMenu',
-        [{ text: '🧊 Show 3D', onClick: () => openComponent3DPopout(app, compId) }], clientX, clientY);
 }
 
 /**

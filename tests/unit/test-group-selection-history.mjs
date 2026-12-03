@@ -9,9 +9,7 @@ import { getGroupDrag } from '../../src/pcb/modules/box-select.js';
 import { setPcbInteraction } from '../../src/pcb/modules/pcb-interactions.js';
 import { getFillDraw } from '../../src/pcb/modules/copper-fill-draw.js';
 import { getShapeDraw } from '../../src/pcb/modules/board-shape-draw.js';
-import { getTrackDraw, setTrackToolLayer } from '../../src/pcb/modules/track-draw.js';
-import { setTextToolDefaults } from '../../src/pcb/modules/text-properties.js';
-import { setFillToolDefaults } from '../../src/pcb/modules/copper-fill-draw.js';
+import { getTrackDraw } from '../../src/pcb/modules/track-draw.js';
 import { isEditorActive, setEditorActive } from '../../src/pcb/modules/pcb-editor-api.js';
 import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
 
@@ -112,15 +110,15 @@ app.showMultiSelectionProperties = selected => {
 };
 for (const invoke of [key => handleKeyDown.call(app, { key }), key => runPcbNudgeAction(app, key)]) {
 for (const [key, dx, dy] of [
-    ['ArrowUp', 0, -0.0625], ['ArrowDown', 0, 0.0625],
-    ['ArrowLeft', -0.0625, 0], ['ArrowRight', 0.0625, 0],
+    ['ArrowUp', 0, -0.063], ['ArrowDown', 0, 0.063],
+    ['ArrowLeft', -0.063, 0], ['ArrowRight', 0.063, 0],
 ]) {
     const before = texts.map(text => [text.x, text.y]);
-    const after = before.map(([x, y]) => [x + dx, y + dy]);
+    const after = before.map(([x, y]) => [Number((x + dx).toFixed(3)), Number((y + dy).toFixed(3))]);
     propertyRefreshes = 0;
     assert.equal(invoke(key), true);
     assert.equal(propertyRefreshes, 1, 'Refresh Properties once after the movement command');
-    assert.deepEqual(texts.map(text => [text.x, text.y]), after, `${key}: one quarter-grid step`);
+    assert.deepEqual(texts.map(text => [text.x, text.y]), after, `${key}: rounded quarter-grid step`);
     assert.deepEqual(coordinates(), after, `${key}: selection handles follow`);
     app.history.undo();
     assert.deepEqual(texts.map(text => [text.x, text.y]), before, `${key}: one undo restores the group`);
@@ -308,24 +306,74 @@ for (const tool of ['line', 'rect', 'polygon', 'circle', 'arc', 'track', 'fill']
 }
 console.log('PASS: drawing cancellation takes two Escapes with or without an existing selection');
 
-const setStatus = PCBApp.prototype.setPcbStatus;
-app.status = { modeStatus: { textContent: '' } };
-app.activeLayer = 'hole';
-for (const [tool, setup, expected] of [
-    ['text', app => setTextToolDefaults(app, { size: 1.0, rotation: 0, layer: 'top-silk', strokeWidth: 0.15, border: false }), 'Text | Top Silk'],
-    ['text', app => setTextToolDefaults(app, { size: 1.0, rotation: 0, layer: 'bottom-silk', strokeWidth: 0.15, border: false }), 'Text | Bottom Silk'],
-    ['fill', app => { setFillToolDefaults(app, { layer: 'bottom-copper' }); }, 'Fill | Bottom Copper'],
-    ['fill', app => setPcbInteraction(app, '_fillDraw', { layer: 'top-copper' }), 'Fill | Top Copper'],
-    ['track', app => setTrackToolLayer(app, 'top-copper'), 'Track | Top Copper'],
-    ['track', app => setPcbInteraction(app, '_trackDraw', { currentLayer: 'bottom-copper' }), 'Track | Bottom Copper'],
-    ['circle', () => {}, 'Circle | Hole'],
-    ['select', () => {}, 'Select | Hole'],
-]) {
-    Object.assign(app, { currentTool: tool });
-    setPcbInteraction(app, '_fillDraw', null);
-    setPcbInteraction(app, '_trackDraw', null);
-    setup(app);
-    setStatus.call(app);
-    assert.equal(app.status.modeStatus.textContent, expected);
+const originalSetTimeout = globalThis.setTimeout;
+const originalClearTimeout = globalThis.clearTimeout;
+const statusTimers = new Map();
+let statusTime = 0, statusTimerId = 0;
+const advanceStatusTime = milliseconds => {
+    statusTime += milliseconds;
+    for (const [id, timer] of statusTimers) {
+        if (timer.at > statusTime) continue;
+        statusTimers.delete(id);
+        timer.callback();
+    }
+};
+globalThis.setTimeout = (callback, delay) => {
+    statusTimers.set(++statusTimerId, { callback, at: statusTime + delay });
+    return statusTimerId;
+};
+globalThis.clearTimeout = id => statusTimers.delete(id);
+try {
+    app.status = { messageStatus: { textContent: '' } };
+    const message = () => app.status.messageStatus.textContent;
+    const setStatus = text => PCBApp.prototype.setStatus.call(app, text);
+    setStatus('BOM exported.');
+    advanceStatusTime(14999);
+    assert.equal(message(), 'BOM exported.', 'Completion feedback lasts the full 15 seconds');
+    advanceStatusTime(1);
+    assert.equal(message(), '', 'Idle completion feedback disappears at 15 seconds');
+
+    setStatus('BOM exported.');
+    advanceStatusTime(10000);
+    setStatus('BOM exported.');
+    advanceStatusTime(5000);
+    assert.equal(message(), 'BOM exported.', 'Re-exporting restarts the lifetime even for identical text');
+    advanceStatusTime(10000);
+    assert.equal(message(), '');
+
+    setStatus('BOM exported.');
+    advanceStatusTime(10000);
+    app.currentTool = 'track';
+    PCBApp.prototype.setPcbStatus.call(app);
+    assert.match(message(), /SPACE to insert a via/, 'A new tip replaces completion feedback in the same area');
+    advanceStatusTime(15000);
+    assert.match(message(), /SPACE to insert a via/, 'An older message timer cannot erase a contextual tip');
+
+    setStatus('Routing cancelled.');
+    PCBApp.prototype.setPcbStatus.call(app);
+    assert.equal(message(), 'Routing cancelled.', 'Refreshing an unchanged tip does not overwrite newer feedback');
+    app.currentTool = 'via';
+    PCBApp.prototype.setPcbStatus.call(app);
+    assert.equal(message(), 'Routing cancelled.', 'Removing an old tip does not clear a newer message');
+    advanceStatusTime(10000);
+    setStatus('P&P exported.');
+    advanceStatusTime(5000);
+    assert.equal(message(), 'P&P exported.', 'New messages cancel the previous expiry');
+    advanceStatusTime(10000);
+    assert.equal(message(), '');
+
+    app.currentTool = 'track';
+    PCBApp.prototype.setPcbStatus.call(app);
+    app.currentTool = 'via';
+    PCBApp.prototype.setPcbStatus.call(app);
+    assert.equal(message(), '', 'Contextual tips clear when no longer applicable');
+    setStatus('BOM exported.');
+    app.status.messageStatus.textContent = 'Routing progress';
+    advanceStatusTime(15000);
+    assert.equal(message(), 'Routing progress', 'Expiry cannot clear progress written into the shared area');
+    assert.equal(statusTimers.size, 0);
+} finally {
+    globalThis.setTimeout = originalSetTimeout;
+    globalThis.clearTimeout = originalClearTimeout;
 }
-console.log('PASS: status displays tool-specific and in-progress drawing layers after Hole');
+console.log('PASS: shared status tips and messages replace each other, with renewable 15-second message expiry');

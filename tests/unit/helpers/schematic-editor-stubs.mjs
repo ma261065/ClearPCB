@@ -9,7 +9,7 @@
 import { SCHEMATIC_EDITOR_SERVICES } from '../../../src/schematic/modules/schematic-editor-api.js';
 
 /** Editor methods modules call that are not in the service list. */
-const MODULE_CALLED_METHODS = ['isSectionEditing', 'openRecentFile', 'showSaveToast', 'clearComponentCaches'];
+const MODULE_CALLED_METHODS = ['isSectionEditing', 'openRecentFile', 'showSaveToast'];
 
 const quiet = () => undefined;
 

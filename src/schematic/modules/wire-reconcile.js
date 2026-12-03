@@ -12,6 +12,8 @@ import { findNearbyPin } from './wire-snap.js';
 import { applyMergeLabelRules, applySplitLabelRules, applySplitNetRules, captureShapeSnapshot, getWireLabelPosition, getWireLabelVisibility, mergeNetNames, normalizeSnapshot, rehomeAttachedWireLabelsAfterSplit, snapshotChanged, transferAttachedLabelsOnMerge } from './wire-labels.js';
 import { isWireItem as isWire, isNetItem as isNet, isNoConnectItem as isNoConnect } from '../../core/schematic-items.js';
 import { applySchematicItemState } from '../../core/schematic-state.js';
+import { collectCoincidentComponentPins, SCHEMATIC_CONNECTION_TOLERANCE } from '../../core/component-pin-connectivity.js';
+import { directPinRefs } from '../../core/direct-pin-nets.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {import('../../core/SchematicDocument.js').SchematicItem} SchematicItem */
 /** @typedef {import('../../shapes/wire.js').Wire} Wire */
@@ -66,6 +68,8 @@ export function refreshWireConnections(app, wire) {
     if (!wire || wire.edges.size === 0) return;
     const tolerance = 0.1;
     const oldNet = wire.net;
+    const hadNetLabel = [...wire.pinConnections.values()].some(conn =>
+        app.shapes.some(shape => isNet(shape) && shape.id === conn.componentId && shape.net === oldNet));
     wire.pinConnections.clear();
     let hasNetLabel = false;
     for (const [nodeId, pos] of wire.nodes) {
@@ -91,13 +95,34 @@ export function refreshWireConnections(app, wire) {
             }
         }
     }
-    // If wire had a non-default net name but no Net label is connected anymore,
-    // revert to a fresh generic name — unless another Net with the same name
-    // is still connected via a shared wire network.
-    if (!hasNetLabel && oldNet && !oldNet.startsWith('Net')) {
+    // Only release a name when this wire was actually bonded to its label.
+    // Imported and explicitly named wires may never have had a Net label.
+    if (hadNetLabel && !hasNetLabel && oldNet && !oldNet.startsWith('Net')) {
         if (!_isNetNameStillConnected(app, wire, oldNet)) {
             freeNetName(wire.net);
             wire.net = nextNetName();
+            app.updatePropertiesPanel(app.selection?.getSelection?.() || []);
+        }
+    }
+    if (app.document?.directPinNets.length) {
+        const names = new Set();
+        for (const group of collectCoincidentComponentPins(app.components)) {
+            if (![...wire.nodes.values()].some(point =>
+                Math.hypot(point.x - group.point.x, point.y - group.point.y) < SCHEMATIC_CONNECTION_TOLERANCE)) continue;
+            const refs = directPinRefs(group);
+            for (const entry of app.document.directPinNets) {
+                if (entry.pins.every(pin => refs.some(ref =>
+                    pin.componentId === ref.componentId && pin.pinNumber === ref.pinNumber))) names.add(entry.net);
+            }
+        }
+        const [name] = names;
+        const conflictingLabel = app.shapes.some(shape => isNet(shape) && shape.net !== name
+            && ([...wire.pinConnections.values()].some(conn => conn.componentId === shape.id)
+                || [...wire.nodes.values()].some(point =>
+                    Math.hypot(point.x - shape.x, point.y - shape.y) < SCHEMATIC_CONNECTION_TOLERANCE)));
+        if (names.size === 1 && typeof name === 'string' && !conflictingLabel && wire.net !== name) {
+            wire.net = name;
+            bumpNetNameCounter(name);
             app.updatePropertiesPanel(app.selection?.getSelection?.() || []);
         }
     }

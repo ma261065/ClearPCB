@@ -83,6 +83,6 @@ for (const [summary, violations, expectedExit] of [
         assert.ok(output.includes('OK    vias == 214 (got 214)'));
     }
 }
-assert.match(read('src/pcb/modules/dsn.js'), /Imported \$\{tracks.length\} track segments/);
+assert.match(read('src/pcb/modules/fabrication-actions.js'), /Imported \$\{result.tracks.length\} track\(s\)/);
 assert.match(read('tools/compare-routers.mjs'), /tracks=\$\{result.tracks.length\}/);
 console.log('PASS track UI terminology, SES status, routing summaries and unchanged regression gate thresholds');

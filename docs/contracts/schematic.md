@@ -164,15 +164,16 @@ extreme zoom. The side strokes span the crossed wire's complete rendered width;
 their junction-local length is not capped below that required coverage.
 Two physical component pins at the same schematic point are one derived
 electrical contact. The model-only netlist query groups them without authoring
-a wire or attachment record, and the view draws one green, non-interactive
-junction dot at that point. Moving either component away removes both the
-derived connection and the dot.
+a wire, and the view draws one green junction dot at that point. Selecting the
+dot opens the Wire Net property, allowing the contact to be named. The name
+is removed when the pins separate and restored if that edit is undone.
 All green connection indicators are owned by one non-interactive
 `schematic-connection-dots` overlay. Its renderer collects wire graph junctions,
 wire-to-pin bonds, coincident physical pins, direct NetLabel contacts and No
 Connect contacts, then deduplicates coincident sources into one circle. Wire SVG
 elements never own connection-dot children; source classes remain on the shared
-circle for diagnostics and compatibility.
+circle for diagnostics and compatibility. Dots belonging to a wire follow its
+hover and selection colors, with selection taking precedence when sources overlap.
 A NetLabel directly contacting a physical component pin uses that same derived
 green junction dot. The label-to-pin netlist rule and the dot share the same
 connection tolerance; moving, hiding, deleting or undoing the label removes the
@@ -262,7 +263,7 @@ Transient schematic state is owned where it is used rather than on `SchematicApp
   highlights. Cursor snapping lives in `wire-snap.js`; drag snap guides live in
   `wire-drag-snap.js`; merge, split and connection reconciliation lives in
   `wire-reconcile.js`; wire label and net-name rules live in `wire-labels.js`.
-- `components.js` owns component tooltip and placement preview state.
+- `components.js` owns component placement preview state.
 - `ribbon.js`, `mouse.js`, `tool-ghost.js`, `label-attachment.js` and
   `schematic-view.js` own ribbon handlers, right-click pan tracking, tool
   ghosts, label guides and refined segment-selection overlays respectively.
@@ -275,7 +276,10 @@ live (sticky wires, attached labels, junction dots, label guides, text
 measurement), so schematic previews and drags edit the authored entities and
 restore them on cancel: anchor and segment drags from their before-states, a move
 drag from a snapshot of the moved selection, its field and label texts and every
-wire taken at its first movement. The cost is that each gesture must restore
+wire taken before movement. Sticky bridge nodes are inserted only on the first
+actual movement, so selecting a connected component does not disturb wires or
+attached labels; a drag returned to its starting position restores the snapshot.
+The cost is that each gesture must restore
 everything it touched; `tests/browser/schematic-cancel-isolation.mjs` cancels every
 gesture by Escape, tool switch and Undo and checks the model and history are
 unchanged, the counterpart of the PCB preview-isolation tests. Snapshots cannot
@@ -323,6 +327,12 @@ the result, so side effects recorded that way (wires stretched or merged by a mo
 are outside the gate, like copper following a PCB part.
 
 ## Startup and Component Picker
+
+The PWA file handler opens `index.html?launch=file`, marking a file-open launch
+before editor construction. These launches skip autosave recovery and keep the
+welcome splash hidden while the launch file is read and loaded. Failed opens
+show an error dialog and restore the splash if the project is still blank.
+Normal startup and closing without saving retain the welcome screen.
 
 Schematic startup immediately starts KiCad index loading in the background,
 without awaiting the download, to minimize the wait on first picker use.

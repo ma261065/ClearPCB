@@ -38,7 +38,7 @@
  *
  * Used by the pathfinder router (NOT by the classic router, which uses
  * `buildMstEdges` for a planar MST topology). MST was tried in the
- * pathfinder and held the test-board.json clean count at 68/76 â€” the
+ * pathfinder and held the autorouter regression fixture clean count at 68/76 â€” the
  * same number as the legacy chain â€” but produced no measurable gain
  * either way; the chain is kept because changing pathfinder topology
  * affects the negotiated-congestion convergence in ways outside the
@@ -54,11 +54,11 @@ function nncReorderPads(conn) {
 
     // Single-start NN chain: pick the pad farthest from the centroid as
     // the start, then grow greedily by nearest neighbour. This is the
-    // legacy heuristic that holds the test-board.json baseline at 68/76.
+    // legacy heuristic that holds the autorouter regression fixture baseline at 68/76.
     //
     // (Multi-start variants â€” try every pad as a start, pick the shortest
     // total â€” were tried per PetroviÄ‡ et al. EPFL/AMD 2025 and produced
-    // 67/76 on test-board.json. Shorter chains fed the negotiated-
+    // 67/76 on autorouter regression fixture. Shorter chains fed the negotiated-
     // congestion loop into a slightly worse local optimum, so the
     // single-start chain is retained.)
     let cx = 0, cy = 0;
@@ -1673,7 +1673,7 @@ export async function routeAllPathfinder(input, options = {}) {
 
     // â”€â”€ NNC reorder for multi-pin nets. Pathfinder uses nearest-neighbour-
     //    chain topology (the classic router uses MST instead â€” see the
-    //    `connMap` block above). Tried MST here and the test-board.json
+    //    `connMap` block above). Tried MST here and the autorouter regression fixture
     //    clean count was unchanged at 68/76, but changing pathfinder
     //    topology has knock-on effects on negotiated-congestion
     //    convergence; out of scope for the visual-crossing fix. The chain
@@ -1790,7 +1790,7 @@ export async function routeAllPathfinder(input, options = {}) {
     // Always-include early iterations (weak negotiation pressure â†’ routes are
     // near-optimal and geographically spread out â†’ conflicts spread across
     // many small zones â†’ extract drops fewer connections). Empirically the
-    // best yield on test-board.json comes from iter=4 (within the first 5);
+    // best yield on autorouter regression fixture comes from iter=4 (within the first 5);
     // 8 gives margin for other boards without adding many slow trials.
     const EARLY_ITER_KEEP = 8;
     /** @type {Array<{iter:number, overused:number, routes: RouteMap}>} */
@@ -1799,7 +1799,7 @@ export async function routeAllPathfinder(input, options = {}) {
     // â”€â”€ Live animation state â”€â”€
     // Hash of the last path we emitted to the UI for each connection. Used to
     // skip re-emitting netRouted when the path is identical iter-over-iter
-    // (avoids ~1900 redundant DOM updates on test-board.json), while still
+    // (avoids ~1900 redundant DOM updates on autorouter regression fixture), while still
     // showing the "machine thinking" effect when negotiated congestion makes
     // a route shift, rip up, or newly succeed.
     /** @type {Map<string, string>} connKey -> path hash (empty string = currently unrouted) */

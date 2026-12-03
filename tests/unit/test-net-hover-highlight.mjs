@@ -5,9 +5,10 @@ import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
 
 installFakeDom();
 
-const { setHoverHighlight } = await import('../../src/pcb/modules/copper-halos.js');
+const { setHoverHighlight, drawTrackHalo, drawSegmentHalo, removeHalosByClass } = await import('../../src/pcb/modules/copper-halos.js');
 const { getBoardShapeElement, shapeHoverColor, shapeSelectionColor } = await import('../../src/pcb/modules/board-shape-render.js');
 const { setPcbSelection } = await import('../../src/pcb/modules/selection-registry.js');
+const { Track } = await import('../../src/shapes/track.js');
 const groups = new Map([
     ['vias', fakeElement('g')],
     ['selection-overlay', fakeElement('g')],
@@ -83,4 +84,97 @@ assert.equal(groups.get('vias').querySelectorAll('.pcb-track-hover').length, 1,
 assert.equal(getNetHoveredShapeIds(app).has(copperShape.id), true,
     'hovering a copper shape highlights same-net copper shapes');
 
-console.log('PASS: net hover remains active while an object is selected');
+{
+    const layers = new Map([
+        ['top-copper', fakeElement('g')],
+        ['bottom-copper', fakeElement('g')],
+        ['selection-overlay', fakeElement('g')],
+    ]);
+    const track = new Track({
+        points: [{ x: 17.272, y: -7.62 }, { x: 14.365, y: -11.929 }],
+        net: '+5V',
+        padConnections: { n1: { componentId: 'VR1', pinNumber: '3' } },
+    });
+    const rotated = { ...pcbEditorStubs(), tracks: [track], vias: [], pads: [], boardShapes: [], netlist: [],
+        placements: new Map([['VR1', {
+            rotation: 90,
+            padOffsets: [{ padId: '3', number: '3', layer: 'top', width: 2.5, height: 1.1, shape: 'rect' }],
+            pads: new Map([['3', { x: 14.365, y: -11.929 }]]),
+        }]]),
+        existingLayerGroups: () => layers,
+        getLayerGroup: id => layers.get(id) || null,
+    };
+    setHoverHighlight(rotated, { type: 'track', track });
+    let highlights = layers.get('top-copper').querySelectorAll('rect.pcb-track-hover');
+    assert.equal(highlights.length, 1, 'A bonded pad receives one net-hover highlight');
+    assert.equal(highlights[0].getAttribute('transform'), 'rotate(90 14.365 -11.929)',
+        'The hover highlight follows the component rotation');
+
+    setHoverHighlight(rotated, null);
+    drawTrackHalo(rotated, track);
+    highlights = layers.get('top-copper').querySelectorAll('rect.pcb-track-selection');
+    assert.equal(highlights.length, 1);
+    assert.equal(highlights[0].getAttribute('transform'), 'rotate(90 14.365 -11.929)',
+        'Track selection highlights use the same rotated pad geometry');
+    removeHalosByClass(rotated, 'pcb-track-selection');
+    drawSegmentHalo(rotated, track, 'e0');
+    highlights = layers.get('top-copper').querySelectorAll('rect.pcb-track-selection');
+    assert.equal(highlights[0].getAttribute('transform'), 'rotate(90 14.365 -11.929)',
+        'Segment selection highlights use the same rotated pad geometry');
+
+    removeHalosByClass(rotated, 'pcb-track-selection');
+    track.padConnections.get('n1').pinNumber = '3#2';
+    const placement = rotated.placements.get('VR1');
+    placement.padOffsets.push({ padId: '3#2', number: '3', layer: 'bottom', width: 3, height: 1, shape: 'rect' });
+    placement.pads.set('3#2', { x: 8, y: 9 });
+    drawTrackHalo(rotated, track);
+    highlights = layers.get('bottom-copper').querySelectorAll('rect.pcb-track-selection');
+    assert.equal(highlights.length, 1, 'A duplicate physical pad is highlighted on its copper layer');
+    assert.equal(highlights[0].getAttribute('transform'), 'rotate(90 8 9)');
+    assert.equal(highlights[0].getAttribute('width'), '3');
+}
+
+for (const [layer, rotation] of [['top', 0], ['bottom', 90]]) {
+    const layers = new Map([
+        ['top-copper', fakeElement('g')], ['bottom-copper', fakeElement('g')],
+        ['vias', fakeElement('g')], ['selection-overlay', fakeElement('g')],
+    ]);
+    const offsets = Array.from({ length: 9 }, (_, i) => ({
+        padId: i ? `41#${i + 1}` : 41, number: 41, layer,
+        width: 0.8, height: 0.8, shape: 'rect',
+    }));
+    const positions = new Map(offsets.map((offset, i) => [offset.padId, { x: i % 3, y: Math.floor(i / 3) }]));
+    const track = new Track({ net: 'GND', points: [{ x: 10, y: 0 }, { x: 11, y: 0 }],
+        padConnections: { n0: { componentId: 'ESP32', pinNumber: '41#5' } } });
+    const via = { id: 'gnd-via', x: 12, y: 0, diameter: 1, net: 'GND' };
+    const freePad = { id: 'gnd-pad', x: 13, y: 0, shape: 'round', size: 1, net: 'GND' };
+    const shape = { ...copperShape, id: 'gnd-shape', net: 'GND' };
+    const thermal = { ...pcbEditorStubs(), tracks: [track], vias: [via], pads: [freePad], boardShapes: [shape],
+        texts: new Map(), viewport: { scale: 10 },
+        netlist: [{ net: 'GND', pins: [{ componentId: 'ESP32', pinNumber: '41' }] },
+            { net: 'OTHER', pins: [{ componentId: 'ESP32', pinNumber: '42' }, { componentId: 'OTHER', pinNumber: '41' }] }],
+        placements: new Map([
+            ['ESP32', { rotation,
+                padOffsets: [...offsets, { padId: '42', number: 42, layer, width: 1, height: 1 }],
+                pads: new Map([...positions, ['42', { x: 20, y: 0 }]]) }],
+            ['OTHER', { rotation: 0, padOffsets: [{ padId: '41', number: 41, layer, width: 1, height: 1 }],
+                pads: new Map([['41', { x: 21, y: 0 }]]) }],
+        ]),
+        existingLayerGroups: () => layers, getLayerGroup: id => layers.get(id) || null,
+    };
+    for (const seed of [
+        { type: 'track', track }, { type: 'via', via }, { type: 'pad', componentId: 'ESP32', pinNumber: 41 },
+        { type: 'standalone-pad', pad: freePad }, { type: 'shape', shape },
+    ]) {
+        setHoverHighlight(thermal, seed);
+        const highlights = layers.get(`${layer}-copper`).querySelectorAll('rect.pcb-track-hover');
+        assert.equal(highlights.length, 9, `${layer} ${seed.type}: all nine thermal pads highlight exactly once`);
+        assert.deepEqual(highlights.map(el => [Number(el.getAttribute('x')) + 0.4, Number(el.getAttribute('y')) + 0.4]),
+            [...positions.values()].map(point => [point.x, point.y]), 'Highlights cover the complete grid, not another net or component');
+        if (rotation) assert.ok(highlights.every(el => el.getAttribute('transform')?.startsWith('rotate(90 ')));
+        setHoverHighlight(thermal, null);
+        for (const group of layers.values()) assert.equal(group.querySelectorAll('.pcb-track-hover').length, 0);
+    }
+}
+
+console.log('PASS: net hover remains active while selected and covers every physical pad of repeated pins');

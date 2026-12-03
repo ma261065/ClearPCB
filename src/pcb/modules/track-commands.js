@@ -14,11 +14,11 @@ import {
 } from './track-render.js';
 import { reconcileRatsnest } from './ratsnest.js';
 import { clearTrackSelection } from './track-select.js';
-import { refreshTrackSelectionHalo } from './copper-halos.js';
-import { getPcbSelection, syncPcbSelection, togglePcbSelection } from './selection-registry.js';
+import { refreshTrackSelectionHalo, setHoverHighlight } from './copper-halos.js';
+import { getPcbSelection, invalidatePcbSelectionEntries, syncPcbSelection, togglePcbSelection } from './selection-registry.js';
 import { showPcbSelectionProperties } from './selection-interaction.js';
 import { batchDerivedUpdates, deferDerivedUpdate } from '../../core/DerivedUpdates.js';
-import { isPlacementMirrored } from '../../shared/pcb/board-geometry.js';
+import { isPlacementMirrored, placementPadPosition, placementPose } from '../../shared/pcb/board-geometry.js';
 import { scheduleDrc, setDrcRatlines, storedDrcRatlines } from './drc-state.js';
 import { drawBoardOutline, syncBoardOutlineInputs } from './board-outline-resize.js';
 export { isPlacementMirrored } from '../../shared/pcb/board-geometry.js';
@@ -56,6 +56,7 @@ import {
 } from '../../core/pcb-via-commands.js';
 import { cancelTrackDragOf, draggedTrack } from './track-drag.js';
 import { draggedVia } from './terminal-drag.js';
+import { getPositionTracks } from './terminal-property-position.js';
 import { getPropertyEditor } from './property-editors.js';
 import { areDragOverlaysDeferred, refreshBoardView } from './refresh-state.js';
 import { getPadHaloGroup } from './clearance-overlay.js';
@@ -69,7 +70,7 @@ import { getPadHaloGroup } from './clearance-overlay.js';
  * @typedef {{edgeId?: string|null, nodeId?: string|null}} TrackPropertyScope
  * @typedef {{original: Track, track: Track, before: TrackState, scope: TrackPropertyScope, tracks: Track[]}} TrackPropertyPreview
  * @typedef {import('../../core/pcb-via-commands.js').ViaChange} ViaChange
- * @typedef {{before: Map<Via, ViaState>, copies: Map<Via, Via>, originals: Map<Via, Via>, vias: Via[]}} ViaPropertyPreview
+ * @typedef {{before: Map<Via, ViaState>, copies: Map<Via, Via>, originals: Map<Via, Via>, vias: Via[], tracks?: Track[]}} ViaPropertyPreview
  * @typedef {{tracks: Track[], copies: Track[], originals: Map<Track, Track>, copiesByOriginal: Map<Track, Track>, rendered: Set<Track>, before: Map<string, {x: number, y: number, rotation: number}>, changed: Set<string>}} PlacementPreview
  * @typedef {Partial<import('../../core/PcbPlacementState.js').PlacementOverride> & Record<string, unknown>} PlacementPatch
  * @typedef {{pose: import('../../core/PcbPlacementState.js').PlacementOverride, pads: Map<string|number, import('../../core/pcb-placement-geometry.js').BoardPad>, tracks: Set<Track>}} PlacementPoseResult
@@ -102,6 +103,9 @@ export function canonicalTrack(app, track) {
     if (trackDrag && trackDrag.preview === track) return /** @type {Track} */ (/** @type {unknown} */ (trackDrag.original || track));
     const preview = trackPropertyPreviews.get(app);
     if (preview?.track === track) return preview.original;
+    for (const [original, copy] of getPositionTracks(app)?.copies || []) {
+        if (copy === track) return original;
+    }
     return /** @type {Track} */ (/** @type {unknown} */ (draggedVia(app)?.tracks?.originals.get(track)
         || placementPreviews.get(app)?.originals.get(track) || track));
 }
@@ -119,8 +123,16 @@ export function displayedTrack(app, track) {
     if (trackDrag && trackDrag.original === track) return /** @type {Track} */ (/** @type {unknown} */ (trackDrag.preview));
     const terminal = /** @type {Track|undefined} */ (draggedVia(app)?.tracks?.copies.get(track));
     if (terminal) return terminal;
+    const position = getPositionTracks(app)?.copies.get(track);
+    if (position) return position;
     const preview = trackPropertyPreviews.get(app);
     return preview?.original === track ? /** @type {Track} */ (/** @type {unknown} */ (preview.track)) : track;
+}
+
+/** @param {PcbEditor} app @param {Track} track */
+export function syncTrackPropertyPanel(app, track) {
+    const binding = getPropertyEditor(app, 'track');
+    if (binding?.track === track) binding.refresh?.();
 }
 
 /**
@@ -224,6 +236,7 @@ export function beginViaPropertyPreview(app, vias) {
     if (vias.some(via => !available.has(via))) throw new Error('Cannot edit a missing via.');
     const before = new Map(vias.map(via => [via, via.captureState()]));
     const copies = new Map(vias.map(via => [via, Object.assign(new Via({ id: via.id }), before.get(via))]));
+    /** @type {ViaPropertyPreview} */
     const preview = {
         before, copies, originals: new Map([...copies].map(([via, copy]) => [copy, via])),
         vias: app.pcbDocument.vias.map(via => copies.get(via) || via),
@@ -251,7 +264,7 @@ export function finishViaPropertyPreview(app, commit) {
         const after = {};
         const snapshot = preview.before.get(via);
         if (!snapshot) continue;
-        for (const key of /** @type {const} */ (['diameter', 'drill'])) {
+        for (const key of /** @type {const} */ (['diameter', 'drill', 'x', 'y'])) {
             if (snapshot[key] === copy[key]) continue;
             before[key] = snapshot[key];
             after[key] = copy[key];
@@ -418,6 +431,12 @@ function refreshEditedTrackClearance(app) {
     if (!areDragOverlaysDeferred(app)) app.refreshClearanceHalos();
 }
 
+/** @param {PcbEditor} app */
+function routedCopperChanged(app) {
+    invalidatePcbSelectionEntries(app);
+    setHoverHighlight(app, null);
+}
+
 /**
  * @param {PcbEditor} app
  * @param {Track} track
@@ -509,6 +528,25 @@ export function renderPlacementPose(app, compId) {
     const halo = getPadHaloGroup(app, compId);
     if (halo) halo.setAttribute('transform', transform);
     const mirrored = isPlacementMirrored(pl);
+    const pose = placementPose(pl);
+    /** @param {Element} el */
+    const positionShift = el => {
+        const padIndex = el.getAttribute('data-fp-pad-index');
+        const pasteIndex = el.getAttribute('data-fp-paste-index');
+        const holeIndex = el.getAttribute('data-fp-hole-index');
+        const offset = padIndex !== null ? pl.padOffsets?.[Number(padIndex)]
+            : pasteIndex !== null ? pl.pasteOffsets?.[Number(pasteIndex)] : null;
+        const hole = holeIndex !== null ? pl.silks?.[Number(holeIndex)] : null;
+        const local = offset && typeof offset.dx === 'number' && typeof offset.dy === 'number'
+            ? { x: offset.dx, y: offset.dy }
+            : hole?.type === 'circle' ? { x: hole.cx, y: hole.cy }
+                : hole?.type === 'line' ? { x: (hole.x1 + hole.x2) / 2, y: (hole.y1 + hole.y2) / 2 } : null;
+        if (!local) return null;
+        const exact = pose.xf(local.x, local.y);
+        const rounded = placementPadPosition(pose, local.x, local.y);
+        const dx = rounded.x - exact.x, dy = rounded.y - exact.y;
+        return { x: (dx * pose.cos + dy * pose.sin) * pose.mx, y: -dx * pose.sin + dy * pose.cos };
+    };
     // Counter-mirror text inside the (possibly mirrored) footprint group:
     //  • Pad numbers stay readable in every orientation → counter the full
     //    visual mirror (`mirrored` = user-flip XOR bottom-side).
@@ -517,6 +555,14 @@ export function renderPlacementPose(app, compId) {
     //    bottom. The group already applies `mirrored`; countering by the
     //    user-flip flag alone leaves a net mirror of just (side === 'bottom').
     for (const el of (pl.elements || [])) {
+        for (const selector of ['[data-fp-pad-index]', '[data-fp-paste-index]', '[data-fp-hole-index]']) {
+            for (const child of el.querySelectorAll(selector)) {
+                if (child.classList?.contains('pcb-mirror-text')) continue;
+                const shift = positionShift(child);
+                if (shift && (shift.x || shift.y)) child.setAttribute('transform', `translate(${shift.x}, ${shift.y})`);
+                else child.removeAttribute('transform');
+            }
+        }
         for (const t of el.querySelectorAll('.pcb-mirror-text')) {
             const isRef = t.hasAttribute('data-fp-ref');
             const flip = isRef ? !!pl.mirror : mirrored;
@@ -537,6 +583,8 @@ export function renderPlacementPose(app, compId) {
                 const c = parseFloat(t.getAttribute('data-mx-center') || '0') || 0;
                 const cy = parseFloat(t.getAttribute('data-mx-cy') || '0') || 0;
                 const parts = [];
+                const shift = positionShift(t);
+                if (shift && (shift.x || shift.y)) parts.push(`translate(${shift.x}, ${shift.y})`);
                 // placementTransform applies the footprint rotation before its
                 // mirror. Applying the inverse rotation after the counter-mirror
                 // keeps the number upright for every pose combination.
@@ -567,6 +615,7 @@ export class AddTrackCommand extends ModelAddTrackCommand {
 
     execute() {
         super.execute();
+        routedCopperChanged(this.app);
         renderTrack(this.track, (id) => this.app.getLayerGroup(id), _opts(this.app, this.track));
         for (const v of this.vias) {
             renderVia(v, (id) => this.app.getLayerGroup(id));
@@ -582,6 +631,7 @@ export class AddTrackCommand extends ModelAddTrackCommand {
         }
         removeTrackElements(this.track);
         super.undo();
+        routedCopperChanged(this.app);
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
     }
@@ -679,11 +729,13 @@ export class RemoveTrackCommand extends ModelRemoveTrackCommand {
         deselectRemovedTrack(this.app, this.track);
         removeTrackElements(this.track);
         super.execute();
+        routedCopperChanged(this.app);
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
     }
     undo() {
         super.undo();
+        routedCopperChanged(this.app);
         renderTrack(this.track, (id) => this.app.getLayerGroup(id), _opts(this.app, this.track));
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
@@ -725,6 +777,7 @@ export class MoveVertexCommand extends ModelMoveVertexCommand {
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
         refreshTrackSelectionHalo(this.app);
+        syncTrackPropertyPanel(this.app, this.track);
     }
 }
 
@@ -748,6 +801,7 @@ export class ModifyTrackGraphCommand extends ModelModifyTrackGraphCommand {
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
         refreshTrackSelectionHalo(this.app);
+        syncTrackPropertyPanel(this.app, this.track);
     }
 }
 
@@ -756,6 +810,7 @@ export class AddViaCommand extends ModelAddViaCommand {
     constructor(app, via) { super(app.pcbDocument, via); this.app = app; }
     execute() {
         super.execute();
+        routedCopperChanged(this.app);
         renderVia(this.via, (id) => this.app.getLayerGroup(id));
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
@@ -763,6 +818,7 @@ export class AddViaCommand extends ModelAddViaCommand {
     undo() {
         removeViaElements(this.via);
         super.undo();
+        routedCopperChanged(this.app);
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
     }
@@ -774,11 +830,13 @@ export class RemoveViaCommand extends ModelRemoveViaCommand {
     execute() {
         removeViaElements(this.via);
         super.execute();
+        routedCopperChanged(this.app);
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
     }
     undo() {
         super.undo();
+        routedCopperChanged(this.app);
         renderVia(this.via, (id) => this.app.getLayerGroup(id));
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);

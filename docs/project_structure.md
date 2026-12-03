@@ -17,7 +17,7 @@ clearpcb/
 ├── assets/
 │   ├── icons/
 │   └── vendor/                 # Vendored libraries: three, clipper, earcut, fflate, jsPDF,
-│                               # svg2pdf, imagetracer, vtracer (see docs/vendoring_npm_packages.md)
+│                               # svg2pdf, imagetracer (see docs/vendoring_npm_packages.md)
 ├── src/
 │   ├── core/                   # Project model and editor-neutral services:
 │   │                           # ProjectDocument, SchematicDocument, PcbDocument (+ PcbDesignSettings,
@@ -234,7 +234,7 @@ evaluation-order cycle fails.
   `draw-states.js` owns the pending segment-toggle and drag-click flags;
   `drag-gestures.js` owns the reusable drag scratch buffers; `drawing.js` owns one-shot draw snap data; `wire.js`
   owns wire axis-lock and junction highlight state; `components.js` owns
-  component placement-preview visibility plus the component code tooltip;
+  component placement-preview visibility;
   `mouse.js` owns right-button pan tracking; `ribbon.js` owns the tab activator,
   height retainer, Escape cleanup and save-toast handler; `tool-ghost.js` owns
   placement ghosts; `label-attachment.js` owns the label guide; and
@@ -381,8 +381,6 @@ PCB editor:
   with the board (1.8 mm tiles of three 0.1 mm lines, 0.6 mm apart). It is a fill on the
   shapes themselves, not a canvas overlay, so holes and silk stacked above cover it.
   Exports strip it (`stripRemovalHatches`).
-- `pcb/modules/debug-tooltip.js` — the footprint shape-data tooltip (Help tab), pinned
-  and unpinned by a stationary right-click.
 - `pcb/modules/layer-changes.js` — what hiding, showing, locking or unlocking a layer,
   pour or overlay does to the editor (cancels stranded gestures and edits, updates the
   render groups, prunes the selection); it registers handlers with `layers.js`, and
@@ -391,7 +389,7 @@ PCB editor:
   combined lock predicates every edit path uses, the undoable lock command, the lock
   icon's unlock menu and the Properties "Locked" row.
 - `pcb/modules/board3d.js` — the 3D viewer window (`openBoard3DViewer`): opening,
-  syncing with edits, the Appearance panel and exports. Its builders are split by
+  syncing with edits and exports. Its builders are split by
   subject: `board3d-params.js` (dimensions, colours, appearance settings),
   `board3d-board.js` (outline, holes, board slab), `board3d-parts.js` (component
   bodies and pads), `board3d-layers.js` (copper, mask, silk, text and pictures),
@@ -445,7 +443,7 @@ Derived PCB work:
   lifecycle; `drc-refresh.js` — scheduled DRC (worker); `drc-presentation.js` —
   DRC panel, markers and status.
 - `pcb/modules/autorouter-actions.js` — autorouter editor entry points, session
-  factory, route-result adoption, route-input diagnostics and test-board loading;
+  factory and route-result adoption;
   `pcb/modules/autorouter-session.js` — routing session, worker and lifecycle;
   `route-input.js` — the router input built from placements, netlist and copper.
 - `pcb/modules/copper-model.js`, `copper-connectivity.js` — physical pads, nets and
@@ -508,7 +506,7 @@ object before it runs. A new command class must declare `lockTargets()`;
   checks for both editors and for shared code (their baselines are empty, so any private
   access fails), doc references (`tools/check-doc-references.mjs`: every test,
   file, project path and relative link the docs name must exist), every `tests/unit/test-*.mjs` in its own process, and the
-  autorouter baseline on `test-board.json`.
+  autorouter baseline on `tests/fixtures/autorouter-baseline.json`.
 - `node tools/test.mjs [filter…]` — only the regression tests, optionally filtered. A test
   that passes but prints a `TypeError`, `ReferenceError`, `SyntaxError` or `RangeError`
   (a programming error a handler swallowed) counts as failed.
@@ -534,7 +532,6 @@ object before it runs. A new command class must declare `lockTargets()`;
   - `generate-esp32-pcm5102a-player.mjs` and `validate-esp32-pcm5102a-player.mjs` —
     build and check a sample project, `ESP32-PCM5102A-Audio-Player.cpcb`, in the
     repository root (not committed).
-  - `vendor-vtracer-notices.mjs` — see [vendoring](vendoring_npm_packages.md).
 - Tests call real functions; editor methods run on `tests/unit/pcb-editor-fixture.mjs` or
   via `PCBApp.prototype.method.call(fixture)`. `test-source-text-ratchet` fails any test that
   evaluates sliced source text; add a small seam when a collaborator must be observed.
@@ -557,7 +554,7 @@ object before it runs. A new command class must declare `lockTargets()`;
 - Use `console.info` (not `console.warn`) for diagnostics that must
   survive PowerShell `2>$null` redirection.
 - Node-side routing checks in `tools/` import the router modules directly:
-  - `node tools/regression.mjs` — maze-router baseline on `test-board.json` (via
+  - `node tools/regression.mjs` — maze-router baseline on `tests/fixtures/autorouter-baseline.json` (via
     `check-clearance-full.mjs`).
   - `node tools/check-clearance-pathfinder.mjs <board>.json` —
     pathfinder + post-route geometric clearance check.

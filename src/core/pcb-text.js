@@ -1,3 +1,6 @@
+import { pcbCoordinate } from '../shared/pcb/position.js';
+import { pcbAngle } from '../shared/pcb/angle.js';
+
 /** Layers on which free-standing PCB text may be placed. */
 export const TEXT_LAYERS = ['top-silk', 'bottom-silk', 'top-copper', 'bottom-copper', 'top-document', 'bottom-document'];
 
@@ -27,7 +30,28 @@ export function createPcbText(opts = {}) {
     };
 }
 
-/** Full-precision snapshot for undo and clipboard; file rounding belongs to PcbDocument. */
+/**
+ * Normalize only supplied dimensional fields; callers may use this at commit/load boundaries.
+ * @template {Partial<Pick<PcbText, 'size'|'strokeWidth'>>} T
+ * @param {T} value
+ * @returns {T}
+ */
+export function pcbTextDimensions(value) {
+    const result = { ...value };
+    for (const key of /** @type {const} */ (['size', 'strokeWidth'])) {
+        if (value[key] === undefined) continue;
+        const dimension = value[key];
+        if (typeof dimension !== 'number' || !Number.isFinite(dimension) || dimension <= 0) {
+            throw new Error(`PCB text ${key} must be a positive finite value.`);
+        }
+        const rounded = pcbCoordinate(dimension);
+        if (rounded <= 0) throw new Error(`PCB text ${key} must be a positive finite value after rounding.`);
+        result[key] = rounded;
+    }
+    return result;
+}
+
+/** Full-precision snapshot for undo, geometry and clipboard. */
 /** @param {PcbText} text @returns {Partial<PcbText> & {id: string, content: string, x: number, y: number, size: number, rotation: number, layer: string, strokeWidth: number}} */
 export function serializePcbText(text) {
     const saved = /** @type {Partial<PcbText> & {id: string, content: string, x: number, y: number, size: number, rotation: number, layer: string, strokeWidth: number}} */ ({
@@ -43,4 +67,9 @@ export function serializePcbText(text) {
     if (text.border) saved.border = true;
     if (text.locked) saved.locked = true;
     return saved;
+}
+
+/** @param {PcbText} text */
+export function serializeCanonicalPcbText(text) {
+    return { ...pcbTextDimensions(serializePcbText(text)), rotation: pcbAngle(text.rotation) };
 }

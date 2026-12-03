@@ -40,6 +40,7 @@ function fixture() {
     }, { id: 'part' }));
     const placement = { x: 10, y: 10, rotation: 0, side: 'top',
         padOffsets: project.getPcbFootprint('part').padOffsets, pads: new Map() };
+    project.pcbDocument.placementState.record('part', placement);
     updatePlacementPadPositions(placement);
     const track = new Track({ points: [{ x: 12, y: 10 }, { x: 30, y: 10 }],
         padConnections: { n0: { componentId: 'part', pinNumber: '1' } } });
@@ -133,6 +134,20 @@ try {
         f.adapter.endAnchorDrag(false);
         assert.equal((await saveFile(host)).success, true);
         assert.equal(writes, 1);
+        const alertsBeforeFailure = alerts.length;
+        host.fileManager.save = host.fileManager.saveAs = async () => { throw new Error('Disk write failed'); };
+        for (const save of [saveFile, saveFileAs]) {
+            const result = await save(host);
+            assert.equal(result.success, false);
+            assert.equal(result.error, 'Disk write failed');
+            assert.deepEqual(alerts.at(-1), {
+                message: 'Failed to save: Disk write failed', options: { title: 'Save Failed' },
+            });
+        }
+        assert.equal(alerts.length, alertsBeforeFailure + 2, 'Each unexpected write failure opens exactly one dialog');
+        host.fileManager.save = host.fileManager.saveAs = async () => { throw new DOMException('Cancelled', 'AbortError'); };
+        for (const save of [saveFile, saveFileAs]) assert.equal((await save(host)).cancelled, true);
+        assert.equal(alerts.length, alertsBeforeFailure + 2, 'Cancelling a save is silent');
         f.project.fileManager.stopAutoSave();
     }
     for (const flag of ['_drag', '_refDrag', '_textDrag', '_groupDrag', '_shapeDrag', '_vertexDrag',

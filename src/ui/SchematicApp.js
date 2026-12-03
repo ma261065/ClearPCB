@@ -8,7 +8,6 @@ import { FileManager } from '../core/FileManager.js';
 import { SchematicDocument } from '../core/SchematicDocument.js';
 import { errorMessage } from '../core/errors.js';
 import { ProjectIntegrityError, duplicateIdRepairMessage, repairDuplicateIds } from '../core/project-format.js';
-import { storageManager } from '../core/StorageManager.js';
 import { ComponentPicker } from '../components/ComponentPicker.js';
 import { createShape } from '../shapes/index.js';
 import { getComponentLibrary } from '../components/index.js';
@@ -39,7 +38,7 @@ import { adaptShortcutsInDOM } from '../schematic/modules/platform-keys.js';
 import { setupCallbacks } from '../schematic/modules/callbacks.js';
 import { getOverlapHitCount } from '../schematic/modules/callbacks.js';
 import { updateUndoRedoButtons, flashAutoSaveIndicator } from '../schematic/modules/ui-utils.js';
-import { showAlert, showConfirm, showPrompt } from '../shared/ui/modal.js';
+import { showAlert, showConfirm, showPrompt, showSaveChanges } from '../shared/ui/modal.js';
 import {
     startTextEdit,
     endTextEdit,
@@ -114,6 +113,7 @@ export default class SchematicApp {
             isUiHost: true,
             lifecycle: {
                 new: () => FileTools.newFile(this),
+                close: () => FileTools.closeFile(this),
                 open: () => FileTools.openFile(this),
                 openRecent: (name) => FileTools.openRecentFile(this, name),
                 save: () => FileTools.saveFile(this),
@@ -222,8 +222,6 @@ export default class SchematicApp {
         }));
 
         // Component code tooltip (copyable)
-        ComponentTools.initializeComponentCodeTooltip(this);
-        this.showComponentDebugTooltip = false;
         /** @type {(() => void)|null} Refreshes renderer-owned schematic ribbon state. */
         this.refreshRibbon = null;
         /** @type {string|null} The ribbon tab shown last (set by ribbon.js). */
@@ -763,75 +761,6 @@ export default class SchematicApp {
 
     }
 
-    /**
-     * Shows, updates, or hides the component debug tooltip.
-     * @param {Component|null} component - The component to display info for, or null to hide.
-     * @param {Point|null} screenPos - The screen position {x, y} for the tooltip.
-     * @param {Object} [options={}] - Options (e.g., { forceHide: true }).
-     */
-    updateComponentCodeTooltip(component, screenPos, options = {}) {
-        ComponentTools.updateComponentCodeTooltip(this, component, screenPos, options);
-    }
-
-    /**
-     * Clears cached component/search data from IndexedDB storage and legacy localStorage.
-     */
-    async _clearComponentCaches() {
-        if (!await this.confirm('Clear cached components and search results?', { title: 'Clear Cache', okText: 'Yes', cancelText: 'No' })) {
-            return;
-        }
-
-        const prefixes = [
-            'clearpcb_component_',
-            'clearpcb_lcsc_component_',
-            'clearpcb_kicad_symbol_',
-            'clearpcb_search_'
-        ];
-        const exactKeys = [
-            'kicad_full_symbol_index'
-        ];
-
-        let removed = 0;
-
-        // Remove exact critical keys explicitly (works even if expired entries
-        // are omitted from storageManager.keys()).
-        for (const key of exactKeys) {
-            storageManager.remove(key);
-        }
-
-        // Clear IndexedDB-backed cache entries first (current storage backend).
-        for (const key of storageManager.keys()) {
-            if (prefixes.some(prefix => key.startsWith(prefix)) || exactKeys.includes(key)) {
-                storageManager.remove(key);
-                removed += 1;
-            }
-        }
-
-        // Also clear legacy localStorage entries for compatibility with older builds.
-        Object.keys(localStorage).forEach((key) => {
-            if (prefixes.some(prefix => key.startsWith(prefix)) || exactKeys.includes(key)) {
-                localStorage.removeItem(key);
-                removed += 1;
-            }
-        });
-
-        this.componentPicker?.searchManager?.clearCache?.();
-
-        // Clear KiCadFetcher in-memory index so it re-fetches
-        const kf = this.componentPicker?.library?.kicadFetcher;
-        if (kf) {
-            kf.libraryIndex = null;
-            kf._indexLoadPromise = null;
-        }
-
-        console.log(`Cleared component caches (${removed} entries)`);
-        showRibbonSaveToast(this, 'Cache cleared');
-    }
-
-    async clearComponentCaches() {
-        return this._clearComponentCaches();
-    }
-
     // ==================== Modal helpers ====================
 
     /**
@@ -850,6 +779,11 @@ export default class SchematicApp {
      */
     async confirm(message, options = {}) {
         return await showConfirm(message, options);
+    }
+
+    /** @param {string} message */
+    async confirmSaveChanges(message) {
+        return showSaveChanges(message);
     }
 
     /**
@@ -1107,6 +1041,11 @@ export default class SchematicApp {
         await FileTools.newFile(this);
     }
     
+    async closeFile() {
+        if (this.project) return await this.project.close();
+        await FileTools.closeFile(this);
+    }
+
     /**
      * Saves the document; shows toast on success.
      * @returns {Promise<*>} The save result.
@@ -1155,7 +1094,7 @@ export default class SchematicApp {
      * @returns {Promise<void>}
      */
     async openFile() {
-        if (this.project) return await this.project.open();
+        if (this.project) { await this.project.open(); return; }
         await FileTools.openFile(this);
     }
 
@@ -1165,7 +1104,7 @@ export default class SchematicApp {
      * @returns {Promise<void>}
      */
     async openRecentFile(name) {
-        if (this.project) return await this.project.openRecent(name);
+        if (this.project) { await this.project.openRecent(name); return; }
         await FileTools.openRecentFile(this, name);
     }
 

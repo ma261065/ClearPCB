@@ -42,8 +42,7 @@ export function showPictureImport(app) {
                 <label data-net>Net<select name="net" class="app-modal-input"><option value="">Unassigned</option></select></label>
                 <label>Conversion<select name="conversion" class="app-modal-input">
                     <option value="pixels" selected>Pixel rectangles</option>
-                    <option value="trace">ImageTracerJS (trial)</option>
-                    <option value="vtrace">VTracer (trial)</option>
+                    <option value="trace">Image Tracer</option>
                     <option value="halftone">Halftone dots</option>
                 </select></label>
                 <label class="picture-threshold">Threshold <output name="thresholdValue">128</output>
@@ -54,12 +53,6 @@ export function showPictureImport(app) {
                 </label>
                 <label data-trace-control="trace" hidden>Despeckle <output name="despeckleValue">0</output>
                     <input name="despeckle" type="range" min="0" max="128" step="1" value="0">
-                </label>
-                <label data-trace-control="vtrace" hidden>Smoothing (px) <output name="smoothValue">1</output>
-                    <input name="smooth" type="range" min="0" max="5" step="0.1" value="1">
-                </label>
-                <label data-trace-control="vtrace" hidden>Speckle Size (px) <output name="speckleValue">0</output>
-                    <input name="speckle" type="range" min="0" max="128" step="1" value="0">
                 </label>
                 <label data-trace-control="halftone" hidden>Dot size (mm)
                     <input name="dotSize" class="app-modal-input" type="number" min="0.05" max="10" step="0.05" value="0.8" required title="Maximum dot diameter; image tones produce smaller dots">
@@ -266,10 +259,8 @@ export function showPictureImport(app) {
         field('thresholdValue').value = field('threshold').value;
         field('simplifyValue').value = field('simplify').value;
         field('despeckleValue').value = field('despeckle').value;
-        field('smoothValue').value = field('smooth').value;
-        field('speckleValue').value = field('speckle').value;
         const conversion = field('conversion').value;
-        const tracing = conversion === 'trace' || conversion === 'vtrace';
+        const tracing = conversion === 'trace';
         const halftoning = conversion === 'halftone';
         const contourMode = tracing || halftoning;
         field('threshold').disabled = halftoning;
@@ -330,13 +321,12 @@ export function showPictureImport(app) {
                 artwork = halftonePicture(pixels, { widthMm, dotSizeMm: field('dotSize').valueAsNumber, invert: field('invert').checked });
             } else if (tracing) {
                 summary.textContent = 'Tracing image...';
-                const tracer = conversion === 'vtrace'
-                    ? await import('./picture-vtrace.js') : await import('./picture-trace.js');
+                const { tracePicture } = await import('./picture-trace.js');
                 if (closed || version !== previewGeneration) return;
-                artwork = await tracer.tracePicture(/** @type {NonNullable<typeof raster>} */ (raster), conversion === 'vtrace'
-                    ? { smooth: Number(field('smooth').value), speckle: Number(field('speckle').value) }
-                    : { simplify: Number(field('simplify').value), despeckle: Number(field('despeckle').value),
-                        preserveCorners: field('preserveCorners').checked });
+                artwork = tracePicture(/** @type {NonNullable<typeof raster>} */ (raster), {
+                    simplify: Number(field('simplify').value), despeckle: Number(field('despeckle').value),
+                    preserveCorners: field('preserveCorners').checked,
+                });
                 if (closed || version !== previewGeneration) return;
             }
             if (contourMode) {

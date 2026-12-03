@@ -4,6 +4,7 @@ import { Component } from '../../src/components/Component.js';
 import { Track } from '../../src/shapes/track.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { capturePlacementOverride } from '../../src/core/PcbPlacementState.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 import { getPlacementPreviewTracks } from '../../src/pcb/modules/track-commands.js';
 import { setPcbSelection } from '../../src/pcb/modules/selection-registry.js';
 import { beginGroupDrag, updateGroupDrag, scheduleGroupDrag, endGroupDrag, cancelGroupDrag, getGroupDrag } from '../../src/pcb/modules/box-select.js';
@@ -115,8 +116,8 @@ for (const saved of [false, true]) for (const finish of ['commit', 'cancel', 'no
         assert.equal(app.history.undoStack.length, 1);
         verifyBonds();
         for (const id of ['a', 'b']) {
-            assert.equal(app.placements.get(id).x, poses.get(id).x + 7.123456789);
-            assert.equal(app.placements.get(id).y, poses.get(id).y - 8.123456789);
+            assert.deepEqual({ x: app.placements.get(id).x, y: app.placements.get(id).y },
+                pcbPosition({ x: poses.get(id).x + 7.123456789, y: poses.get(id).y - 8.123456789 }));
         }
         const committed = shared.captureState();
         for (let cycle = 0; cycle < 2; cycle++) {

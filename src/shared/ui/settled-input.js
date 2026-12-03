@@ -18,7 +18,7 @@ const pending = new Set();
  * @param {HTMLInputElement} input
  * @param {() => void} commit reads the input's current value
  * @param {number} [settleMs]
- * @returns {{flush: () => void, cancel: () => void}}
+ * @returns {{flush: () => void, cancel: () => void, schedule: () => void}}
  */
 export function bindSettledChange(input, commit, settleMs = SETTLE_MS) {
     let timer = 0;
@@ -32,16 +32,17 @@ export function bindSettledChange(input, commit, settleMs = SETTLE_MS) {
         if (input.isConnected !== false) commit();
     };
     function flush() { if (timer) run(); }
-    input.addEventListener('change', () => {
+    const schedule = () => {
         clearTimeout(timer);
         timer = setTimeout(run, settleMs);
         pending.add(flush);
-    });
+    };
+    input.addEventListener('change', schedule);
     // After blur, so a commit sees which control (if any) took focus.
     input.addEventListener('blur', () => queueMicrotask(flush));
     // Enter's keydown comes before its `change`, so commit the current value now.
     input.addEventListener('keydown', event => { if (event.key === 'Enter') run(); });
-    return { flush, cancel };
+    return { flush, cancel, schedule };
 }
 
 /** Commit every field still waiting to settle, before anything reads the model. */

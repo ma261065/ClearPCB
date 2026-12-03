@@ -41,6 +41,7 @@ import { regionFillContours } from './region-geometry.js';
 import { getBoardOutline, boardBoundary, rectangleBoardOutline } from '../../shared/pcb/board-outline.js';
 import { buildPanelLayout } from './panelization.js';
 import { closestPointOnSegment, pointInPolygon } from '../../core/geometry.js';
+import { standalonePadWidth } from '../../shapes/pad-geometry.js';
 
 /** @typedef {import('../../shapes/track.js').Track} Track */
 /** @typedef {import('../../shapes/via.js').Via} Via */
@@ -334,8 +335,7 @@ const _fmtY = (mm) => String(_fx(-mm));
 
 /** @param {Pad} pad @param {number} [expansion] @returns {GerberPadFlash} */
 function _standalonePadFlash(pad, expansion = 0) {
-    const ratio = ['stadium', 'rectangle', 'oval'].includes(pad.shape) ? pad.ratio || 2 : 1;
-    const width = Number.isFinite(pad.width) ? pad.width : pad.size * ratio;
+    const width = Number.isFinite(pad.width) ? pad.width : standalonePadWidth(pad);
     const height = Number.isFinite(pad.height) ? pad.height : pad.size;
     const shape = pad.shape === 'round' ? 'circle'
         : pad.shape === 'oval' ? 'ellipse'

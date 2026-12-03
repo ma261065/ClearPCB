@@ -37,7 +37,7 @@ assert.equal(hitTestBoardShape(app, { x: node.x, y: node.y + 3 }), null, 'hit bo
 showBoardShapeContextMenu(app, hitTestBoardShape(app, node), 0, 0, node);
 assert.equal(menus.length, 1, 'right-click on the node opens a menu');
 const labels = menus[0].children.map(item => item.textContent);
-assert.deepEqual(labels, ['Split', 'Delete node']);
+assert.deepEqual(labels, ['Split', 'Delete node', 'Delete polygon']);
 
 const visual = createBoardShapeSelectionAdapter(app, shape, 'shape:pshape_1').getBounds();
 assert.ok(visual.maxY < node.y - 0.6, 'visual bounds (box select, group bounds) are unchanged');

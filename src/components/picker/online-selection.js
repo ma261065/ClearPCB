@@ -108,10 +108,6 @@ export async function loadKiCadFootprintStatus(/** @type {ComponentPicker} */ pi
                     category: 'KiCad',
                     symbol: kicadSymbol
                 };
-            if (kicadSymbol?._kicadRaw) {
-                previewDef._kicadRaw = kicadSymbol._kicadRaw;
-            }
-
             updatePreview(picker, previewDef, { skipFootprint3d: true });
 
             if (picker.selectedKiCadItem) {
@@ -605,7 +601,6 @@ export function buildKiCadDefinition(/** @type {ComponentPicker} */ picker, kica
     def.model3dObj = def.model3dObj || null;
     def.model3dUrl = def.model3dUrl || null;
     def.has3d = !!(def.has3d || def.model3dObj || def.model3dUrl);
-    if (kicadSymbol?._kicadRaw) def._kicadRaw = kicadSymbol._kicadRaw;
     return def;
 }
 

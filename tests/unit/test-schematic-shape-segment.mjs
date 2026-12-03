@@ -39,7 +39,7 @@ const { Wire } = await import('../../src/shapes/wire.js');
 const { Net } = await import('../../src/shapes/net.js');
 const {
     deleteJunction, detectTJunction, dismissAnchorContextMenu, setSchematicShapeSegmentType,
-    showSegmentContextMenu, splitAnchorAndDrag,
+    schematicSegmentActions, showSegmentContextMenu, splitAnchorAndDrag,
 } = await import('../../src/schematic/modules/context-menu.js');
 const { runSchematicDeleteAction } = await import('../../src/schematic/modules/editor-actions.js');
 const {
@@ -637,6 +637,7 @@ for (const kind of ['line', 'polygon', 'rectangle']) {
     document.createElement = () => {
         const listeners = new Map();
         return { style: {}, children: [], appendChild(child) { this.children.push(child); },
+            setAttribute() {},
             addEventListener(type, listener) { listeners.set(type, listener); },
             click() { listeners.get('click')?.(); },
             enter() { listeners.get('mouseenter')?.(); },
@@ -692,15 +693,25 @@ for (const kind of ['line', 'polygon', 'rectangle']) {
         const arc = new Arc({ startPoint: { x: 0, y: 0 }, endPoint: { x: 10, y: 0 }, bulgePoint: { x: 5, y: 2 } });
         const arcApp = commandAppFor(arc);
         showSegmentContextMenu(arcApp, arc, null, 10, 10);
-        expect('standalone arc menu exposes conversion and deletion',
+        expect('standalone arc menu ends with Delete arc',
             menu.children.some(child => child.textContent === 'Convert to Line')
-            && menu.children.some(child => child.textContent === 'Delete arc')
+            && menu.children.at(-1).textContent === 'Delete arc'
             && !menu.children.some(child => /^Delete segment$/i.test(child.textContent)));
-        menu.children.find(child => child.textContent === 'Delete arc').click();
-        expect('whole-arc menu deletion finishes selection cleanup', arcApp.shapes.length === 0
+        schematicSegmentActions(arcApp, arc, null).find(item => item.text === 'Delete arc').onClick();
+        expect('whole-arc Properties deletion finishes selection cleanup', arcApp.shapes.length === 0
             && arcApp.selection.getSelection().length === 0 && arcApp.commands.length === 1);
         arcApp.commands[0].undo();
-        expect('whole-arc menu deletion remains undoable', arcApp.shapes[0] === arc);
+        expect('whole-arc Properties deletion remains undoable', arcApp.shapes[0] === arc);
+        dismissAnchorContextMenu();
+        const curvedLine = createLine({ points: [{ x: 0, y: 0 }, { x: 10, y: 0 }] });
+        curvedLine.setEdgeAttr('e0', 'bulge', 0.5);
+        const curvedApp = commandAppFor(curvedLine);
+        showSegmentContextMenu(curvedApp, curvedLine, 'e0', 10, 10);
+        expect('single curved segment menu ends with Delete arc',
+            menu.children.some(child => child.textContent === 'Convert to Line')
+            && menu.children.at(-1).textContent === 'Delete arc');
+        expect('single curved segment still has Properties deletion',
+            schematicSegmentActions(curvedApp, curvedLine, 'e0').some(item => item.text === 'Delete arc'));
         dismissAnchorContextMenu();
     } finally {
         dismissAnchorContextMenu();

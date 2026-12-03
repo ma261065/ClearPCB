@@ -3,11 +3,11 @@ import { ModalManager } from '../../core/ModalManager.js';
 let modalCounter = 0;
 
 /**
- * @typedef {boolean} ModalResult
- * @typedef {{ title?: string, message?: string, contentEl?: HTMLElement|null, okText?: string, cancelText?: string, showCancel?: boolean, showClose?: boolean, escapeResult?: ModalResult }} BuildModalOptions
+ * @typedef {boolean|'discard'} ModalResult
+ * @typedef {{ title?: string, message?: string, contentEl?: HTMLElement|null, okText?: string, cancelText?: string, discardText?: string, showCancel?: boolean, showClose?: boolean, escapeResult?: ModalResult }} BuildModalOptions
  * @typedef {{ overlay: HTMLDivElement, modal: HTMLDivElement, okBtn: HTMLButtonElement, cancelBtn: HTMLButtonElement|null, close: (result: ModalResult) => void, setResolver: (resolver: (result: ModalResult) => void) => void, modalId: string }} BuiltModal
  * @typedef {{ title?: string, okText?: string }} AlertOptions
- * @typedef {{ title?: string, okText?: string, cancelText?: string, defaultCancel?: boolean, showClose?: boolean, escapeResult?: ModalResult }} ConfirmOptions
+ * @typedef {{ title?: string, okText?: string, cancelText?: string, defaultCancel?: boolean, showClose?: boolean, escapeResult?: boolean }} ConfirmOptions
  * @typedef {{ title?: string, okText?: string, cancelText?: string, placeholder?: string, defaultValue?: string }} PromptOptions
  */
 
@@ -15,7 +15,7 @@ let modalCounter = 0;
  * @param {BuildModalOptions} options
  * @returns {BuiltModal}
  */
-function buildModal({ title, message, contentEl = null, okText, cancelText, showCancel = false, showClose = false, escapeResult = false }) {
+function buildModal({ title, message, contentEl = null, okText, cancelText, discardText, showCancel = false, showClose = false, escapeResult = false }) {
     const overlay = document.createElement('div');
     overlay.className = 'app-modal-overlay';
     overlay.tabIndex = 0;
@@ -71,6 +71,15 @@ function buildModal({ title, message, contentEl = null, okText, cancelText, show
         cancelBtn.textContent = cancelText || 'Cancel';
         actions.appendChild(cancelBtn);
         cancelBtn.addEventListener('click', () => close(false));
+    }
+
+    if (discardText) {
+        const discardBtn = document.createElement('button');
+        discardBtn.type = 'button';
+        discardBtn.className = 'app-modal-btn';
+        discardBtn.textContent = discardText;
+        actions.appendChild(discardBtn);
+        discardBtn.addEventListener('click', () => close('discard'));
     }
 
     const okBtn = document.createElement('button');
@@ -155,7 +164,7 @@ function buildModal({ title, message, contentEl = null, okText, cancelText, show
             return;
         }
 
-        if (showCancel && (key === 'y' || key === 'n')) {
+        if (showCancel && !discardText && (key === 'y' || key === 'n')) {
             close(key === 'y');
             return;
         }
@@ -240,13 +249,28 @@ export function showConfirm(message, options = {}) {
     const { title = 'Confirm', okText = 'OK', cancelText = 'Cancel', defaultCancel = false, showClose = false, escapeResult = false } = options;
     return new Promise((resolve) => {
         const modal = buildModal({ title, message, okText, cancelText, showCancel: true, showClose, escapeResult });
-        modal.setResolver(resolve);
+        modal.setResolver(result => resolve(result === true));
         document.body.appendChild(modal.overlay);
         ModalManager.push(modal.modalId, () => modal.close(escapeResult));
         setTimeout(() => {
             const target = defaultCancel && modal.cancelBtn ? modal.cancelBtn : modal.okBtn;
             target?.focus();
         }, 0);
+    });
+}
+
+/**
+ * @param {string} message
+ * @returns {Promise<'save'|'discard'|'cancel'>}
+ */
+export function showSaveChanges(message) {
+    return new Promise(resolve => {
+        const modal = buildModal({ title: 'Unsaved Changes', message, okText: 'Save',
+            cancelText: 'Cancel', discardText: "Don't Save", showCancel: true });
+        modal.setResolver(result => resolve(result === true ? 'save' : result === 'discard' ? 'discard' : 'cancel'));
+        document.body.appendChild(modal.overlay);
+        ModalManager.push(modal.modalId, () => modal.close(false));
+        setTimeout(() => modal.cancelBtn?.focus(), 0);
     });
 }
 

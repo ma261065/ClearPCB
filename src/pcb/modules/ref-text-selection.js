@@ -14,6 +14,7 @@ import { connectBoxOutlines } from '../../core/geometry.js';
 import { textColorForLayer } from './pcb-text.js';
 import { activeTextInlineEdit } from './text-inline-edit.js';
 import { refreshBoardView } from './refresh-state.js';
+import { appendComponentTextHighlight, removeComponentHighlights } from './component-selection.js';
 import {
     MoveRefTextCommand as ModelMoveRefTextCommand,
     RotateRefTextCommand as ModelRotateRefTextCommand,
@@ -25,6 +26,20 @@ import {
 /** @typedef {{refSize?: number, refStrokeWidth?: number, refRot?: number}} RefStyleState */
 
 const refOverlays = new WeakMap();
+/** @type {WeakMap<PcbEditor, string>} */
+const hoveredReferences = new WeakMap();
+
+/** @param {PcbEditor} app @param {string|null} componentId */
+export function hoverReferenceText(app, componentId) {
+    if (componentId && isPcbSelected(app, 'reftext', componentId)) componentId = null;
+    const previous = hoveredReferences.get(app) || null;
+    if (previous === componentId) return;
+    if (previous) removeComponentHighlights(app.placements.get(previous), 'pcb-ref-hover');
+    if (componentId) {
+        hoveredReferences.set(app, componentId);
+        appendComponentTextHighlight(app.placements.get(componentId), 'pcb-ref-hover', 0.65);
+    } else hoveredReferences.delete(app);
+}
 
 /** @param {Placement|null|undefined} placement */
 export function isRefTextLocked(placement) {
@@ -196,8 +211,11 @@ export function updateRefTextDrag(app, worldPos) {
             y: raw.y + localSnapped.y - localCrosshair.y,
         };
         if (magnetized) {
-            snap.x = Number(snap.x.toFixed(12));
-            snap.y = Number(snap.y.toFixed(12));
+            const zeroCrosshair = refBaselineCenterWorld({ ...placement, refDx: 0, refDy: 0 }, box, baseY);
+            if (!zeroCrosshair) throw new Error('Reference text baseline is unavailable.');
+            const localZero = worldToPlacementLocal(zeroCrosshair, placement);
+            snap.x = Number((localSnapped.x - localZero.x).toFixed(12));
+            snap.y = Number((localSnapped.y - localZero.y).toFixed(12));
         }
         if (snappedOrigin.x === drag.startDx && snappedOrigin.y === drag.startDy) {
             snap.x = drag.startDx;

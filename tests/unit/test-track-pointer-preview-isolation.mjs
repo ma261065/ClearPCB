@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { ProjectDocument } from '../../src/core/ProjectDocument.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
+import { pcbPosition } from '../../src/shared/pcb/position.js';
 import { Track } from '../../src/shapes/track.js';
 import { Via } from '../../src/shapes/via.js';
 import { MoveVertexCommand, RemoveTrackCommand, previewPlacementPoses, finishPlacementPreview } from '../../src/pcb/modules/track-commands.js';
@@ -636,7 +637,7 @@ for (const deferred of [false, true]) {
     assert.equal(startVertexDrag(app, terminalCopy, point, { nodeId }), true);
     assert.equal(getViaDrag(app), null);
     assert.equal(getVertexDrag(app).original, track);
-    assert.deepEqual(track.nodes.get(nodeId), point, 'Terminal movement commits before direct-track pickup');
+    assert.deepEqual(track.nodes.get(nodeId), pcbPosition(point), 'Terminal movement commits before direct-track pickup');
     assert.equal(app.history.undoStack.length, 1);
     cancelVertexDrag(app);
     assert.equal(rebuilt.object, track);
@@ -715,19 +716,19 @@ for (const deferred of [false, true]) for (const coincident of [false, true]) {
     const halo = object => clearanceOverlayState(app).viaCache.get(clearanceOverlayState(app).viaKeys.get(object.id))?.element;
     const snapshot = () => ({
         via: [...clearanceOverlayState(app).viaCache.values()].map(({ element }) =>
-            ['cx', 'cy', 'r'].map(key => element.getAttribute(key)).join(',')).sort(),
+            ['cx', 'cy', 'r'].map(key => Number(element.getAttribute(key)).toFixed(4)).join(',')).sort(),
         tracks: [track, bottom].map(object => clearanceOverlayState(app).trackElements.get(object.id).map(el => el.getAttribute('points'))),
     });
     const before = snapshot(), saved = model.captureGeometry();
     const stable = [halo(stationary), ...clearanceOverlayState(app).trackElements.get(f.unrelated[0].id)];
-    const counts = { ...work }, position = { x: initial.x + 2, y: initial.y + 3 };
+    const counts = { ...work }, position = pcbPosition({ x: initial.x + 2, y: initial.y + 3 });
     startViaDrag(app, via, initial);
     updateViaDrag(app, position);
     const preview = snapshot();
     assert.notDeepEqual(preview.tracks, before.tracks, 'via drag updates attached tracks on both copper layers');
     assert.deepEqual(model.captureGeometry(), saved, 'live halos use detached geometry');
-    assert.equal(halo(via).getAttribute('cx'), String(position.x));
-    assert.equal(halo(via).getAttribute('cy'), String(position.y));
+    assert.ok(Math.abs(Number(halo(via).getAttribute('cx')) - position.x) < 1e-12);
+    assert.ok(Math.abs(Number(halo(via).getAttribute('cy')) - position.y) < 1e-12);
     assert.equal(halo(via).getAttribute('r'), '0.85', 'via halo has its diameter plus the exact clearance');
     assert.deepEqual(work, counts, 'no full redraw or unrelated SVG scan during a via drag');
     for (const element of stable) assert.equal(element.parentNode, overlay, 'unrelated outlines remain attached');

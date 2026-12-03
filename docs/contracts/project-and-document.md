@@ -7,7 +7,7 @@ notification, autosave, snapshot readiness, serialization and loading.
 ## Document Lifecycle, Autosave and Readiness
 
 `ProjectDocument` dispatches successful file-action completion through registered
-views' `onDocumentReplaced(reason)` hooks (`new`, `open`, or `import`). Each editor
+views' `onDocumentReplaced(reason)` hooks (`new`, `open`, `import`, or `close`). Each editor
 owns its own Home-tab navigation; the PCB view also owns new-board setup timing
 and disposal of its dimensions dialog. Completion is not emitted for cancelled
 or failed file actions. The UI host confirms New; `ProjectDocument.reset()` clears
@@ -52,6 +52,10 @@ target physical component pins or a Net label's virtual `conn` pin at its anchor
 both require an existing target and wire-node coordinates within the editor's shared
 0.15 mm schematic connection tolerance (strictly less than the limit). Validation
 preserves saved geometry rather than snapping nearby bonded nodes.
+PCB pad bonds use the shared `validatePcbPadBonds` check on both open and storage:
+the referenced physical pad must exist and its anchored track node must be within
+0.001 mm of the pad centre. This also protects autosave from preserving a stale
+pad attachment after a node has moved away.
 A project that fails is not
 written. Save and Save As report the `ProjectIntegrityError` through the save-failure
 alert before any permission prompt or file picker, so the file on disk is not changed;
@@ -62,6 +66,17 @@ covers these.
 Successful Open and Open Recent clean up only the opened file's recovery
 snapshot; Import preserves other recovery entries. Unrelated project backups
 are never purged as a side effect of adopting another document.
+Close is available from either File menu. It offers Save, Don't Save, and Cancel
+for a dirty project; a cancelled, failed, or stale save leaves the project open.
+Closing clears both editors and only the closed file's recovery snapshot, without
+creating an autosave for the resulting empty untitled document. Choosing Don't Save
+then returns to the welcome screen.
+
+Restored file handles can leave Edge's write-permission query pending indefinitely.
+Save bounds this query to five seconds, releases the operation guard on timeout,
+and offers Save As through the file-access dialog. No write starts, and dirty state
+and recovery data are retained. The subsequent user permission prompt is not timed
+out. Recent-handle persistence failures are logged separately from document saves.
 
 Browser idle time is not an edit-completion signal. Registered views may report
 `isSectionEditing()`; `ProjectDocument.canSerialize()` uses that neutral readiness
@@ -122,6 +137,11 @@ wire-node geometry. Queries do not rewrite authored wires or labels, and
 conflicting direct labels surface an explicit error rather than picking a net.
 Direct labels survive headless save/load and feed the same PCB pad-net and
 dropdown sources as wired labels.
+Explicitly named coincident pin contacts are stored in the optional
+`schematic.directPinNets` array as `{ pins: [{ componentId, pinNumber }], net }`.
+Only still-coincident contacts are saved; separating the pins removes the
+name, and undo restores it. A named contact and its attached wire feed the same
+netlist and PCB synchronization. Conflicting Net labels are rejected.
 Component editing captures direct-label pin contacts before movement, retaining
 those links only for the gesture or undo command. Labels and their field texts
 follow posed pins before wires update; cancellation restores their before
@@ -132,8 +152,8 @@ the next component edit derives attachment from the label's current position.
 
 `serialize(settings)` assembles the complete authored PCB section: stackup,
 dimensions, design settings, optional panelization, entities and saved placements.
-It applies compact aliases and save-boundary precision, returning a
-detached snapshot without rounding live data. Viewport preferences are an explicit
+It applies compact aliases and save-boundary precision, returning a detached
+snapshot; committed PCB positions already use 0.001 mm precision. Viewport preferences are an explicit
 optional argument; the adapter's `serializePcb()` supplies them from the viewport,
 but no editor-owned authored aliases are read. With no explicit preferences it
 uses a detached snapshot retained during loading, preserving absent settings
@@ -206,6 +226,30 @@ viewport exists.
 PDF, Gerber, BOM and pick-and-place naming share `projectBaseName()` from
 `pcb/modules/pcb-export.js`, using the owning project's `FileManager`. Unnamed
 exports use `pcb` for PDF and `untitled` for manufacturing exports.
+BOM and pick-and-place CSV downloads include a UTF-8 byte-order mark so
+spreadsheet applications recognize Unicode values and manufacturer names.
+BOM, Gerber, DSN and pick-and-place export failures (including empty exports) show an
+error dialog. Successful exports use the shared status-message area, replaced by
+new feedback or cleared after 15 seconds; cancelling a save dialog
+shows neither an error nor a success message.
+File Save and Save As keep their success toast rather than a status message.
+Save failures show a dialog, including unexpected preparation/write failures;
+the existing file-access recovery dialog still offers Save As.
+
+BOM CSV follows EasyEDA's column order without Price: ID, Name, Designator,
+Footprint, Quantity, Manufacturer Part, Manufacturer, Supplier, Supplier Part,
+JLCPCB Part Class.
+Placed parts are grouped by value, footprint and purchasing metadata, with
+naturally sorted designators. Metadata comes from their schematic component
+definitions and survives project save/load. Unknown fields stay blank; part
+classes are stored snapshots. Prices are neither exported nor used for grouping.
+
+Pick-and-place CSV converts the editor's Y-down coordinates and clockwise
+rotation to Y-up coordinates and counter-clockwise rotation on both board sides.
+Angles are rounded to two decimals and normalized to [0, 360). Bottom placement
+is identified by the Layer column; user-mirrored parts are rejected. Assembly
+suppliers may still require part-specific rotation corrections when their
+library's zero orientation differs from the footprint's.
 
 Open uses best-effort serialized rollback if a registered section fails to load
 after preflight. The rollback can round or normalize geometry and does not

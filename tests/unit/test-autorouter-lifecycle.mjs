@@ -9,7 +9,8 @@ import { setPropertyEditor } from '../../src/pcb/modules/property-editors.js';
 import { getTrackDraw } from '../../src/pcb/modules/track-draw.js';
 import { setPcbInteraction } from '../../src/pcb/modules/pcb-interactions.js';
 import { isEditorActive, setEditorActive } from '../../src/pcb/modules/pcb-editor-api.js';
-import { clearRoutes, getAutorouter, runAutoRoute, setAutorouterTestRouteInput } from '../../src/pcb/modules/autorouter-actions.js';
+import { clearRoutes, getAutorouter, runAutoRoute } from '../../src/pcb/modules/autorouter-actions.js';
+import { tracksFromAutorouterResult } from '../../src/pcb/modules/autorouter-adapter.js';
 import { fakeElement, installFakeDom } from './helpers/fake-dom.mjs';
 
 installFakeDom();
@@ -39,7 +40,7 @@ const routed = {
 function fixture() {
     const app = Object.assign(Object.create(PCBApp.prototype), {
         pcbDocument: new PcbDocument(), placements: new Map([['part', { pads: new Map() }]]),
-        netlist: [{ net: 'ORIGINAL', pins: [] }], currentTool: 'select', status: { modeStatus: null },
+        netlist: [{ net: 'ORIGINAL', pins: [] }], currentTool: 'select', status: { messageStatus: null },
         designSettings: { values: { router: 'maze' } },
         _layerGroups: new Map(),
         _shapeElements: new Map(),
@@ -49,7 +50,7 @@ function fixture() {
             }
             return this._layerGroups.get(id);
         },
-        getRoutingParams: () => ({ trackWidth: 0.23456789, clearance: 0.1, viaDiameter: 0.6, viaDrill: 0.3 }),
+        getRoutingParams: () => ({ trackWidth: 0.23456789, clearance: 0.1, viaDiameter: 0.6123456789, viaDrill: 0.3456789 }),
         setStatus(message) { this.lastStatus = message; },
         refreshClearanceHalos() {},
         refreshFills: () => false, ensureViewport() {}, updateCopperCuts() {},
@@ -66,6 +67,9 @@ function fixture() {
 for (const stopped of [false, true]) {
     const { app, track, via } = fixture();
     const before = app.pcbDocument.captureGeometry();
+    const prepared = tracksFromAutorouterResult(routed, app.getRoutingParams());
+    assert.equal(prepared.tracks[0].width, 0.23456789, 'Route preparation retains full precision');
+    assert.equal(prepared.vias[0].diameter, 0.6123456789);
     let disposed = false;
     setPcbSelection(app, [{ kind: 'track', object: track }, { kind: 'via', object: via }]);
     setPropertyEditor(app, 'via', { active: false, dispose() { disposed = true; setPropertyEditor(app, 'via', null); } });
@@ -88,7 +92,9 @@ for (const stopped of [false, true]) {
     assert.equal(disposed, true, 'Removed via Properties binding is retired');
     assert.equal(app.history.undoStack.length, 1);
     assert.equal(app.tracks[0].net, 'ROUTED');
-    assert.equal(app.tracks[0].width, 0.23456789);
+    assert.equal(app.tracks[0].width, 0.235, 'Route adoption commits canonical dimensions');
+    assert.equal(app.vias[0].diameter, 0.612);
+    assert.equal(app.vias[0].drill, 0.346);
     const after = app.pcbDocument.captureGeometry();
     app.history.undo();
     assert.deepEqual(app.pcbDocument.captureGeometry(), before);
@@ -185,9 +191,7 @@ for (const mode of ['error', 'messageerror', 'post', 'constructor', 'capture', '
     try {
         if (mode === 'constructor') globalThis.Worker = class { constructor() { throw new Error('Constructor failed'); } };
         if (mode === 'post') globalThis.Worker = class extends FakeWorker { postMessage() { throw new Error('Post failed'); } };
-        if (mode === 'capture') setAutorouterTestRouteInput(app, {
-            get connections() { throw new Error('Capture failed'); },
-        });
+        if (mode === 'capture') getAutorouter(app).capabilities.takeRouteInput = () => { throw new Error('Capture failed'); };
         const run = runAutoRoute(app);
         if (mode === 'error') workers.at(-1).emit({ type: 'error', error: 'Router failed' });
         if (mode === 'messageerror') workers.at(-1).listeners.get('messageerror')();

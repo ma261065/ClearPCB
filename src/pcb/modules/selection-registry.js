@@ -113,6 +113,13 @@ export function registerPcbSelectionAdapter(kind, factory) {
 // keyed weakly; component/reference IDs are pruned when their placement goes.
 /** @type {WeakMap<PcbEditor, Map<string, AdapterCache>>} */
 let adapterCaches = new WeakMap();
+/** @type {WeakSet<PcbEditor>} */
+const dirtyEntries = new WeakSet();
+
+/** @param {PcbEditor} app */
+export function invalidatePcbSelectionEntries(app) {
+    dirtyEntries.add(app);
+}
 
 /** @param {PcbEditor} app @param {string} kind @param {unknown} object */
 function adapter(app, kind, object) {
@@ -242,6 +249,7 @@ function entries(app) {
  * @param {PcbEditor} app
  */
 export function syncPcbSelection(app) {
+    dirtyEntries.delete(app);
     const selection = manager(app);
     const next = entries(app);
     const previous = selection.shapes;
@@ -282,6 +290,7 @@ export function clearPcbSelection(app) {
  * @param {PcbEditor} app
  */
 export function resetPcbSelection(app) {
+    dirtyEntries.delete(app);
     const selection = manager(app);
     selection.clearSelection();
     selection.setHovered(null);
@@ -330,7 +339,7 @@ export function hitTestPcbSelection(app, point, kind = null) {
 
 /** @param {PcbEditor} app @param {Point} point @param {Iterable<string>|null} [kinds] @param {{sync?: boolean}} [options] @returns {SelectionShape[]} */
 export function getPcbSelectionHits(app, point, kinds = null, { sync = true } = {}) {
-    if (sync) syncPcbSelection(app);
+    if (sync || dirtyEntries.has(app)) syncPcbSelection(app);
     const allowed = kinds ? new Set(kinds) : null;
     const hits = /** @type {SelectionShape[]} */ (querySelectionHits(app, point)).filter((item) => !allowed || allowed.has(String(item.kind)));
     /** @type {Record<string, number>} */
@@ -343,6 +352,25 @@ export function getPcbSelectionHits(app, point, kinds = null, { sync = true } = 
 /** @param {PcbEditor} app @param {Point} point @param {Iterable<string>|null} kinds */
 export function hitTestPcbSelectionEntry(app, point, kinds) {
     return getPcbSelectionHits(app, point, kinds)[0] || null;
+}
+
+/**
+ * Selected tracks retain their editing actions over pins; otherwise pin ownership
+ * wins, with a component body as the fallback behind other objects.
+ * @param {PcbEditor} app
+ * @param {SelectionShape[]} hits
+ * @param {string|null} [pinComponentId]
+ * @returns {SelectionShape|null}
+ */
+export function preferredPcbSelectionHit(app, hits, pinComponentId = null) {
+    const selectedTrack = hits.find(hit => hit.kind === 'track' && isPcbSelected(app, hit.kind, hit.object));
+    if (selectedTrack) return selectedTrack;
+    if (pinComponentId && app.placements?.has(pinComponentId)) {
+        return adapter(app, 'component', pinComponentId);
+    }
+    const objects = hits.filter(hit => hit.kind !== 'component');
+    const candidates = objects.length ? objects : hits;
+    return candidates.find(hit => isPcbSelected(app, hit.kind, hit.object)) || candidates[0] || null;
 }
 
 /**

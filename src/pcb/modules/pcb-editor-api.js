@@ -34,7 +34,7 @@
  * @property {(message: string, options?: {title?: string}) => Promise<void>} alert
  *   Show a modal message (the schematic editor offers the same).
  * @property {() => void} setPcbStatus
- *   Refresh the tool/layer mode indicator.
+ *   Refresh contextual tips, tool availability and clipboard/history controls.
  * @property {() => void} syncClipboardButtons
  *   Enable or disable the clipboard buttons for the current selection.
  * @property {() => HTMLElement|null} propertiesItems

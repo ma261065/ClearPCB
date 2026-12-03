@@ -4,6 +4,7 @@ import { onComponentDefinitionSelected } from './components.js';
 import { onComponentPickerClosed } from './tool.js';
 import { isPastingClipboard, updatePastePreview } from './clipboard.js';
 import { hideSchematicNetTooltip, updateSchematicNetTooltip } from './net-tooltip.js';
+import { directPinJunctionAt } from './direct-pin-junction.js';
 /** @typedef {import('./schematic-editor-api.js').SchematicEditor} SchematicEditor */
 /** @typedef {{x: number, y: number}} Point */
 /** @typedef {{minX: number, minY: number, maxX: number, maxY: number}} Bounds */
@@ -72,7 +73,8 @@ export function setupCallbacks(app) {
                 setOverlapHitCount(app, overlapHitCount);
                 app.updateShapeSelectionTip();
             }
-            const hit = allHits.find((shape) => app.selection.isSelected(shape)) || allHits[0] || null;
+            const hit = directPinJunctionAt(app, world)
+                || allHits.find((shape) => app.selection.isSelected(shape)) || allHits[0] || null;
             const hoveredChanged = app.selection.setHovered(hit);
             updateSchematicNetTooltip(app, move.event, hit);
 

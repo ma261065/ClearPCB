@@ -1,21 +1,20 @@
-import { hitTestBoardShape } from './board-shapes.js';
 import { setBoardShapeHover } from './board-shape-render.js';
 import { hitTestPcbSelectionAnchor } from './selection-anchors.js';
-import { getPcbSelectionHits, isPcbSelected } from './selection-registry.js';
+import { getPcbSelectionHits, isPcbSelected, preferredPcbSelectionHit } from './selection-registry.js';
 import { getSelectedTrack } from './track-select.js';
 import { setHoverHighlight } from './copper-halos.js';
 import { hitTestTrackMidpoint, hitTestTrackNode } from './track-edits.js';
-import { hitTestText, setTextHover } from './pcb-text-render.js';
+import { setTextHover } from './pcb-text-render.js';
 import { normalizeShapeCopperMode } from '../../shared/pcb/board-shape-geometry.js';
 import { hoverComponent } from './component-selection.js';
-import { hitTestReferenceText } from './ref-text-selection.js';
 import { isEditorActive } from './pcb-editor-api.js';
 import { hitTestBoardOutline, hoverBoardOutline } from './board-outline-resize.js';
 import { hitTestPad } from './pad-tool.js';
 import { updateCursorForTool } from './tool-lifecycle.js';
 import { updateNetTooltip } from './net-tooltip.js';
+import { hoverReferenceText } from './ref-text-selection.js';
+import { hoverCopperFill } from './copper-fill-render.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
-/** @typedef {{kind:string, object:any}} SelectionHit */
 
 /** @type {WeakMap<PcbEditor, {pendingEvent: MouseEvent|null, raf: number, nodeCursor: boolean, overlapHitCount: number, componentHover: any}>} */
 const hoverStates = new WeakMap();
@@ -39,6 +38,8 @@ export function cancelHoverUpdate(app) {
         cancelAnimationFrame(s.raf);
         s.raf = 0;
     }
+    hoverReferenceText(app, null);
+    hoverCopperFill(app, null);
 }
 
 /** @param {PcbEditor} app */
@@ -84,35 +85,38 @@ export function scheduleHoverUpdate(app, e) {
         const viewport = app.viewport;
         if (!viewport) return;
         const worldPos = app.screenToWorld(ev);
-        hoverBoardOutline(app, hitTestBoardOutline(app, worldPos));
         // Read-only overlap count: skip the per-frame adapter-list rebuild
         // and reuse the last-synced entries (structural edits resync).
         const selectionHits = getPcbSelectionHits(app, worldPos, null, { sync: false });
-        // Match the click controller's selected-first ordering and adapter hit margins.
-        const copperHits = selectionHits.filter(hit => hit.kind === 'track' || hit.kind === 'via');
-        const copperHit = copperHits.find(hit => isPcbSelected(app, hit.kind, hit.object)) || copperHits[0];
-        const trackHover = copperHit?.kind === 'track'
-            ? { type: /** @type {const} */ ('track'), track: copperHit.object }
-            : copperHit ? { type: /** @type {const} */ ('via'), via: copperHit.object } : null;
-        const componentHover = (selectionHits.find(/** @param {SelectionHit} hit */ (hit) => hit.kind === 'component' && isPcbSelected(app, hit.kind, hit.object))
-            || selectionHits.find(/** @param {SelectionHit} hit */ (hit) => hit.kind === 'component'))?.object || null;
+        const pinHit = hitTestPad(app, worldPos);
+        const selectedAnchor = hitTestPcbSelectionAnchor(app, worldPos);
+        const target = selectedAnchor ? selectedAnchor.adapter
+            : preferredPcbSelectionHit(app, selectionHits, pinHit?.componentId);
+        hoverBoardOutline(app, !target && hitTestBoardOutline(app, worldPos));
+        const trackHover = target?.kind === 'track'
+            ? { type: /** @type {const} */ ('track'), track: target.object }
+            : target?.kind === 'via' ? { type: /** @type {const} */ ('via'), via: target.object } : null;
+        const componentHover = target?.kind === 'component' ? target.object : null;
         s.componentHover = componentHover;
         hoverComponent(app, componentHover);
-        const standalonePadHover = selectionHits.find(/** @param {SelectionHit} hit */ (hit) => hit.kind === 'pad')?.object || null;
-        const shapeHover = hitTestBoardShape(app, worldPos);
+        const standalonePadHover = target?.kind === 'pad' ? target.object : null;
+        const shapeHover = target?.kind === 'shape' ? target.object : null;
         const copperShapeHover = shapeHover
             && (shapeHover.layer === 'top-copper' || shapeHover.layer === 'bottom-copper')
             && normalizeShapeCopperMode(shapeHover.copperMode) === 'add'
             ? shapeHover : null;
-        const hovered = hitTestPad(app, worldPos) || trackHover
+        const hovered = trackHover || (!selectedAnchor && pinHit)
             || (standalonePadHover ? { type: 'standalone-pad', pad: standalonePadHover } : null)
             || (copperShapeHover ? { type: 'shape', shape: copperShapeHover } : null);
         setHoverHighlight(app, hovered);
         // Net-name tooltip for the hovered copper object.
         updateNetTooltip(app, ev, hovered);
         // Hover highlight for text annotations.
-        const textHover = hitTestText(app, worldPos);
+        const textHover = target?.kind === 'text' ? target.object : null;
         setTextHover(app, textHover);
+        hoverReferenceText(app, target?.kind === 'reftext' ? target.object : null);
+        const fillHover = target?.kind === 'fill' ? target.object : null;
+        hoverCopperFill(app, fillHover);
         // Hover highlight for free-standing board shapes.
         setBoardShapeHover(app, shapeHover);
         const overlapHitCount = selectionHits.length;
@@ -132,10 +136,7 @@ export function scheduleHoverUpdate(app, e) {
             && !!hitTestTrackMidpoint(app, trackHover.track, worldPos);
         const overCopper = !overNode && !overMidpoint
             && (trackHover?.type === 'track' || trackHover?.type === 'via');
-        const overRef = !overNode && !overMidpoint
-            && !!hitTestReferenceText(app, worldPos);
-        // selection-anchors.js defaults `kinds` to null, so checkJs infers null-only there.
-        const selectedAnchor = hitTestPcbSelectionAnchor(app, worldPos, /** @type {null} */ (/** @type {unknown} */ (['shape', 'text'])));
+        const overRef = !overNode && !overMidpoint && target?.kind === 'reftext';
         const shapeIsSelected = !!shapeHover && isPcbSelected(app, 'shape', shapeHover);
         const copperIsSelected = (trackHover?.type === 'track' && isPcbSelected(app, 'track', trackHover.track))
             || (trackHover?.type === 'via' && isPcbSelected(app, 'via', trackHover.via));
@@ -148,6 +149,7 @@ export function scheduleHoverUpdate(app, e) {
             : shapeHover ? (shapeIsSelected ? 'move' : 'pointer')
             : textHover ? (isPcbSelected(app, 'text', textHover) ? 'move' : 'pointer')
             : standalonePadHover ? (isPcbSelected(app, 'pad', standalonePadHover) ? 'move' : 'pointer')
+            : fillHover ? (isPcbSelected(app, 'fill', fillHover) ? 'move' : 'pointer')
             : componentHover ? (isPcbSelected(app, 'component', componentHover) ? 'move' : 'pointer')
             : null;
         if (hoverCursor) {

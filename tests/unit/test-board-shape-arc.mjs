@@ -100,6 +100,8 @@ function check(name, condition) {
 }
 
 const approx = (a, b) => Math.abs(a - b) < 1e-9;
+const hasRadiusTwoArc = path => [...path.matchAll(/ A ([^ ]+) ([^ ]+) /g)]
+    .some(match => approx(Number(match[1]), 2) && approx(Number(match[2]), 2));
 for (const bulge of [{ x: 5, y: 3 }, { x: 5, y: -3 }, { x: 5, y: 0 }]) {
     const pcb = { kind: 'arc', start: { x: 0, y: 0 }, end: { x: 10, y: 0 }, bulge, lineWidth: 0.2 };
     const schematic = new Arc({ startPoint: pcb.start, endPoint: pcb.end, bulgePoint: bulge, lineWidth: 0.2 });
@@ -229,7 +231,7 @@ for (const filled of [false, true]) {
 }
 check('explicit rectangle corner radius preserves curved geometry',
     resolveBoardShapeGeometry({ ...sharpRectangle, cornerRadius: 2 }).physicalContours.length === 2
-    && shapePathD({ ...sharpRectangle, cornerRadius: 2 }).includes(' A 2 2 '));
+    && hasRadiusTwoArc(shapePathD({ ...sharpRectangle, cornerRadius: 2 })));
 for (const shape of [
     { kind: 'rect', points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 8 }, { x: 0, y: 8 }] },
     { kind: 'rect', cornerRadius: 2, points: [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 8 }, { x: 0, y: 8 }] },
@@ -445,7 +447,7 @@ check('unfilled copper-removal rectangle produces an outline cut', rectCuts.coun
 
 const roundedRemovalRect = { ...removalRect, cornerRadius: 2 };
 const roundedPath = shapePathD(roundedRemovalRect);
-check('rounded rectangle display uses circular arcs', roundedPath.includes(' A 2 2 ') && !roundedPath.includes(' Q '));
+check('rounded rectangle display uses circular arcs', hasRadiusTwoArc(roundedPath) && !roundedPath.includes(' Q '));
 const roundedRectCuts = boardShapeCopperCuts({ boardShapes: [roundedRemovalRect] }, 'top-copper');
 check('rounded rectangle removal uses concentric outline cuts', roundedRectCuts.count === 1 && roundedRectCuts.d.split(' M ').length === 3);
 

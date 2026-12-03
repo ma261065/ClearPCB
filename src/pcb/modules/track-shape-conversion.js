@@ -4,13 +4,15 @@
  * plain copper path with a track, each as one undoable command.
  */
 import { AddBoardShapeCommand, RemoveBoardShapeCommand } from './shape-commands.js';
-import { AddTrackCommand, RemoveTrackCommand, CompoundCommand } from './track-commands.js';
+import { AddTrackCommand, RemoveTrackCommand, ModifyTrackGraphCommand, CompoundCommand } from './track-commands.js';
 import { isCopperPathShape, trackFromBoardShape } from '../../shared/pcb/copper-path-tracks.js';
 import { setPcbSelection } from './selection-registry.js';
 import { showPcbSelectionProperties } from './selection-interaction.js';
 import { normalizeShapeCopperMode, normalizedBoardShapeLineWidth } from '../../shared/pcb/board-shape-geometry.js';
 import { showBoardShapeProperties } from './board-shape-properties.js';
 import { nextBoardShapeId, normalizeBoardPolylineKind, selectBoardShape } from './board-shapes.js';
+import { commitShapeGeometry } from '../../core/pcb-board-shapes.js';
+import { roundedShapeGeometry } from '../../core/pcb-shape-positions.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../shapes/track.js').Track} Track */
 /** @typedef {{x: number, y: number, [key: string]: unknown}} Point */
@@ -91,7 +93,7 @@ export function canFillTrackLoop(track) {
 
 /**
  * Fill a closed track loop: a filled area is copper a Track cannot represent, so
- * the loop becomes a filled board shape (polygon, or rectangle when axis-aligned)
+ * the loop becomes a filled board shape (polygon or rectangle)
  * that keeps the track's net.
  * @param {PcbEditor} app
  * @param {Track} track
@@ -152,6 +154,7 @@ function replaceTrackWithBoardShape(app, track, { filled, net, layer = null, pla
     const sourceId = track.sourceBoardShape?.id;
     const id = sourceId && !app.boardShapes.some(/** @param {BoardShape} shape */ (shape) => shape.id === sourceId)
         ? sourceId : nextBoardShapeId(app);
+    /** @type {BoardShape} */
     const shape = {
         id,
         kind,
@@ -167,10 +170,46 @@ function replaceTrackWithBoardShape(app, track, { filled, net, layer = null, pla
         cornerRadius: source.cornerRadius,
         nodeCornerRadii: source.nodeCornerRadii,
     };
-    // Closed loops return as a polygon, or a rectangle when still axis-aligned.
+    // Closed loops return as a polygon, or a rectangle when their corners fit one.
     if (source.closed) normalizeBoardPolylineKind(shape);
+    /** @type {CommandLike[]} */
+    const connectedMoves = [];
+    if (shape.kind === 'rect') {
+        commitShapeGeometry(shape, roundedShapeGeometry(shape.kind, { points: source.points }));
+        const shifts = source.points.map((point, index) => ({ from: point, to: shape.points[index] }))
+            .filter(({ from, to }) => from.x !== to.x || from.y !== to.y);
+        if (filled && targetLayer === source.layer && shape.copperMode === 'add' && shifts.length) {
+            for (const other of app.tracks) {
+                if (other === track || (net && other.net && net !== other.net)) continue;
+                const before = other.captureState();
+                const after = structuredClone(before);
+                let changed = false;
+                for (const [nodeId, node] of other.nodes) {
+                    const shift = shifts.find(({ from }) => from.x === node.x && from.y === node.y);
+                    if (!shift) continue;
+                    const incident = [...other.edges].filter(([, edge]) => edge.from === nodeId || edge.to === nodeId);
+                    if (!incident.some(([edgeId]) => other.getEdgeLayer(edgeId) === targetLayer)) continue;
+                    if (other.padConnections.has(nodeId) || incident.some(([edgeId]) => other.getEdgeLayer(edgeId) !== targetLayer)) {
+                        app.alert('Cannot preserve this connection while converting the loop: a corner is attached to a pad or another layer.',
+                            { title: 'Cannot Convert Track' });
+                        return false;
+                    }
+                    after.nodes[nodeId] = { ...after.nodes[nodeId], ...shift.to };
+                    changed = true;
+                }
+                if (changed) connectedMoves.push(new ModifyTrackGraphCommand(app, other, before, after));
+            }
+            if ((app.vias || []).some(/** @param {import('../../shapes/via.js').Via} via */ via =>
+                shifts.some(({ from }) => via.x === from.x && via.y === from.y))) {
+                app.alert('Cannot preserve this connection while converting the loop: a corner is attached to a via.',
+                    { title: 'Cannot Convert Track' });
+                return false;
+            }
+        }
+    }
     app.history.execute(new CompoundCommand([
         new RemoveTrackCommand(app, track),
+        ...connectedMoves,
         new AddBoardShapeCommand(app, shape),
     ]));
     setPcbSelection(app, [{ kind: 'shape', object: shape }]);

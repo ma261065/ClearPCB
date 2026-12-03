@@ -650,7 +650,7 @@ export class FileManager {
                 return { success: false,
                     error: `The project failed its integrity check, so it was not saved and the file on disk is unchanged.\n${err.message}` };
             }
-            return { success: false, error: err instanceof Error ? err.message : String(err) };
+            return { success: false, error: err instanceof Error ? err.message : String(err), errorName: errorName(err) };
         } finally {
             this.saving = false;
         }
@@ -738,9 +738,28 @@ export class FileManager {
         if (typeof queryPermission !== 'function' || typeof requestPermission !== 'function') return true;
         const opts = { mode: 'readwrite' };
         try {
-            if (await queryPermission.call(handle, opts) === 'granted') return true;
+            // Restored handles can hang in Edge's permission query. Do not time out
+            // requestPermission: that prompt must wait for the user's decision.
+            let timer;
+            let permission;
+            try {
+                permission = await Promise.race([
+                    queryPermission.call(handle, opts),
+                    new Promise((_, reject) => {
+                        timer = setTimeout(() => {
+                            const error = new Error('The browser did not respond to the saved file permission check. Your changes are still unsaved; use Save As to choose a file again.');
+                            error.name = 'TimeoutError';
+                            reject(error);
+                        }, 5000);
+                    }),
+                ]);
+            } finally {
+                clearTimeout(timer);
+            }
+            if (permission === 'granted') return true;
             return await requestPermission.call(handle, opts) === 'granted';
-        } catch {
+        } catch (error) {
+            if (errorName(error) === 'TimeoutError') throw error;
             // If the permission API throws (e.g. handle no longer valid),
             // signal a fall back to Save As.
             return false;
@@ -1046,7 +1065,6 @@ export class FileManager {
             }
             localStorage.setItem(this.autoSavePrefix + 'index', JSON.stringify(index));
             this._lastAutoSave = snapshot;
-            console.log('Auto-saved to localStorage');
             // Keep the file handle (if any) persisted in its recents record so
             // a post-reload recovery can "Save" back to the original file.
             if (this.fileHandle && this.fileName) {
@@ -1158,17 +1176,22 @@ export class FileManager {
     // ==================== New Document ====================
     
     /**
-     * Adopt a new file identity and save the supplied cleared document for recovery.
+     * Adopt a new file identity, optionally saving the cleared document for recovery.
      * @param {ProjectData} [data]
+     * @param {{autosave?: boolean}} [options]
      */
-    newDocument(data = /** @type {ProjectData} */ ({ version: '1.0', type: 'clearpcb-project', schematic: { shapes: [], components: [] } })) {
+    newDocument(data = /** @type {ProjectData} */ ({ version: '1.0', type: 'clearpcb-project', schematic: { shapes: [], components: [] } }), { autosave = true } = {}) {
         this.touch();
         this.fileHandle = null;
         this.setFileName('untitled.cpcb');
         this.setFilePath(null);
         this.setDirty(false);
-        // Immediately autosave the new document
-        this.autoSaveToStorage(data);
+        if (autosave) this.autoSaveToStorage(data);
+        else {
+            this._lastAutoSave = null;
+            this.autoSaveSize = null;
+            this.onAutoSaveChanged?.(null);
+        }
         return data;
     }
 }

@@ -111,6 +111,16 @@ const app = Object.assign(Object.create(null, {
 app.designSettings.update({ ...app.getRoutingParams(), router: 'pathfinder' });
 const originalOutline = structuredClone(app.boardShapes);
 const layout = buildPanelLayout(app, PANEL_DEFAULTS);
+{
+    const draft = { ...PANEL_DEFAULTS, columnSpacing: 2.123456, verticalTabOffset: 0.123456 };
+    const preview = buildPanelLayout(app, draft);
+    assert.equal(preview.settings.columnSpacing, draft.columnSpacing);
+    assert.equal(preview.instances[1].dx, 22.123456);
+    const command = new SetPanelizationCommand(app, draft);
+    assert.equal(command.after.columnSpacing, 2.123);
+    assert.equal(command.after.verticalTabOffset, 0.123);
+    assert.equal(draft.columnSpacing, 2.123456, 'Preview and commit leave the draft unchanged');
+}
 assert.equal(layout.instances.length, 4);
 assert.deepEqual(layout.instances.map(({ dx, dy }) => [dx, dy]), [[0, 0], [22, 0], [0, 12], [22, 12]]);
 assert.deepEqual(layout.bounds, { x: 0, y: -17, w: 42, h: 36 });
@@ -606,8 +616,8 @@ const createNode = (localName = 'g') => {
         },
         querySelectorAll(selector) {
             const nodes = this.children.flatMap(child => [child, ...child.querySelectorAll()]);
-            return selector === '.culled'
-                ? nodes.filter(child => (child.getAttribute('class') || '').split(/\s+/).includes('culled'))
+            return selector?.startsWith('.')
+                ? nodes.filter(child => (child.getAttribute('class') || '').split(/\s+/).includes(selector.slice(1)))
                 : nodes;
         },
         cloneNode(deep) {
@@ -700,6 +710,8 @@ try {
     const sourceUse = layers.get('top-copper').appendChild(createNode('use'));
     sourceUse.setAttribute('href', '#source-image');
     sourceUse.setAttribute('clip-path', 'url(#source-image)');
+    const hoverOutline = layers.get('top-copper').appendChild(createNode('path'));
+    hoverOutline.setAttribute('class', 'pcb-image-hover-outline');
     const previewApp = { ...pcbEditorStubs(),
         boardShapes: [rectangleBoardOutline(20, 10)], panelization: { ...PANEL_DEFAULTS },
         viewport: { svg: root, scale: 1, addContent: node => root.appendChild(node) }, _layerGroups: layers, existingLayerGroups: () => layers,
@@ -726,6 +738,8 @@ try {
     assert.equal(clonedArtwork.getAttribute('display'), null, 'off-screen display is not baked into the panel raster');
     assert.equal(clonedUse.getAttribute('href'), '#source-image');
     assert.equal(clonedUse.getAttribute('clip-path'), 'url(#source-image)');
+    assert.equal(detached.children.at(-1).children[1].children.length, 2, 'Image hover frames are excluded from panel artwork');
+    assert.equal(hoverOutline.parentNode, layers.get('top-copper'), 'Panel rendering leaves the live hover frame intact');
     decodedImages.at(-1).onload();
     await initialRefresh;
     const originalURL = rasterImage.getAttribute('href');

@@ -63,8 +63,8 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
         const pose = current(), radians = pose.rotation * Math.PI / 180;
         const sign = pose.mirror !== (pose.side === 'bottom') ? -1 : 1;
         const node = track.nodes.get(nodeId);
-        assert.ok(Math.abs(node.x - (pose.x + sign * dx * Math.cos(radians) - dy * Math.sin(radians))) < 1e-12);
-        assert.ok(Math.abs(node.y - (pose.y + sign * dx * Math.sin(radians) + dy * Math.cos(radians))) < 1e-12);
+        assert.equal(node.x, Number((pose.x + sign * dx * Math.cos(radians) - dy * Math.sin(radians)).toFixed(3)));
+        assert.equal(node.y, Number((pose.y + sign * dx * Math.sin(radians) + dy * Math.cos(radians)).toFixed(3)));
     };
     for (let cycle = 0; cycle < 2; cycle++) {
         const borrowed = top.padConnections.get('n0');
@@ -101,8 +101,8 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
     history.undo();
     checkPosition(through, -6, -2);
     checkPosition(duplicate, 6, 0);
-    assert.equal(current().refSize, 2.345678, 'Undo only changes the authored side field');
-    assert.equal(current().refDx, initial.refDx);
+    assert.equal(current().refSize, 2.346, 'Undo only changes the authored side field');
+    assert.equal(current().refDx, 1.235);
     const added = attached('3#2', 'bottom-copper');
     model.tracks.push(added);
     history.redo();
@@ -122,8 +122,8 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
     assert.equal(project.schematicDocument.components.length, 0);
     assert.notEqual(command._bonds, refreshedSnapshot);
     project.schematicDocument.components.push(component);
-    assert.equal(model.placementState.serialize().part.refSize, 2.3457);
-    assert.equal(current().refSize, 2.345678);
+    assert.equal(model.placementState.serialize().part.refSize, 2.346);
+    assert.equal(current().refSize, 2.346);
     assert.deepEqual(Object.keys(current()), Object.keys(capturePlacementOverride(initial)));
     assert.ok(model.tracks.every(track => !('_svgElements' in track)));
     assert.equal(new ProjectDocument().pcbDocument.placementState.overrides.size, 0);
@@ -133,7 +133,7 @@ for (const side of ['top', 'bottom']) for (const mirror of [false, true]) {
     project.schematicDocument.components.push(new Component(definition(), { id: 'part' }));
     const artwork = {}; artwork.self = artwork;
     const seed = { x: Math.PI, y: -Math.E, side: 'top', elements: [artwork] };
-    const expected = capturePlacementOverride(seed);
+    const expected = capturePlacementOverride({ ...seed, x: 3.142, y: -2.718 });
     const command = new SetPlacementSideCommand(project, 'part', 'bottom', seed);
     assert.equal(project.pcbDocument.serializeSection(), null, 'Construction does not seed automatic placements');
     seed.x = 999;

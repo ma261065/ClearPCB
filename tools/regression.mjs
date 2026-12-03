@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Autorouter regression gate.
 //
-// Runs all tests/unit/ regression scripts plus a full clearance check on test-board.json
+// Runs all tests/unit/ regression scripts plus a full clearance check on the baseline fixture
 // and asserts against the documented baseline. Exits 0 if all checks pass,
 // nonzero on any regression. Intended to be run before committing autorouter
 // changes.
@@ -34,7 +34,7 @@ import { dirname, join } from 'path';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(__dirname, '..');
 
-// Baseline: the committed test-board.json, routed by the maze router. The first
+// Baseline: the committed autorouter fixture, routed by the maze router. The first
 // baseline (65 routed, 239 tracks, 174 vias; fced078) predates the board's commit
 // (1743893) and was never reproduced on it: every commit since routes it to exactly
 // 74/76 with 288 tracks and 214 vias, on Windows and on the Linux CI runner alike.
@@ -42,7 +42,7 @@ const repoRoot = join(__dirname, '..');
 // (and say why in the commit) when a router change improves them.
 // Elapsed ~100-150s; timing is machine-dependent and informational only.
 const BASELINE = {
-    board: 'test-board.json',
+    board: 'tests/fixtures/autorouter-baseline.json',
     routed: 74,
     total: 76,
     tracks: 288,
@@ -106,8 +106,8 @@ console.log('\n--- [2/3] isolated regression suite ---');
     hardCheck(r.code === 0, 'regression suite exits cleanly');
 }
 
-// 3. Full clearance regression on test-board.json
-console.log('\n--- [3/3] full clearance check on test-board.json ---');
+// 3. Full clearance regression on the autorouter fixture
+console.log('\n--- [3/3] full clearance check on the autorouter fixture ---');
 {
     const r = run(process.execPath, ['tools/check-clearance-full.mjs', BASELINE.board], true);
     hardCheck(r.code === 0, 'check-clearance-full exits cleanly');
