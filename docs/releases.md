@@ -15,6 +15,18 @@ Normal pushes, draft releases, and prereleases do not deploy stable.
 package stamps the app version from its tag. Project format `1.0` and ZIP container
 version `1` are separate from app release versions.
 
+Release packages also contain the release's UTC publication time in
+`assets/version.json` and stamp their own version into `index.html`. At startup,
+packaged apps check the latest version once, bypassing the local HTTP cache. A
+banner appears for a newer release published more than 20 minutes ago, or
+immediately if its timestamp is in the future relative to the device clock.
+Update now reloads only after the user saves changes and finishes any active
+edit or file operation. Development builds do not check for updates. The
+20-minute delay reduces stale-cache risk but does not guarantee that deployment
+and all caches are current, particularly if release deployment is delayed.
+The release workflow supplies GitHub's publication time; a local package uses
+its packaging time instead.
+
 The experimental MCP Worker is deployed separately through the **Deploy MCP
 Worker** workflow. GitHub Pages continues to serve the application; Cloudflare
 serves MCP from `clearpcb-mcp.mikealex.workers.dev`. See

@@ -15,6 +15,7 @@ import { flushSettledChanges } from '../shared/ui/settled-input.js';
 import { McpBridge } from '../core/McpBridge.js';
 import { createMcpSessionUi } from './mcp-session.js';
 import { createMcpDesignTools } from './mcp-design-tools.js';
+import { checkForReleaseUpdate } from './release-update.js';
 
 /** @typedef {import('../core/ProjectDocument.js').ProjectData} ProjectData */
 /** @typedef {'schematic'|'pcb'} EditorMode */
@@ -102,6 +103,7 @@ export class AppBootstrap {
 
         this._setupLaunchQueue();
         this._schedulePcbPreload();
+        void checkForReleaseUpdate(this.project, this.schematicApp);
     }
 
     _isProjectBlank() {

@@ -47,6 +47,8 @@ jobs:
       - name: Run full regression gate
         run: node tools/regression.mjs
       - name: Package site
+        env:
+          RELEASE_PUBLISHED_AT: ${{ github.event.release.published_at }}
         run: node tools/package-release.mjs "$RELEASE_TAG"
       - name: Build KiCad library index
         # A GitLab outage must not block a release: the app falls back to live
