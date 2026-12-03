@@ -3,6 +3,9 @@ import { getBuiltInPackageOptions } from '../components/BuiltInPackages.js';
 import { BuiltInComponents } from '../components/BuiltInComponents.js';
 import { hasRectangleFrame, rectangleFramePoints } from '../shapes/rectangle-frame.js';
 import { SCHEMATIC_CONNECTION_TOLERANCE } from './component-pin-connectivity.js';
+import { Component } from '../components/Component.js';
+import { PcbPlacementState } from './PcbPlacementState.js';
+import { extractComponents } from './netlist.js';
 
 /** @typedef {import('./project-field-aliases.js').JsonRecord} JsonRecord */
 
@@ -19,6 +22,7 @@ const SCHEMATIC_SETTINGS_FIELDS = new Set([...GRID_FIELDS,
 const COMPONENT_FIELDS = fields('type', 'id', 'dn', 'x', 'y', 'rot', 'mir', 'ref', 'val', 'sr', 'sv', 'props', 'v', 'lk', 'pkg');
 const DEFINITION_FIELDS = fields('name', 'category', 'description', 'symbol', 'defaultReference', 'defaultValue',
     'defaultProperties', '_source', 'supplier_part_numbers', 'footprintShapes', 'footprintBBox', 'footprintName',
+    'mpn', 'manufacturer', 'lcscPartNumber', 'price', 'isBasic',
     'model3dObj', 'model3dUrl', 'model3dName', 'has3d');
 const SHAPE_COMMON_FIELDS = fields('id', 'type', 'c', 'l', 'lw', 'v', 'lk');
 /** @type {Record<string, Set<string>>} */
@@ -65,6 +69,39 @@ const ARTWORK_FIELDS = {
 const BOND_FIELDS = fields('componentId', 'pinNumber');
 const LEGACY_OPAMP_PINS = new Map([['+', '3'], ['-', '2'], ['OUT', '6']]);
 export const LEGACY_OPAMP_PAD_PIN = Symbol('legacyOpAmpPadPin');
+
+/**
+ * Validate normalized saved pad anchors against the same physical placements used on open.
+ * @param {Component[]} components
+ * @param {import('./PcbDocument.js').PcbData|null|undefined} pcb
+ */
+export function validatePcbPadBonds(components, pcb) {
+    if (!pcb?.tracks?.some(track => Object.keys(track.pdc || {}).length)) return;
+    const state = new PcbPlacementState();
+    state.load(pcb.placements);
+    const placements = state.resolve(extractComponents({ components }), { persistAutoSlots: false });
+    for (const [trackIndex, track] of pcb.tracks.entries()) {
+        for (const [nodeId, connection] of Object.entries(track.pdc || {})) {
+            const path = `pcb.tracks[${trackIndex}].pdc.${nodeId}`;
+            const node = track.nd?.[nodeId];
+            if (!node) throw new Error(`${path}: Pad bond references a missing track node.`);
+            const placement = placements.get(String(connection.componentId));
+            if (!placement) throw new Error(`${path}: Pad bond references a missing component placement.`);
+            const pad = placement.pads.get(String(connection.pinNumber))
+                || [...placement.pads.values()].find(candidate =>
+                    String(candidate.number) === String(connection.pinNumber));
+            if (!pad) throw new Error(`${path}: Pad bond references a missing physical pad.`);
+            if (Reflect.has(connection, LEGACY_OPAMP_PAD_PIN)) {
+                node[0] = pad.x;
+                node[1] = pad.y;
+                Reflect.deleteProperty(connection, LEGACY_OPAMP_PAD_PIN);
+            }
+            if (Math.hypot(node[0] - pad.x, node[1] - pad.y) > 0.001) {
+                throw new Error(`${path}: Pad bond node must be at the physical pad position [${pad.x}, ${pad.y}].`);
+            }
+        }
+    }
+}
 
 /** @param {unknown} value */
 function numberedSnippet(value) {
@@ -566,9 +603,23 @@ export class ProjectIntegrityError extends Error {
  * @param {unknown} data
  */
 export function storableProject(data) {
+    /** @type {import('./ProjectDocument.js').ProjectData} */
     let normalized;
     try {
-        normalized = validateEditableProject(data);
+        normalized = /** @type {import('./ProjectDocument.js').ProjectData} */ (validateEditableProject(data));
+        if (normalized.pcb?.tracks?.some(track => Object.keys(track.pdc || {}).length)) {
+            const schematic = normalized.schematic;
+            const definitions = new Map(BuiltInComponents.map(definition => [definition.name, definition]));
+            const components = schematic.components.map(item => {
+                const embedded = schematic.defs?.[item.dn];
+                const definition = embedded || definitions.get(item.dn);
+                if (!definition) throw new Error(`Missing component definition: ${item.dn}`);
+                return new Component(embedded && (!definition._source || definition._source === 'Built-in')
+                    ? { ...definition, _source: 'Project' } : definition,
+                { id: item.id, reference: item.ref, value: item.val, packageId: item.pkg });
+            });
+            validatePcbPadBonds(components, normalized.pcb);
+        }
     } catch (error) {
         throw new ProjectIntegrityError(error instanceof Error ? error.message : String(error));
     }

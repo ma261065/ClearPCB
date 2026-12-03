@@ -209,7 +209,21 @@ export function renderBoardShape(app, shape, opts = {}) {
             el.appendChild(segmentEl);
         }
     }
-    const root = st.isHoleLayer ? insideStrokeGroup(el) : el;
+    let root = st.isHoleLayer ? insideStrokeGroup(el) : el;
+    if (shape.kind === 'image' && isHovered && !isSelected) {
+        const group = document.createElementNS(NS, 'g');
+        group.appendChild(root);
+        const outline = document.createElementNS(NS, 'path');
+        outline.setAttribute('class', 'pcb-image-hover-outline');
+        outline.setAttribute('d', shapePathD(shape));
+        outline.setAttribute('fill', 'none');
+        outline.setAttribute('stroke', shapeHoverColor(shape));
+        outline.setAttribute('stroke-width', '1');
+        outline.setAttribute('vector-effect', 'non-scaling-stroke');
+        outline.setAttribute('pointer-events', 'none');
+        group.appendChild(outline);
+        root = group;
+    }
     root.setAttribute('data-board-shape-layer', shape.layer || '');
     app.getLayerGroup(st.targetLayer)?.appendChild(root);
     shapeElements(app).set(shape.id, root);

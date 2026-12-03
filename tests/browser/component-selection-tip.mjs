@@ -31,9 +31,9 @@ export const scenarios = [{
             setPcbSelection(app, [{ kind: 'component', object: 'tip-probe' }]);
             app.setPcbStatus();
         });
-        assert.equal(await page.locator('#pcbStatusTip').textContent(), TIP);
-        assert.equal(await page.locator('#pcbStatusTip').isVisible(), true);
+        assert.equal(await page.locator('#pcbStatusMessage').textContent(), TIP);
+        assert.equal(await page.locator('#pcbStatusMessage').isVisible(), true);
         await page.evaluate(() => window.bootstrap.pcbApp.selectComponent(null));
-        assert.notEqual(await page.locator('#pcbStatusTip').textContent(), TIP);
+        assert.notEqual(await page.locator('#pcbStatusMessage').textContent(), TIP);
     },
 }];

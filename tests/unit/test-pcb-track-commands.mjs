@@ -20,7 +20,9 @@ const track = new Track({
     graphNodes: { n0: { x: 1.234567, y: -2.345678 }, n1: { x: 10, y: 0 }, n2: { x: 20, y: 0 } },
     graphEdges: { e0: { from: 'n0', to: 'n1' }, e1: { from: 'n1', to: 'n2' } },
     edgeLayers: { e1: 'bottom-copper' }, edgeWidths: { e1: 0.456789 }, edgeBulges: { e0: 0.123456 },
-    nodeCornerRadii: { n1: 0.567891 }, padConnections: { n0: { componentId: 'R1', pinNumber: '1' } },
+    nodeCornerRadii: { n1: 0.567891 }, padConnections: {
+        n0: { componentId: 'R1', pinNumber: '1' }, n2: { componentId: 'R2', pinNumber: '2' },
+    },
     sourceBoardShape: { id: 'source-line', kind: 'line', layer: 'hole', plated: true, lineWidth: 0.234567,
         points: [{ x: 1.234567, y: -2.345678 }, { x: 20, y: 0 }], segmentBulges: { 0: 0.123456 } },
 });
@@ -44,6 +46,8 @@ const move = new MoveVertexCommand(track, 'n0', 1.234567, -2.345678, Math.PI, -M
 history.execute(move);
 assert.equal(track._bounds, null, 'Node edits invalidate entity geometry without rendering');
 assert.deepEqual(track.nodes.get('n0'), { x: Math.PI, y: -Math.E });
+assert.equal(track.padConnections.has('n0'), false, 'Moving a node away detaches its old physical pad bond');
+assert.deepEqual(track.padConnections.get('n2'), { componentId: 'R2', pinNumber: '2' }, 'Other pad bonds remain intact');
 assert.deepEqual(model.serializeEntities().tracks[1].nd.n0, [3.142, -2.718]);
 assert.equal(track.nodes.get('n0').x, Math.PI, 'Saving leaves live coordinates unrounded');
 states.push(state());

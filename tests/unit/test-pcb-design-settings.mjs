@@ -79,7 +79,7 @@ function addElement(id, tag = 'div') {
 function fixture(prepareModel = () => {}) {
     installFakeDom();
     for (const id of ['ribbonPCB', 'pcbCanvasContainer', 'pcbCursorPos', 'pcbGridSnap',
-        'pcbViewportInfo', 'pcbZoomPercent', 'pcbStatusTip', 'pcbModeStatus', 'pcbDocTitle']) {
+        'pcbViewportInfo', 'pcbZoomPercent', 'pcbStatusMessage', 'pcbDocTitle']) {
         addElement(id);
     }
     const project = new ProjectDocument();

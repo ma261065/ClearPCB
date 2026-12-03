@@ -328,6 +328,12 @@ are outside the gate, like copper following a PCB part.
 
 ## Startup and Component Picker
 
+The PWA file handler opens `index.html?launch=file`, marking a file-open launch
+before editor construction. These launches skip autosave recovery and keep the
+welcome splash hidden while the launch file is read and loaded. Failed opens
+show an error dialog and restore the splash if the project is still blank.
+Normal startup and closing without saving retain the welcome screen.
+
 Schematic startup immediately starts KiCad index loading in the background,
 without awaiting the download, to minimize the wait on first picker use.
 Opening the Online picker or starting a search joins the shared in-flight load,

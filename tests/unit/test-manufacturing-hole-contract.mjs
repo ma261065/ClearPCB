@@ -157,4 +157,33 @@ command.undo();
 assert.equal(generatePickAndPlace(csvPlacement()), originalCsv);
 assert.throws(() => generatePickAndPlace(new Map([['top', { reference: 'U2', side: 'top', mirror: true }]])),
     /U2 is mirrored/);
+
+for (const side of ['top', 'bottom']) {
+    for (const [rotation, expected] of [
+        [0, '0.00'], [90, '270.00'], [180, '180.00'], [270, '90.00'],
+        [-90, '90.00'], [450, '270.00'], [-450, '90.00'], [720, '0.00'],
+        [37.25, '322.75'], [0.001, '0.00'],
+    ]) {
+        const placement = { reference: 'U1', x: 12.5, y: -8.25, side, rotation };
+        const csv = generatePickAndPlace(new Map([['u1', placement]]));
+        const [header, row] = csv.trim().split('\r\n');
+        const fields = Object.fromEntries(header.split(',').map((name, i) => [name, row.split(',')[i]]));
+        const label = `${side}, rotation ${rotation}`;
+        assert.equal(fields.Rotation, expected, `${label}: assembly uses normalized CCW degrees`);
+        assert.equal(fields.Layer, side === 'bottom' ? 'Bottom' : 'Top', label);
+        const angle = Number(fields.Rotation) * Math.PI / 180;
+        for (const pad of [{ dx: -2, dy: 1 }, { dx: 3, dy: -0.5 }]) {
+            const x = side === 'bottom' ? -pad.dx : pad.dx;
+            const y = -pad.dy;
+            const exported = {
+                x: Number(fields['Mid X']) + x * Math.cos(angle) - y * Math.sin(angle),
+                y: Number(fields['Mid Y']) + x * Math.sin(angle) + y * Math.cos(angle),
+            };
+            const board = placementPose(placement).xf(pad.dx, pad.dy);
+            assert.ok(Math.abs(exported.x - board.x) < 0.001
+                && Math.abs(exported.y + board.y) < 0.001,
+            `${label}: assembly rotation reconstructs the Gerber/Y-up pad position`);
+        }
+    }
+}
 console.log('PASS imported round/slotted NPTH, PTH slot axes, save/load, detached fabrication, full-slot pour clearance, edge routing/panels and mirrored assembly preflight');

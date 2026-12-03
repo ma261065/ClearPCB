@@ -105,8 +105,8 @@ primary press to the active tool through `pressPcbTool`, and pointer movement
 with no interaction under way to its hover (`hoverPcbTool`).
 
 `pcb/modules/pcb-tools.js` holds one entry per tool (`PCB_TOOLS`): its press, its
-hover or cursor preview (`follow`), the layers it places on (`targets`), the layer
-the status bar names and the tip it shows, its Properties panel and its ribbon button. The press, hover,
+hover or cursor preview (`follow`), the layers it places on (`targets`), its
+status-bar tip, its Properties panel and its ribbon button. The press, hover,
 status bar, ribbon, Properties and placement checks all read that entry, and each
 tool's press lives in its owner module (`pressViaTool` in `via-tool.js`,
 `pressTextTool` in `text-properties.js`, …). `pressPcbTool` refuses to start a
@@ -310,8 +310,32 @@ policy.
 
 ## Selection
 
-`syncPcbSelection()` runs on every hover and click query, so it reuses one
-adapter per model object (adapters read live state lazily). It rebuilds the
+Normal PCB hover and click share target priority: a footprint pin selects its
+owning component first; otherwise another object under the pointer takes
+precedence over the component body. The component boundary is the fallback when
+no such object is hit. Overlapping pins prefer the active copper side, then
+topmost placement order. Selected edit handles take precedence over underlying
+pins, so a track midpoint's (+) handle still inserts a node over a component pad.
+Selected track copper also takes precedence over pins: dragging moves the whole
+track or refined segment, and click-release refines the segment or node without
+selecting the component. Deselecting the track restores normal pin priority.
+Moving a track node away from its original position drops its old pad bond,
+including nodes moved indirectly by a via or standalone pad. Undo restores both
+the original position and bond; redo detaches it again.
+Shift+Click still cycles the complete overlap list, including opposite-side
+components and objects beneath pins.
+
+Net hover highlights every physical footprint pad sharing a logical pin number,
+including segmented thermal pads. Logical netlist pins expand to their physical
+pad IDs once per highlight pass, so an explicit track connection to one thermal
+pad does not double-highlight it. Track and segment selection still highlight
+their specific physical pad connections.
+
+`syncPcbSelection()` runs on click queries and on hover when track or via
+add/remove commands have changed the entries. Those commands also clear the old net hover
+so the next pointer update redraws the current connectivity, including after
+undo or redo. Selection sync reuses one adapter per model object (adapters read
+live state lazily). It rebuilds the
 entry list and selection flags only when the set of entities changes;
 otherwise it calls `SelectionManager.invalidateHitCache()` and
 `SelectionManager.invalidateSelectionCache()`. Pad bounds and copper-fill
@@ -402,6 +426,16 @@ clip paths in the editor's `<defs data-pcb-defs>`. During image rotation,
 explicit refreshes and viewport updates keep using the settled cut cache, so
 settled pour holes remain until drop. Discarded rotations do not repour
 unchanged copper.
+
+The 2D editor's `pcb/modules/layer-groups.js` paints bottom-side layers before
+top-side layers, including silk and document artwork. Filled bottom-side images
+therefore stay behind top-side tracks, pads and artwork. Drill openings, vias,
+holes and interaction overlays retain their shared foreground groups.
+
+Image hover (including net hover) also draws the image's rectangular frame with
+a one-pixel, non-scaling stroke in its hover color. The frame follows rotation
+and clears with the hover; selected images retain their existing selection
+outline. Hover frames are excluded from exports and panel previews.
 
 Copper-removal hatching is drawn by `pcb/modules/removal-hatch.js` as an SVG
 `<pattern>` fill in the same editor-owned `<defs data-pcb-defs>`. It is not a

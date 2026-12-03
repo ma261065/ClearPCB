@@ -234,8 +234,11 @@ class Row {
                 this.positionStepDirection = pointer
                     ? (/** @type {PointerEvent} */ (event).clientY < this.control.getBoundingClientRect().top + this.control.offsetHeight / 2 ? 1 : -1)
                     : /** @type {KeyboardEvent} */ (event).key === 'ArrowUp' ? 1 : -1;
+                this.pointerPositionStep = pointer;
+                this.pointerPositionValue = this.control.value === display(this.field, this.field.value)
+                    ? this.field.value : Number(this.control.value);
             }
-            if (this.field.numberFormat === 'position' && this.control.value === display(this.field, this.field.value)) {
+            if (!pointer && this.field.numberFormat === 'position' && this.control.value === display(this.field, this.field.value)) {
                 this.control.value = String(this.field.value);
             }
             setAttr(this.control, 'step', this.field.step);
@@ -291,10 +294,20 @@ class Row {
         const preview = event => {
             if (event?.type === 'input') steppedText = '';
             // Text the renderer showed (not typed or stepped) is not an edit, as in a browser.
-            if (input.value === this.shown) return;
+            if (input.value === this.shown && !this.steppingNumber) return;
             let value = parse();
+            if (event?.type === 'input' && this.steppingNumber && this.pointerPositionStep
+                && this.field.numberFormat === 'position' && Number.isFinite(this.pointerPositionValue)) {
+                const stepper = /** @type {HTMLInputElement} */ (input.cloneNode());
+                stepper.value = String(this.pointerPositionValue);
+                if (this.positionStepDirection > 0) stepper.stepUp();
+                else stepper.stepDown();
+                value = stepper.valueAsNumber;
+                if (Number.isFinite(value) && this.field.normalize) value = this.field.normalize(value);
+                this.pointerPositionValue = value;
+            }
             // A rounded display can make a held native spinner repeat its previous grid value.
-            if (event?.type === 'input' && this.steppingNumber && this.field.numberFormat === 'position'
+            if (event?.type === 'input' && this.steppingNumber && !this.pointerPositionStep && this.field.numberFormat === 'position'
                 && Number.isFinite(value) && this.positionStepDirection * (value - this.field.value) <= 1e-9) {
                 value = this.field.value + this.positionStepDirection * /** @type {number} */ (this.field.step);
             }
@@ -311,6 +324,10 @@ class Row {
                 }
                 if (this.steppingNumber && this.field.formatStepped) input.value = display(this.field, value);
                 this.field.preview?.(value);
+                // A step can change the exact position without changing its rounded text;
+                // in that case the browser does not fire a change event.
+                if (event?.type === 'input' && this.steppingNumber && this.pointerPositionStep
+                    && this.field.numberFormat === 'position' && input.value === this.shown) settled.schedule();
             } else if (this.field.cancel?.()) {
                 this.invalidNumberCanceled = true;
             }
@@ -331,7 +348,7 @@ class Row {
                 this.restore();
             }
         };
-        bindSettledChange(input, commitCurrent);
+        const settled = bindSettledChange(input, commitCurrent);
         input.addEventListener('blur', commitCurrent);
         input.addEventListener('keydown', event => {
             if (!['ArrowUp', 'ArrowDown'].includes(event.key)) this.steppingNumber = false;

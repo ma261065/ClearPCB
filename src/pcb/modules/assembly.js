@@ -8,7 +8,8 @@
  * Coordinate system: ClearPCB stores placement geometry in SVG-Y-down
  * millimetres (positive Y points down on screen). Pick-and-place files use
  * the conventional Y-up board space, so the centroid exporter negates every
- * Y value at emission time — matching the Gerber exporter's convention.
+ * Y value and clockwise rotation at emission time — matching the Gerber
+ * exporter's coordinate convention and the assembly format's CCW angles.
  */
 
 /**
@@ -54,39 +55,49 @@ function compareRefs(a, b) {
 /**
  * Build a Bill of Materials CSV from the current placements.
  *
- * Identical parts (same value + footprint) are grouped into a single line
+ * Identical parts (same value, footprint and purchasing metadata) share a line
  * with an aggregate quantity and a comma-separated designator list.
  *
  * @param {Map<string, {reference?: string, value?: string, footprint?: string}>} placements
+ * @param {Array<Pick<import('../../components/Component.js').Component, 'id'|'definition'>>} [components]
  * @returns {string} CSV text (with header row)
  */
-export function generateBOM(placements) {
-    /** @type {Map<string, {value: string, footprint: string, refs: string[]}>} */
+export function generateBOM(placements, components = []) {
+    const definitions = new Map(components.map(component => [component.id, component.definition]));
+    /** @type {Map<string, {fields: string[], refs: string[], quantity: number}>} */
     const groups = new Map();
 
-    for (const [, pl] of placements) {
-        const value = pl.value || '';
-        const footprint = pl.footprint || '';
+    for (const [id, pl] of placements) {
+        const definition = definitions.get(id);
+        const supplierPart = definition?.supplier_part_numbers?.LCSC || definition?.lcscPartNumber || '';
+        const partClass = supplierPart && typeof definition?.isBasic === 'boolean'
+            ? definition.isBasic ? 'Basic Part' : 'Extended Part' : '';
+        const fields = [
+            pl.value || '', pl.footprint || '', definition?.mpn || '', definition?.manufacturer || '',
+            supplierPart ? 'LCSC' : '', supplierPart, partClass,
+        ];
         const reference = pl.reference || '';
-        const key = `${value}\u0000${footprint}`;
+        const key = JSON.stringify(fields);
         let g = groups.get(key);
         if (!g) {
-            g = { value, footprint, refs: [] };
+            g = { fields, refs: [], quantity: 0 };
             groups.set(key, g);
         }
+        g.quantity++;
         if (reference) g.refs.push(reference);
     }
 
-    const lines = ['Item,Quantity,Value,Footprint,Designators'];
+    const lines = ['ID,Name,Designator,Footprint,Quantity,Manufacturer Part,Manufacturer,Supplier,Supplier Part,JLCPCB Part Class'];
     const sorted = [...groups.values()].sort((a, b) => {
-        if (a.value !== b.value) return a.value < b.value ? -1 : 1;
-        return a.footprint < b.footprint ? -1 : a.footprint > b.footprint ? 1 : 0;
+        if (a.fields[0] !== b.fields[0]) return a.fields[0] < b.fields[0] ? -1 : 1;
+        return a.fields[1] < b.fields[1] ? -1 : a.fields[1] > b.fields[1] ? 1 : 0;
     });
 
     let item = 1;
     for (const g of sorted) {
         const refs = g.refs.sort(compareRefs);
-        lines.push(csvRow([item, refs.length, g.value, g.footprint, refs.join(', ')]));
+        const [name, footprint, ...metadata] = g.fields;
+        lines.push(csvRow([item, name, refs.join(','), footprint, g.quantity, ...metadata]));
         item++;
     }
 
@@ -97,7 +108,8 @@ export function generateBOM(placements) {
  * Build a Pick-and-Place (centroid) CSV from the current placements.
  *
  * Coordinates are the component centre (placement origin), emitted in Y-up
- * millimetres. Rotation is in degrees. Layer is reported as Top/Bottom.
+ * millimetres. Rotation is counter-clockwise in degrees, rounded to two
+ * decimals in [0, 360). Layer is reported as Top/Bottom.
  *
  * @param {Map<string, {reference?: string, value?: string, footprint?: string, x?: number, y?: number, rotation?: number, side?: string, mirror?: boolean}>} placements
  * @returns {string} CSV text (with header row)
@@ -117,7 +129,8 @@ export function generatePickAndPlace(placements) {
         const x = (pl.x || 0).toFixed(4);
         // App stores Y-down; pick-and-place files are Y-up.
         const y = (-(pl.y || 0)).toFixed(4);
-        const rot = ((pl.rotation || 0) % 360).toFixed(2);
+        const rotation = ((-(pl.rotation || 0) % 360) + 360) % 360;
+        const rot = (Math.round(rotation * 100) / 100 % 360).toFixed(2);
         lines.push(csvRow([
             pl.reference || '',
             pl.value || '',

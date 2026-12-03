@@ -35,6 +35,8 @@ export class AppBootstrap {
         this.startupRecents = document.getElementById('startupRecents');
         this.startupOpen = document.getElementById('startupOpen');
         this.startupContinue = document.getElementById('startupContinue');
+        this._openingLaunchFile = 'launchQueue' in window
+            && new URLSearchParams(window.location?.search || '').get('launch') === 'file';
         /** @type {PcbPreloadHandle|null} */
         this._pcbPreloadHandle = null;
         /**
@@ -82,6 +84,12 @@ export class AppBootstrap {
 
         // The schematic editor registers itself as the project's UI-host
         // view (and injects the file lifecycle) from its constructor.
+        if (this._openingLaunchFile) {
+            /** @type {Window & {_launchFile?: boolean}} */ (window)._launchFile = true;
+            const url = new URL(window.location.href);
+            url.searchParams.delete('launch');
+            window.history.replaceState(window.history.state, '', url);
+        }
         this.schematicApp = new this._services.SchematicApp(this.project);
 
         this._bindModeTabs();
@@ -117,7 +125,7 @@ export class AppBootstrap {
         this.startupContinue?.addEventListener('click', () => this._continueFromStartupSplash());
         this.startupSplash.addEventListener('keydown', event => this._trapStartupSplashFocus(event));
 
-        if (this._isProjectBlank()) await this._showStartupSplash();
+        if (!this._openingLaunchFile && this._isProjectBlank()) await this._showStartupSplash();
         else this._hideStartupSplash();
     }
 
@@ -130,6 +138,7 @@ export class AppBootstrap {
                 if (await this.project.openRecent(name)) this._hideStartupSplash();
             },
         });
+        if (this._openingLaunchFile) return;
         this.startupSplash.hidden = false;
         ModalManager.push('startup-splash', () => this._continueFromStartupSplash());
         this.startupOpen?.focus();
@@ -327,17 +336,21 @@ export class AppBootstrap {
         const consumeLaunch = async (launchParams) => {
             if (!launchParams.files?.length) return;
 
-            // Signal to SchematicApp to skip auto-save recovery path for launch-open flow.
             /** @type {Window & {_launchFile?: boolean}} */ (window)._launchFile = true;
-
+            this._openingLaunchFile = true;
+            this._hideStartupSplash();
             const fileHandle = launchParams.files[0];
-            const file = await fileHandle.getFile();
-
+            let opened = false;
             try {
+                const file = await fileHandle.getFile();
                 const data = await readProjectFile(file);
-                this._loadLaunchDocument(fileHandle, data);
+                opened = await this._loadLaunchDocument(fileHandle, data);
             } catch (error) {
                 console.error('Failed to open file:', error);
+                await this.schematicApp?.alert('Failed to open file: ' + errorMessage(error), { title: 'Open Failed' });
+            } finally {
+                this._openingLaunchFile = false;
+                if (!opened && this._isProjectBlank()) await this._showStartupSplash();
             }
         };
         launchQueue.setConsumer(consumeLaunch);
@@ -347,40 +360,29 @@ export class AppBootstrap {
      * @param {{name: string}} fileHandle
      * @param {ProjectData} data
      */
-    _loadLaunchDocument(fileHandle, data) {
-        const tryLoad = async () => {
-            if (!this.schematicApp?.fileManager) {
-                setTimeout(tryLoad, 100);
-                return;
-            }
-
-            const app = this.schematicApp;
-            if (app.fileManager.saving || app.fileManager.loading) {
-                app.alert('Wait for the current file operation to finish.', { title: 'Open Failed' });
-                return;
-            }
-            if ((this.project?.isDirty ?? app.fileManager.isDirty)
-                && !await app.confirm('You have unsaved changes. Open another file anyway?',
-                    { title: 'Unsaved Changes', okText: 'Yes', cancelText: 'No', defaultCancel: true })) return;
-            try {
-                const repaired = repairDuplicateIds(data);
-                await this.project.load(repaired.data);
-                await app.fileManager.adoptOpen({ handle: fileHandle, fileName: fileHandle.name });
-                this._hideStartupSplash();
-                this.switchMode('schematic');
-                app.fitToContent?.();
-                this.project.notifyDocumentReplaced('open');
-                const message = duplicateIdRepairMessage(repaired);
-                if (message) {
-                    app.fileManager.setDirty(true);
-                    await app.alert(`Opened ${fileHandle.name}. ${message}`, { title: 'File Repaired' });
-                }
-            } catch (error) {
-                app.alert('Failed to open file: ' + errorMessage(error), { title: 'Open Failed' });
-            }
-        };
-
-        void tryLoad();
+    async _loadLaunchDocument(fileHandle, data) {
+        const app = this.schematicApp;
+        if (!app?.fileManager) throw new Error('The schematic editor is not ready to open a file.');
+        if (app.fileManager.saving || app.fileManager.loading) {
+            await app.alert('Wait for the current file operation to finish.', { title: 'Open Failed' });
+            return false;
+        }
+        if ((this.project.isDirty ?? app.fileManager.isDirty)
+            && !await app.confirm('You have unsaved changes. Open another file anyway?',
+                { title: 'Unsaved Changes', okText: 'Yes', cancelText: 'No', defaultCancel: true })) return false;
+        const repaired = repairDuplicateIds(data);
+        await this.project.load(repaired.data);
+        await app.fileManager.adoptOpen({ handle: fileHandle, fileName: fileHandle.name });
+        this._hideStartupSplash();
+        this.switchMode('schematic');
+        app.fitToContent?.();
+        this.project.notifyDocumentReplaced('open');
+        const message = duplicateIdRepairMessage(repaired);
+        if (message) {
+            app.fileManager.setDirty(true);
+            await app.alert(`Opened ${fileHandle.name}. ${message}`, { title: 'File Repaired' });
+        }
+        return true;
     }
 }
 

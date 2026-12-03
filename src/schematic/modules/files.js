@@ -6,7 +6,7 @@ import { deserializeComponent } from '../../core/SchematicDocument.js';
 import { serializeGridSettings, restoreGridSettings } from '../../shared/ui/viewport.js';
 import { cancelSchematicInteractions } from './schematic-interaction-routing.js';
 import { cancelSchematicPropertyPreview } from './properties.js';
-import { errorMessage } from '../../core/errors.js';
+import { errorMessage, isAbortError } from '../../core/errors.js';
 import { duplicateIdRepairMessage, repairDuplicateIds } from '../../core/project-format.js';
 import { showSaveToast } from './ribbon.js';
 import { updateUndoRedoButtons } from './ui-utils.js';
@@ -423,14 +423,15 @@ export async function saveFileAs(app) {
  * @returns {Promise<SaveResult>}
  */
 async function writeDocument(app, saveAs) {
-    let data;
     try {
-        data = serializeProjectDocument(app);
+        const data = serializeProjectDocument(app);
+        return await (saveAs ? app.fileManager.saveAs(data) : app.fileManager.save(data));
     } catch (error) {
-        console.error('Save snapshot failed:', error);
-        return { success: false, error: error instanceof Error ? error.message : String(error) };
+        if (isAbortError(error)) return { success: false, cancelled: true };
+        console.error('Save failed:', error);
+        return { success: false, error: errorMessage(error),
+            errorName: error instanceof Error ? error.name : undefined };
     }
-    return /** @type {Promise<SaveResult>} */ (saveAs ? app.fileManager.saveAs(data) : app.fileManager.save(data));
 }
 
 /**

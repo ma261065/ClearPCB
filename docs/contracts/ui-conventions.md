@@ -4,6 +4,13 @@ Both editors' status bars align labels, monospace values, hints and filenames
 on a shared text baseline rather than vertically centering their different font
 boxes. The status bar retains its 24 px height.
 
+The PCB status bar shows contextual tips, explicit messages and progress, not
+a tool/layer summary. Tips and explicit messages share one status area: a new tip
+or message replaces the previous feedback. Repeated refreshes of an unchanged
+tip do not overwrite newer messages. Explicit messages expire after 15 seconds
+unless replaced; contextual tips remain while applicable. Filenames are not
+truncated to make room for a separate export message.
+
 Placing a NetLabel directly on a schematic pin names that pin's PCB net without
 requiring a wire. If the pin already has a wire, the label names the connected
 wire net too. Same-named labels join their pins, and the label spelling is
@@ -415,6 +422,8 @@ a canvas drag. Directly typed coordinates may fall between grid steps; the grid
 increment constrains the spinner and Arrow keys, not number-field validity.
 PCB component, pad, via, track-node, board-shape, image and outline X/Y positions display
 exactly three decimal places, padded with zeros. They follow drag previews live.
+Clicking a position field preserves its formatted display, without rounding the
+underlying coordinate or replacing an in-progress typed edit.
 Track-node position edits preview the connected segments without changing the
 saved graph until committed, and support cancellation and undo/redo. Moving a
 pad-connected node away disconnects its pad link, just like dragging it.

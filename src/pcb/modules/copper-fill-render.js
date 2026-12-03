@@ -11,14 +11,46 @@
  * tracks and pads paint on top of the pour.
  */
 
-import { pcbLayerSelectionColor } from './layers.js';
+import { pcbLayerHoverColor, pcbLayerSelectionColor } from './layers.js';
 import { getComputedFill } from './computed-fill-cache.js';
+import { isPcbSelected } from './selection-registry.js';
 
 /** @typedef {import('../../shapes/copper-fill.js').CopperFill} CopperFill */
 /** @typedef {{x: number, y: number}} Point */
 /** @typedef {{outer?: Point[], holes?: Point[][]}} ComputedFillPolygon */
+/** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 
 const NS = 'http://www.w3.org/2000/svg';
+/** @type {WeakSet<CopperFill>} */
+const hoveredFills = new WeakSet();
+/** @type {WeakMap<PcbEditor, CopperFill>} */
+const hoverOwners = new WeakMap();
+
+/** @param {PcbEditor} app @param {CopperFill|null} fill */
+export function hoverCopperFill(app, fill) {
+    const previous = hoverOwners.get(app) || null;
+    if (previous === fill) return;
+    if (previous) hoveredFills.delete(previous);
+    if (fill) {
+        hoveredFills.add(fill);
+        hoverOwners.set(app, fill);
+    } else hoverOwners.delete(app);
+    for (const changed of [previous, fill]) {
+        if (!changed) continue;
+        const outlines = app.getLayerGroup(fillGroupId(changed.layer))?.querySelectorAll('.pcb-fill-outline') || [];
+        for (const outline of outlines) {
+            if (outline.getAttribute('data-fill-id') === changed.id) {
+                outline.setAttribute('stroke', fillOutlineColor(changed, isPcbSelected(app, 'fill', changed)));
+            }
+        }
+    }
+}
+
+/** @param {CopperFill} fill @param {boolean} selected */
+function fillOutlineColor(fill, selected) {
+    return selected ? pcbLayerSelectionColor(fill.layer)
+        : hoveredFills.has(fill) ? pcbLayerHoverColor(fill.layer) : layerColor(fill.layer);
+}
 
 /** Map a copper layer id to its fill layer-group id. */
 /** @param {string} layer */
@@ -96,7 +128,7 @@ export function renderCopperFill(fill, getLayerGroup, opts = {}) {
         poly.setAttribute('class', 'pcb-fill-outline');
         poly.setAttribute('points', outline.map((p) => `${p.x},${p.y}`).join(' '));
         poly.setAttribute('fill', 'none');
-        poly.setAttribute('stroke', opts.selected ? pcbLayerSelectionColor(fill.layer) : color);
+        poly.setAttribute('stroke', fillOutlineColor(fill, !!opts.selected));
         poly.setAttribute('stroke-width', opts.selected ? '0.18' : '0.12');
         poly.setAttribute('stroke-dasharray', '0.6,0.4');
         poly.setAttribute('stroke-opacity', opts.selected ? '1' : '0.8');

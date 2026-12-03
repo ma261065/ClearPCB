@@ -922,6 +922,9 @@ export class Component {
             if (this.definition.supplier_part_numbers) {
                 json.def.supplier_part_numbers = this.definition.supplier_part_numbers;
             }
+            for (const key of ['mpn', 'manufacturer', 'lcscPartNumber', 'price', 'isBasic']) {
+                if (this.definition[key] != null) json.def[key] = this.definition[key];
+            }
             // Persist footprint pad geometry so the PCB editor can render
             // accurate footprints after save/reload. Round every coordinate to
             // 4 dp (0.1 µm) on the way out — KiCad ships pad/silk positions at

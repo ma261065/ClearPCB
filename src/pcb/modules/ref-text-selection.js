@@ -14,6 +14,7 @@ import { connectBoxOutlines } from '../../core/geometry.js';
 import { textColorForLayer } from './pcb-text.js';
 import { activeTextInlineEdit } from './text-inline-edit.js';
 import { refreshBoardView } from './refresh-state.js';
+import { appendComponentTextHighlight, removeComponentHighlights } from './component-selection.js';
 import {
     MoveRefTextCommand as ModelMoveRefTextCommand,
     RotateRefTextCommand as ModelRotateRefTextCommand,
@@ -25,6 +26,20 @@ import {
 /** @typedef {{refSize?: number, refStrokeWidth?: number, refRot?: number}} RefStyleState */
 
 const refOverlays = new WeakMap();
+/** @type {WeakMap<PcbEditor, string>} */
+const hoveredReferences = new WeakMap();
+
+/** @param {PcbEditor} app @param {string|null} componentId */
+export function hoverReferenceText(app, componentId) {
+    if (componentId && isPcbSelected(app, 'reftext', componentId)) componentId = null;
+    const previous = hoveredReferences.get(app) || null;
+    if (previous === componentId) return;
+    if (previous) removeComponentHighlights(app.placements.get(previous), 'pcb-ref-hover');
+    if (componentId) {
+        hoveredReferences.set(app, componentId);
+        appendComponentTextHighlight(app.placements.get(componentId), 'pcb-ref-hover', 0.65);
+    } else hoveredReferences.delete(app);
+}
 
 /** @param {Placement|null|undefined} placement */
 export function isRefTextLocked(placement) {

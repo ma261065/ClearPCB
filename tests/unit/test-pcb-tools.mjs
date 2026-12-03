@@ -6,7 +6,7 @@ const { PCB_LAYERS } = await import('../../src/pcb/modules/layers.js');
 const { pcbEditorFixture } = await import('./pcb-editor-fixture.mjs');
 const {
     PCB_TOOLS, PCB_TOOL_PRESETS, PCB_PLACEMENT_TOOLS, PCB_SHAPE_TOOLS, PCB_RIBBON_PLACEMENT_TOOLS,
-    normalizePcbTool, pcbToolLayer, pcbToolTargets, pcbToolTip, pressPcbTool,
+    normalizePcbTool, pcbToolTargets, pcbToolTip, pressPcbTool,
 } = await import('../../src/pcb/modules/pcb-tools.js');
 const { setPcbSelection } = await import('../../src/pcb/modules/selection-registry.js');
 const { Pad } = await import('../../src/shapes/pad.js');
@@ -77,12 +77,10 @@ try {
     for (const { layer, locked, visible } of saved) Object.assign(layer, { locked, visible });
 }
 
-// The real tools: their targets and status-bar layer follow their own settings.
+// The real tools' targets follow their own settings.
 assert.deepEqual(pcbToolTargets(app, 'via'), [{ id: 'vias' }]);
 assert.deepEqual(pcbToolTargets(app, 'hole'), [{ id: 'hole' }], 'a preset has targets');
 assert.deepEqual(pcbToolTargets(app, 'select'), []);
-assert.equal(pcbToolLayer(app, 'text'), pcbToolTargets(app, 'text')[0].id, 'the status bar names the layer the tool places on');
-assert.equal(pcbToolLayer(app, 'via'), 'top-silk', 'a tool without its own layer shows the active layer');
 
 // Each tool's status-bar tip comes from its entry.
 assert.match(pcbToolTip(app, 'track'), /SPACE to insert a via/);

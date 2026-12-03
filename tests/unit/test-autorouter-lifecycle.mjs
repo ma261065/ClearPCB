@@ -39,7 +39,7 @@ const routed = {
 function fixture() {
     const app = Object.assign(Object.create(PCBApp.prototype), {
         pcbDocument: new PcbDocument(), placements: new Map([['part', { pads: new Map() }]]),
-        netlist: [{ net: 'ORIGINAL', pins: [] }], currentTool: 'select', status: { modeStatus: null },
+        netlist: [{ net: 'ORIGINAL', pins: [] }], currentTool: 'select', status: { messageStatus: null },
         designSettings: { values: { router: 'maze' } },
         _layerGroups: new Map(),
         _shapeElements: new Map(),

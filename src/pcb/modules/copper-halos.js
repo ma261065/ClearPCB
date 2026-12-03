@@ -188,9 +188,19 @@ export function setHoverHighlight(app, hit) {
         for (const via of net.vias) {
             if (via !== selectedVia) drawViaHalo(app, via, HOVER_CLASS, HALO_OPACITY_HOVER);
         }
+        const drawnPads = new Set();
         for (const padKey of net.pads) {
             const [componentId, pinNumber] = padKey.split('|');
-            _drawSinglePadHighlight(app, componentId, pinNumber, HOVER_CLASS, HALO_OPACITY_HOVER);
+            const offsets = app.placements?.get(componentId)?.padOffsets
+                ?.filter(offset => String(offset.number) === pinNumber);
+            const padIds = offsets?.length
+                ? offsets.map(offset => String(offset.padId ?? offset.number)) : [pinNumber];
+            for (const padId of padIds) {
+                const key = `${componentId}|${padId}`;
+                if (drawnPads.has(key)) continue;
+                drawnPads.add(key);
+                _drawSinglePadHighlight(app, componentId, padId, HOVER_CLASS, HALO_OPACITY_HOVER);
+            }
         }
         for (const pad of net.standalonePads) {
             if (pad !== selectedPad) drawStandalonePadHalo(app, pad, HOVER_CLASS, HALO_OPACITY_HOVER);

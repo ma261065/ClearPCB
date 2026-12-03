@@ -259,6 +259,41 @@ export const scenarios = [
         },
     },
     {
+        name: 'pcb-position-spinner-pointer-uses-exact-coordinate',
+        async run(page, url) {
+            await openPcb(page, url);
+            await page.evaluate(async () => {
+                const app = window.bootstrap.pcbApp;
+                const [{ Pad }, { AddPadCommand }, { setPcbSelection }, { showPcbSelectionProperties }] = await Promise.all([
+                    import('/src/shapes/pad.js'), import('/src/pcb/modules/pad-commands.js'),
+                    import('/src/pcb/modules/selection-registry.js'), import('/src/pcb/modules/selection-interaction.js'),
+                ]);
+                const pad = new Pad({ x: 12.19249, y: -25 });
+                app.history.execute(new AddPadCommand(app, pad));
+                app.viewport.setGridSize(0.127);
+                setPcbSelection(app, [{ kind: 'pad', object: pad }]);
+                showPcbSelectionProperties(app);
+            });
+            const field = page.locator('#pcbPropPadX');
+            assert.equal(await field.inputValue(), '12.192');
+            const box = await field.boundingBox();
+            await page.mouse.click(box.x + box.width - 6, box.y + box.height * 0.75);
+            await page.waitForTimeout(700);
+            assert.equal(await page.evaluate(() => window.bootstrap.pcbApp.pcbDocument.pads[0].x), 12.192,
+                'Down arrow commits the exact grid point');
+            assert.equal(await field.inputValue(), '12.192', 'The arrow steps from the exact value, not the rounded display');
+            await page.mouse.click(box.x + box.width - 6, box.y + box.height * 0.25);
+            await page.waitForFunction(() => window.bootstrap.pcbApp.pcbDocument.pads[0].x === 12.319);
+            assert.equal(await field.inputValue(), '12.319');
+            await field.fill('12.34567');
+            await field.click({ position: { x: 8, y: 8 } });
+            assert.equal(await field.inputValue(), '12.34567', 'Clicking preserves an in-progress typed edit');
+            await page.mouse.click(box.x + box.width - 6, box.y + box.height * 0.25);
+            await page.waitForFunction(() => window.bootstrap.pcbApp.pcbDocument.pads[0].x === 12.446);
+            assert.equal(await field.inputValue(), '12.446', 'The arrow steps from the typed value');
+        },
+    },
+    {
         name: 'pcb-shape-position-fields-follow-drag',
         async run(page, url) {
             await openPcb(page, url);
@@ -266,7 +301,7 @@ export const scenarios = [
                 const app = window.bootstrap.pcbApp;
                 const { AddBoardShapeCommand } = await import('/src/pcb/modules/shape-commands.js');
                 const shapes = [
-                    { id: 'drag-circle', kind: 'circle', layer: 'top-silk', x: 25.2, y: -30, radius: 3, lineWidth: 0.2 },
+                    { id: 'drag-circle', kind: 'circle', layer: 'top-silk', x: 25.23456789, y: -30.12345678, radius: 3, lineWidth: 0.2 },
                     { id: 'drag-image', kind: 'image', layer: 'top-silk', name: 'Test', filled: true, lineWidth: 0.05,
                         points: [{ x: 45, y: -35 }, { x: 51, y: -35 }, { x: 51, y: -29 }, { x: 45, y: -29 }],
                         artwork: { width: 1, height: 1, rectangles: [{ x: 0, y: 0, width: 1, height: 1 }] } },
@@ -275,7 +310,7 @@ export const scenarios = [
                 app.viewport.snapToGrid = false;
             });
             for (const test of [
-                { x: 27.32, y: -27.88, grabX: 25.2, grabY: -30, field: '#pcbPropShapeX' },
+                { x: 27.32, y: -27.88, grabX: 25.23456789, grabY: -30.12345678, field: '#pcbPropShapeX' },
                 { x: 48, y: -32, field: '#pcbPropImageX' },
                 { x: 0, y: -50, field: '#pcbPropShapeX' },
             ]) {
@@ -288,6 +323,7 @@ export const scenarios = [
                 const from = await screenPoint(page, grabX, grabY);
                 const to = await screenPoint(page, grabX + 3.2, grabY + 2.1);
                 await page.mouse.move(from.x, from.y);
+                if (test.x === 27.32) await page.keyboard.down('Shift');
                 await page.mouse.down();
                 await page.mouse.move(to.x, to.y, { steps: 8 });
                 const during = await page.locator(test.field).inputValue();
@@ -297,6 +333,26 @@ export const scenarios = [
                 assert.ok(Number(during) - before > 2, `${test.field} at ${test.x},${test.y} follows the shape drag before release: ${before} -> ${during}`);
                 assert.ok(beforeY - Number(duringY) > 1.5, `${yField} follows the shape drag before release`);
                 await page.mouse.up();
+                if (test.x === 27.32) await page.keyboard.up('Shift');
+                if (test.x === 27.32) {
+                    const beforeClick = await page.evaluate(() => {
+                        const app = window.bootstrap.pcbApp;
+                        const circle = app.pcbDocument.boardShapes.find(shape => shape.id === 'drag-circle');
+                        return { x: circle.x, y: circle.y, undo: app.history.undoStack.length };
+                    });
+                    assert.notEqual(beforeClick.x, Number(beforeClick.x.toFixed(3)), 'The dragged circle retains off-grid precision');
+                    for (const selector of [test.field, yField]) {
+                        const field = page.locator(selector);
+                        const displayed = await field.inputValue();
+                        await field.click({ position: { x: 8, y: 8 } });
+                        assert.equal(await field.inputValue(), displayed, `${selector} keeps three decimals when clicked`);
+                    }
+                    assert.deepEqual(await page.evaluate(() => {
+                        const app = window.bootstrap.pcbApp;
+                        const circle = app.pcbDocument.boardShapes.find(shape => shape.id === 'drag-circle');
+                        return { x: circle.x, y: circle.y, undo: app.history.undoStack.length };
+                    }), beforeClick, 'Focusing position fields does not change geometry or history');
+                }
             }
         },
     },

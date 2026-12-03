@@ -4,13 +4,15 @@ import { PcbDocument } from '../../src/core/PcbDocument.js';
 import { rasterizePicture, pictureShape } from '../../src/shared/pcb/picture-raster.js';
 import { pointInPolygon } from '../../src/core/geometry.js';
 import { setBoardViewPanel } from '../../src/pcb/modules/refresh-state.js';
-import { installFakeDom } from './helpers/fake-dom.mjs';
+import { installFakeDom, fakeElement } from './helpers/fake-dom.mjs';
 import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
 
 installFakeDom();
 const { AddBoardShapeCommand, MoveBoardShapeCommand, ModifyBoardShapeCommand } = await import('../../src/pcb/modules/shape-commands.js');
 const { setPcbSelection, getPcbSelectionEntries } = await import('../../src/pcb/modules/selection-registry.js');
-const { boardShapeBounds, boardShapeHitTest, resolveBoardShapeGeometry } = await import('../../src/shared/pcb/board-shape-geometry.js');
+const { boardShapeBounds, boardShapeHitTest, resolveBoardShapeGeometry, shapePathD } = await import('../../src/shared/pcb/board-shape-geometry.js');
+const { renderBoardShape, getBoardShapeElement, removeBoardShapeElement, setBoardShapeHover, setBoardShapeNetHover, shapeHoverColor } = await import('../../src/pcb/modules/board-shape-render.js');
+const { rotatedImagePoints } = await import('../../src/pcb/modules/rotation-handle.js');
 const { serializeBoardShapes, cloneShapeGeometry } = await import('../../src/core/pcb-board-shapes.js');
 const { loadBoardShapes, translateShapeGeometry } = await import('../../src/pcb/modules/board-shapes.js');
 const { boardShapeClearanceOutlines } = await import('../../src/pcb/modules/copper-fill-geom.js');
@@ -115,4 +117,36 @@ for (const layer of ['top-silk', 'bottom-silk', 'top-copper', 'bottom-copper']) 
     assert.equal(image.layer, layer);
     assert.deepEqual(image.artwork.rectangles, raster.rectangles);
 }
-console.log('PASS single image import, transparent artwork, copper clearance, Gerber, save/load and move/layer undo/redo');
+{
+    const image = { ...pictureShape({ width: 3, height: 3,
+        rectangles: [{ x: 1, y: 1, width: 1, height: 1 }] }, { widthMm: 6, layer: 'top-copper' }), id: 'hover-image' };
+    image.points = rotatedImagePoints(image.points, { x: 0, y: 0 }, 37);
+    const layer = fakeElement('g');
+    const app = { ...pcbEditorStubs(), placements: new Map(), tracks: [], vias: [], texts: new Map(),
+        boardShapes: [image], viewport: { scale: 10 }, getLayerGroup: id => id === image.layer ? layer : null };
+    renderBoardShape(app, image, { interactionOnly: true, skipCopperUpdate: true });
+    const artworkPath = getBoardShapeElement(app, image.id).getAttribute('d');
+    const saved = serializeBoardShapes(app);
+    assert.equal(layer.querySelectorAll('.pcb-image-hover-outline').length, 0);
+    for (const netHover of [false, true]) {
+        if (netHover) setBoardShapeNetHover(app, [image]);
+        else setBoardShapeHover(app, image);
+        const outlines = layer.querySelectorAll('.pcb-image-hover-outline');
+        assert.equal(outlines.length, 1, 'Pointer and net hover each draw one image frame');
+        assert.equal(outlines[0].getAttribute('d'), shapePathD(image), 'The frame follows the rotated image, including transparent margins');
+        assert.notEqual(outlines[0].getAttribute('d'), artworkPath, 'The frame is not an outline of individual artwork pixels');
+        assert.equal(outlines[0].getAttribute('stroke-width'), '1');
+        assert.equal(outlines[0].getAttribute('vector-effect'), 'non-scaling-stroke');
+        assert.equal(outlines[0].getAttribute('stroke'), shapeHoverColor(image));
+        assert.equal(outlines[0].getAttribute('fill'), 'none');
+        assert.deepEqual(serializeBoardShapes(app), saved, 'The hover frame is not saved artwork');
+        if (netHover) setBoardShapeNetHover(app, []);
+        else setBoardShapeHover(app, null);
+        assert.equal(layer.querySelectorAll('.pcb-image-hover-outline').length, 0, 'Clearing hover removes the frame');
+        assert.equal(getBoardShapeElement(app, image.id).getAttribute('d'), artworkPath);
+    }
+    setBoardShapeHover(app, image);
+    removeBoardShapeElement(app, image.id);
+    assert.equal(layer.children.length, 0, 'Removing a hovered image leaves no orphaned outline');
+}
+console.log('PASS single image import, transparent artwork, copper clearance, Gerber, save/load, history and hover frames');

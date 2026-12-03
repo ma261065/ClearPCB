@@ -6,8 +6,9 @@
 
 const PCB_LAYER_GROUP_ORDER = Object.freeze([
     'board-outline',
-    'bottom-mask', 'top-mask',
-    'bottom-paste', 'top-paste',
+    // Finish bottom-side artwork before painting any top-side layers.
+    'bottom-mask',
+    'bottom-paste',
     // Copper pours sit directly beneath their copper layer so tracks and pads
     // paint on top of the flood fill.
     'bottom-fill', 'bottom-copper',
@@ -17,6 +18,11 @@ const PCB_LAYER_GROUP_ORDER = Object.freeze([
     // Copper-removal knockouts sit above all copper/pads on that side so they
     // visually cut copper, matching the 2D/3D board views.
     'bottom-copper-knockout',
+    'bottom-copper-track-labels',
+    'bottom-silk',
+    'bottom-document',
+    'top-mask',
+    'top-paste',
     'top-fill', 'top-copper',
     'top-pad-numbers',
     'top-copper-knockout',
@@ -24,13 +30,11 @@ const PCB_LAYER_GROUP_ORDER = Object.freeze([
     'vias',
     // Track labels remain readable where a connected track terminates beneath a
     // via, while still following copper-layer visibility.
-    'bottom-copper-track-labels',
     'top-copper-track-labels',
-    'bottom-silk', 'top-silk',
+    'top-silk',
     // LOD placeholders cover footprints when zoomed far enough out that full
     // detail is sub-pixel.
     'fp-lod',
-    'bottom-document',
     'top-document',
     'hole',
     'ratlines',

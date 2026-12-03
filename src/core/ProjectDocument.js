@@ -1,5 +1,5 @@
 import { FileManager } from './FileManager.js';
-import { LEGACY_OPAMP_PAD_PIN, validateEditableProject } from './project-format.js';
+import { validateEditableProject, validatePcbPadBonds } from './project-format.js';
 import { compactProjectAliases } from './project-field-aliases.js';
 import { SchematicDocument } from './SchematicDocument.js';
 import { PcbDocument } from './PcbDocument.js';
@@ -8,41 +8,6 @@ import { extractComponents } from './netlist.js';
 import { createPcbFootprint } from './pcb-footprint.js';
 import { disconnectIncompatiblePadNodes, repositionPadConnectedNodes } from './pcb-placement-geometry.js';
 import { flushSettledChanges } from '../shared/ui/settled-input.js';
-
-const BOND_POSITION_TOLERANCE = 0.001;
-
-/**
- * @param {{components: import('../components/Component.js').Component[]}} schematicPrepared
- * @param {import('./PcbDocument.js').PcbPreparedData} pcbPrepared
- * @param {import('./PcbDocument.js').PcbData|null|undefined} pcbData
- */
-function validatePcbPadBonds(schematicPrepared, pcbPrepared, pcbData) {
-    const state = new PcbPlacementState();
-    state.load(pcbData?.placements);
-    const placements = state.resolve(extractComponents(schematicPrepared), { persistAutoSlots: false });
-    for (const [trackIndex, track] of (pcbPrepared?.tracks || []).entries()) {
-        for (const [nodeId, connection] of track.padConnections) {
-            const path = `pcb.tracks[${trackIndex}].pdc.${nodeId}`;
-            const sourceConnection = pcbData?.tracks?.[trackIndex]?.pdc?.[nodeId];
-            const node = track.nodes.get(nodeId);
-            if (!node) throw new Error(`${path}: Pad bond references a missing track node.`);
-            const placement = placements.get(String(connection.componentId));
-            if (!placement) throw new Error(`${path}: Pad bond references a missing component placement.`);
-            const pad = placement.pads.get(String(connection.pinNumber))
-                || [...placement.pads.values()].find(candidate =>
-                    String(candidate.number) === String(connection.pinNumber));
-            if (!pad) throw new Error(`${path}: Pad bond references a missing physical pad.`);
-            if (sourceConnection && Reflect.has(sourceConnection, LEGACY_OPAMP_PAD_PIN)) {
-                node.x = pad.x;
-                node.y = pad.y;
-                Reflect.deleteProperty(sourceConnection, LEGACY_OPAMP_PAD_PIN);
-            }
-            if (Math.hypot(node.x - pad.x, node.y - pad.y) > BOND_POSITION_TOLERANCE) {
-                throw new Error(`${path}: Pad bond node must be at the physical pad position [${pad.x}, ${pad.y}].`);
-            }
-        }
-    }
-}
 
 /** @typedef {{id: string, reference: string, locked: boolean, footprintShapes: string[]}} ComponentInfo */
 /** @typedef {import('./project-field-aliases.js').JsonRecord} JsonRecord */
@@ -331,10 +296,10 @@ export class ProjectDocument {
             const prepared = this.schematic
                 ? await this.schematic.prepareSection?.(projectData)
                 : this.schematicDocument.prepare(projectData);
+            validatePcbPadBonds(prepared.components, projectData.pcb);
             const pcbPrepared = this.pcb
                 ? await this.pcb.prepareSection?.(projectData.pcb || null)
                 : PcbDocument.prepare(projectData.pcb || null);
-            validatePcbPadBonds(prepared, pcbPrepared, projectData.pcb);
             this.fileManager.touch();
             try {
                 await this.schematic?.loadSection?.(projectData, /** @type {never} */ (prepared));

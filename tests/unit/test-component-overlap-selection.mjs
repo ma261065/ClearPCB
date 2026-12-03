@@ -5,7 +5,11 @@ import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { ProjectDocument } from '../../src/core/ProjectDocument.js';
 import { createRect } from '../../src/shapes/polyline.js';
 import { getSelectionInteraction } from '../../src/pcb/modules/selection-interaction.js';
-import { getComponentDrag, hitTestComponent } from '../../src/pcb/modules/component-selection.js';
+import { getComponentDrag, getHoveredComponent, hitTestComponent } from '../../src/pcb/modules/component-selection.js';
+import { Via } from '../../src/shapes/via.js';
+import { Track } from '../../src/shapes/track.js';
+import { getVertexDrag } from '../../src/pcb/modules/track-drag.js';
+import { getTrackEdit } from '../../src/pcb/modules/track-select.js';
 import { hoverComponentCandidate, hoverOverlapHitCount, scheduleHoverUpdate, setHoverOverlapHitCount } from '../../src/pcb/modules/pcb-hover.js';
 import { fakeElement, installFakeDom } from './helpers/fake-dom.mjs';
 import { pcbEditorStubs } from './helpers/pcb-editor-stubs.mjs';
@@ -59,9 +63,9 @@ function pcbFixture(withShape = false) {
         placements: new Map([['below', placement()], ['top', placement()], ['other', placement(100)]]),
         tracks: [], vias: [], pads: [], boardShapes: withShape ? [boardShape()] : [], texts: new Map(),
         _shapeElements: new Map(), currentTool: 'select', activeLayer: 'top-copper',
-        viewport: { scale: 10, svg: { style: {} }, snapToGrid: false, hideCrosshair() {},
+        viewport: { scale: 10, svg: { style: {} }, snapToGrid: false, hideCrosshair() {}, setCrosshair() {},
             getVisibleBounds: () => ({ minX: -100, minY: -100, maxX: 150, maxY: 100 }) },
-        status: { modeStatus: {}, tipStatus: { hidden: true, textContent: '' } },
+        status: { messageStatus: { textContent: '' } },
         getLayerGroup: id => id === 'board-outline' ? { querySelector: () => null } : null,
         selectComponent() {}, _selectBoardOutline() {},
         selectText() {}, selectFill() {}, clearProperties() {},
@@ -104,10 +108,13 @@ for (const withShape of [false, true]) {
     setPcbSelection(app, [{ kind: 'component', object: 'below' }]);
     app.placements.get('below').locked = true;
     beginSelectionInteraction(app, point, false);
-    assert.deepEqual(selectedPcb(app), ['below']);
-    assert.equal(getSelectionInteraction(app), null, 'Locked obscured components remain selectable but cannot move');
+    assert.deepEqual(selectedPcb(app), withShape ? [app.boardShapes[0]] : ['below'],
+        'An object inside the component wins over its selected body');
+    if (!withShape) assert.equal(getSelectionInteraction(app), null, 'Locked obscured components remain selectable but cannot move');
+    finishSelectionInteraction(app, false);
     assert.equal(getComponentDrag(app), null);
     app.placements.get('below').locked = false;
+    setPcbSelection(app, [{ kind: 'component', object: 'below' }]);
     beginSelectionInteraction(app, point, true);
     assert.ok(selectedPcb(app).includes(expected[0]), 'Ctrl still toggles the top-priority hit');
     setPcbSelection(app, [{ kind: 'component', object: 'below' }]);
@@ -120,8 +127,12 @@ for (const withShape of [false, true]) for (const shiftDrag of [false, true]) {
     setPcbSelection(app, [{ kind: 'component', object: 'top' }]);
     cyclePcb(app);
     assert.deepEqual(selectedPcb(app), ['below']);
-    assert.equal(beginSelectionInteraction(app, point, false, shiftDrag), true);
-    updateSelectionInteraction(app, { x: 30, y: 0 });
+    const pickup = withShape ? { x: 5, y: 0 } : point;
+    if (withShape) app.boardShapes[0].points = [
+        { x: -2, y: -2 }, { x: 2, y: -2 }, { x: 2, y: 2 }, { x: -2, y: 2 },
+    ];
+    assert.equal(beginSelectionInteraction(app, pickup, false, shiftDrag), true);
+    updateSelectionInteraction(app, { x: pickup.x + 30, y: 0 });
     assert.equal(getComponentDrag(app).compId, 'below', 'Pickup retains the selected component beneath the stack');
     assert.equal(app.placements.get('below').x, 30, 'Real component drag moves the obscured placement');
     assert.equal(app.placements.get('top').x, 0, 'The covering component stays still');
@@ -131,6 +142,152 @@ for (const withShape of [false, true]) for (const shiftDrag of [false, true]) {
     assert.equal(app.placements.get('below').x, 0, 'The chosen component movement is undoable');
     app.history.redo();
     assert.equal(app.placements.get('below').x, 30);
+}
+
+{
+    const app = pcbFixture();
+    const pickup = { x: 3, y: 0 };
+    const placement = app.placements.get('top');
+    placement.elements = [fakeElement('g')];
+    placement.padOffsets = [{ padId: '1', number: '1', width: 2, height: 2, layer: 'top' }];
+    placement.pads.set('1', pickup);
+    const track = new Track({ layer: 'top-copper',
+        points: [{ x: -6, y: 0 }, { x: 6, y: 0 }, { x: 6, y: 6 }] });
+    app.tracks = app.pcbDocument.tracks;
+    app.tracks.push(track);
+    setPcbSelection(app, [{ kind: 'track', object: track }]);
+    scheduleHoverUpdate(app, { clientX: pickup.x, clientY: pickup.y });
+    flushFrames();
+    assert.equal(getHoveredComponent(app), null, 'Selected track copper wins over an underlying pin');
+    assert.equal(app.viewport.svg.style.cursor, 'move');
+    assert.equal(beginSelectionInteraction(app, pickup, false), true);
+    assert.equal(getVertexDrag(app)?.mode, 'move', 'Unrefined track copper starts a whole-track move');
+    updateSelectionInteraction(app, { x: 3, y: 3 });
+    assert.deepEqual([...getVertexDrag(app).track.nodes.values()],
+        [{ x: -6, y: 3 }, { x: 6, y: 3 }, { x: 6, y: 9 }]);
+    finishSelectionInteraction(app, false);
+    assert.equal(app.history.undoStack.length, 0);
+    beginSelectionInteraction(app, pickup, false);
+    finishSelectionInteraction(app, true);
+    assert.equal(getTrackEdit(app)?.edgeId, track.edges.keys().next().value,
+        'Click-release refines the selected track to the segment over the pin');
+    beginSelectionInteraction(app, pickup, false);
+    assert.equal(getVertexDrag(app)?.mode, 'segment', 'Refined segment copper keeps its drag action over a pin');
+    finishSelectionInteraction(app, false);
+    setPcbSelection(app, []);
+    beginSelectionInteraction(app, pickup, false);
+    assert.deepEqual(selectedPcb(app), ['top'], 'Deselecting the track restores normal pin priority');
+    finishSelectionInteraction(app, false);
+}
+
+for (const midpoint of [false, true]) {
+    const app = pcbFixture();
+    const placement = app.placements.get('top');
+    placement.elements = [fakeElement('g')];
+    placement.padOffsets = [{ padId: '1', number: '1', width: 2, height: 2, layer: 'top' }];
+    placement.pads.set('1', point);
+    const track = new Track({ layer: 'top-copper',
+        points: [{ x: midpoint ? -4 : 0, y: 0 }, { x: midpoint ? 4 : 8, y: 0 }] });
+    app.tracks = app.pcbDocument.tracks;
+    app.tracks.push(track);
+    setPcbSelection(app, []);
+    beginSelectionInteraction(app, point, false);
+    assert.deepEqual(selectedPcb(app), ['top'], 'Without an edit handle, the pin still selects its component');
+    finishSelectionInteraction(app, false);
+    setPcbSelection(app, [{ kind: 'track', object: track }]);
+    scheduleHoverUpdate(app, { clientX: 0, clientY: 0 });
+    flushFrames();
+    assert.equal(getHoveredComponent(app), null, 'A selected track handle suppresses component hover');
+    assert.equal(app.viewport.svg.style.cursor, midpoint ? 'copy' : 'nwse-resize');
+    assert.equal(beginSelectionInteraction(app, point, false), true);
+    assert.deepEqual(getPcbSelectionEntries(app).map(entry => [entry.kind, entry.object.id]),
+        [['track', track.id]], 'Clicking a track handle over a pad retains the track');
+    assert.equal(getSelectionInteraction(app)?.mode, 'anchor');
+    assert.equal(getVertexDrag(app)?.track.nodes.size, midpoint ? 3 : 2);
+    assert.equal(track.nodes.size, 2, 'Handle pickup leaves the authored track unchanged');
+    finishSelectionInteraction(app, true);
+    if (midpoint) {
+        assert.equal(getSelectionInteraction(app)?.mode, 'floating-anchor', 'Midpoint pickup follows the pointer');
+        finishSelectionInteraction(app, false);
+    } else {
+        assert.ok(getTrackEdit(app)?.nodeId, 'Click-release selects the track node over the pin');
+    }
+    assert.equal(getVertexDrag(app), null);
+    assert.equal(track.nodes.size, 2);
+    assert.equal(app.history.undoStack.length, 0, 'Cancelling pickup does not add history');
+}
+
+for (const pin of [false, true]) for (const initiallySelected of ['component', 'via']) {
+    const app = pcbFixture();
+    app.placements.get('below').side = 'bottom';
+    for (const id of ['below', 'top']) app.placements.get(id).elements = [fakeElement('g')];
+    if (pin) {
+        const placement = app.placements.get('top');
+        placement.padOffsets = [{ padId: '1', number: '1', width: 2, height: 2, layer: 'top' }];
+        placement.pads.set('1', point);
+    }
+    const via = new Via({ x: 0, y: 0, diameter: 1, drill: 0.4 });
+    app.vias = app.pcbDocument.vias;
+    app.vias.push(via);
+    setPcbSelection(app, [{ kind: initiallySelected, object: initiallySelected === 'via' ? via : 'below' }]);
+    scheduleHoverUpdate(app, { clientX: 0, clientY: 0 });
+    flushFrames();
+    assert.equal(getHoveredComponent(app), pin ? 'top' : null,
+        'Only a component pin, not a via inside the body, shows a component outline');
+    assert.equal(beginSelectionInteraction(app, point, false), true);
+    assert.deepEqual(selectedPcb(app), [pin ? 'top' : via], 'Click follows the same pin/object priority as hover');
+    finishSelectionInteraction(app, false);
+    cyclePcb(app);
+    assert.notDeepEqual(selectedPcb(app), [pin ? 'top' : via], 'Shift+Click still cycles the complete overlap list');
+    if (pin) {
+        setPcbSelection(app, [{ kind: 'via', object: via }]);
+        beginSelectionInteraction(app, point, true);
+        assert.deepEqual(new Set(selectedPcb(app)), new Set([via, 'top']), 'Ctrl-click on a pin toggles its component');
+        beginSelectionInteraction(app, point, true);
+        assert.deepEqual(selectedPcb(app), [via], 'A second Ctrl-click removes only the pin owner');
+    }
+}
+
+{
+    const app = pcbFixture();
+    for (const [id, side] of [['below', 'bottom'], ['top', 'top']]) {
+        const placement = app.placements.get(id);
+        placement.elements = [fakeElement('g')];
+        placement.side = side;
+        placement.padOffsets = [{ padId: '1', number: '1', width: 2, height: 2, layer: side }];
+        placement.pads.set('1', { x: 12, y: 0 });
+    }
+    for (const [layer, expected] of [['top-copper', 'top'], ['bottom-copper', 'below']]) {
+        app.activeLayer = layer;
+        setPcbSelection(app, []);
+        scheduleHoverUpdate(app, { clientX: 12, clientY: 0 });
+        flushFrames();
+        assert.equal(getHoveredComponent(app), expected, 'Overlapping pins prefer the active copper side');
+        assert.equal(beginSelectionInteraction(app, { x: 12, y: 0 }, false), true);
+        assert.deepEqual(selectedPcb(app), [expected], 'A pin selects its component even outside its stored body bounds');
+        finishSelectionInteraction(app, false);
+    }
+    const topCopper = PCB_LAYERS.find(layer => layer.id === 'top-copper');
+    const visible = topCopper.visible;
+    try {
+        topCopper.visible = false;
+        app.activeLayer = 'top-copper';
+        setPcbSelection(app, []);
+        scheduleHoverUpdate(app, { clientX: 12, clientY: 0 });
+        flushFrames();
+        assert.equal(getHoveredComponent(app), 'below', 'A hidden copper pin cannot win over a visible pin');
+        beginSelectionInteraction(app, { x: 12, y: 0 }, false);
+        assert.deepEqual(selectedPcb(app), ['below']);
+        finishSelectionInteraction(app, false);
+    } finally {
+        topCopper.visible = visible;
+    }
+    setPcbSelection(app, []);
+    scheduleHoverUpdate(app, { clientX: 12, clientY: 0 });
+    flushFrames();
+    beginSelectionInteraction(app, { x: 100, y: 0 }, false);
+    assert.deepEqual(selectedPcb(app), ['other'], 'An old hover outline cannot steal a click at a different position');
+    finishSelectionInteraction(app, false);
 }
 
 {
@@ -179,25 +336,25 @@ for (const withShape of [false, true]) for (const shiftDrag of [false, true]) {
     scheduleHoverUpdate(app, { clientX: 0, clientY: 0 });
     flushFrames();
     assert.equal(hoverOverlapHitCount(app), 2);
-    assert.match(app.status.tipStatus.textContent, /SPACE to rotate/);
-    assert.equal(app.status.tipStatus.hidden, false);
+    assert.match(app.status.messageStatus.textContent, /SPACE to rotate/);
     assert.equal(hoverComponentCandidate(app), 'below', 'Hover follows the component that will be dragged');
     assert.equal(app.viewport.svg.style.cursor, 'move');
     scheduleHoverUpdate(app, { clientX: 100, clientY: 0 });
     flushFrames();
     assert.equal(hoverOverlapHitCount(app), 1);
-    assert.equal(app.status.tipStatus.hidden, false, 'Selected components retain their shortcut tip away from overlaps');
+    assert.match(app.status.messageStatus.textContent, /SPACE to rotate/,
+        'Selected components retain their shortcut tip away from overlaps');
     setPcbSelection(app, []);
     scheduleHoverUpdate(app, { clientX: 0, clientY: 0 });
     flushFrames();
-    assert.match(app.status.tipStatus.textContent, /Shift\+Click/, 'Unselected overlaps still advertise cycling');
+    assert.match(app.status.messageStatus.textContent, /Shift\+Click/, 'Unselected overlaps still advertise cycling');
     scheduleHoverUpdate(app, { clientX: 100, clientY: 0 });
     flushFrames();
-    assert.equal(app.status.tipStatus.hidden, true, 'Unselected PCB overlap tip disappears away from overlaps');
+    assert.equal(app.status.messageStatus.textContent, '', 'Unselected PCB overlap tip disappears away from overlaps');
     setHoverOverlapHitCount(app, 2);
     app.currentTool = 'pan';
     app.setPcbStatus();
-    assert.equal(app.status.tipStatus.hidden, true, 'PCB overlap tip is select-tool-only');
+    assert.equal(app.status.messageStatus.textContent, '', 'PCB overlap tip is select-tool-only');
 }
 
 function schematicFixture(withShape = false) {

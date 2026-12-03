@@ -7,7 +7,7 @@ globalThis.MutationObserver = class { observe() {} };
 const { AppBootstrap } = await import('../../src/ui/AppBootstrap.js');
 const { ModalManager } = await import('../../src/core/ModalManager.js');
 
-function fixture() {
+function fixture({ fileLaunch = false } = {}) {
     let keydown = null;
     let finishRecovery, failRecovery;
     const recovery = new Promise((resolve, reject) => { finishRecovery = resolve; failRecovery = reject; });
@@ -25,12 +25,15 @@ function fixture() {
         blur() {},
     })).map(tab => { tab.classList.owner = tab; return tab; });
     const window = {
+        location: { search: fileLaunch ? '?launch=file' : '', href: 'https://clearpcb.test/index.html?launch=file' },
+        history: { replaceState() { events.push('launch-url-cleared'); } },
         addEventListener(type, handler) { if (type === 'keydown') keydown = handler; },
         requestAnimationFrame(callback) { frames.push(callback); },
         cancelAnimationFrame() {},
         requestIdleCallback(callback) { idleCallbacks.set(++idleId, callback); return idleId; },
         cancelIdleCallback(id) { idleCallbacks.delete(id); },
     };
+    if (fileLaunch) window.launchQueue = { setConsumer() {} };
     Object.defineProperty(window, 'app', {
         get() { assert.fail('Startup must not read the legacy schematic alias'); },
         set() { assert.fail('Startup must not publish the legacy schematic alias'); },
@@ -59,8 +62,8 @@ function fixture() {
             preload() { setEditorStale(this, false); events.push('preload'); }
         },
         SchematicApp: class {
-            constructor() { events.push('schematic-ready'); }
-            _recoverAutoSave() { events.push('recover'); return recovery; }
+            constructor() { events.push('schematic-ready'); this._skipAutoSaveRecovery = !!window._launchFile; }
+            _recoverAutoSave() { events.push('recover'); return this._skipAutoSaveRecovery ? Promise.resolve(true) : recovery; }
         },
     };
     const bootstrap = new AppBootstrap(services);
@@ -160,6 +163,66 @@ function fixture() {
     await initialization;
     assert.ok(test.events.indexOf('recover') < test.events.indexOf('splash'));
     assert.ok(test.events.indexOf('splash') < test.events.indexOf('autosave'));
+}
+
+{
+    const test = fixture({ fileLaunch: true });
+    test.bootstrap.startupSplash = fakeElement();
+    test.bootstrap.startupSplash.hidden = true;
+    test.bootstrap._isProjectBlank = () => true;
+    test.bootstrap._showStartupSplash = async () => test.events.push('show-splash');
+    await test.bootstrap.initialize();
+    assert.equal(window._launchFile, true, 'File launch is known before autosave recovery');
+    assert.equal(test.events.includes('show-splash'), false, 'A pending launch file never shows the splash');
+    assert.equal(test.bootstrap.startupSplash.hidden, true);
+    assert.ok(test.events.indexOf('launch-url-cleared') < test.events.indexOf('schematic-ready'),
+        'The one-shot launch URL is cleared so a later normal reload can show the splash');
+}
+
+for (const stage of ['read', 'load', 'success']) {
+    const test = fixture({ fileLaunch: true });
+    let consume;
+    const events = [];
+    window.launchQueue = { setConsumer(callback) { consume = callback; } };
+    test.bootstrap.schematicApp = {
+        fileManager: {},
+        async alert(message, options) { events.push([options.title, message]); },
+    };
+    test.bootstrap._isProjectBlank = () => true;
+    test.bootstrap._showStartupSplash = async () => events.push('splash');
+    test.bootstrap._hideStartupSplash = () => events.push('hide');
+    const { zipSync, strToU8 } = await import('../../assets/vendor/fflate.module.js');
+    test.bootstrap._loadLaunchDocument = async () => {
+        if (stage === 'load') throw new Error('Load failed');
+        return true;
+    };
+    AppBootstrap.prototype._setupLaunchQueue.call(test.bootstrap);
+    await consume({ files: [{ name: 'failed.cpcb', async getFile() {
+        if (stage === 'read') throw new Error('Read failed');
+        return new Blob([zipSync({
+            'manifest.json': strToU8(JSON.stringify({ format: 'clearpcb-zip', version: 1 })),
+            'options.json': strToU8(JSON.stringify({ type: 'clearpcb-project', version: '1.0' })),
+            'schematic.json': strToU8(JSON.stringify({ shapes: [], components: [] })),
+        })]);
+    } }] });
+    assert.deepEqual(events, stage === 'success' ? ['hide']
+        : ['hide', ['Open Failed', `Failed to open file: ${stage === 'read' ? 'Read' : 'Load'} failed`], 'splash'],
+    'Only failed launch files restore the splash, even when the opened project is blank');
+    assert.equal(test.bootstrap._openingLaunchFile, false);
+}
+
+{
+    const test = fixture();
+    test.bootstrap.startupSplash = fakeElement();
+    test.bootstrap.startupSplash.hidden = true;
+    test.bootstrap.startupRecents = fakeElement();
+    let finishRecents;
+    test.bootstrap.project.fileManager.getRecentFiles = () => new Promise(resolve => { finishRecents = resolve; });
+    const showing = test.bootstrap._showStartupSplash();
+    test.bootstrap._openingLaunchFile = true;
+    finishRecents([]);
+    await showing;
+    assert.equal(test.bootstrap.startupSplash.hidden, true, 'Delayed recents cannot show the splash during a file launch');
 }
 
 {

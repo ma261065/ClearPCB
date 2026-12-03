@@ -606,8 +606,8 @@ const createNode = (localName = 'g') => {
         },
         querySelectorAll(selector) {
             const nodes = this.children.flatMap(child => [child, ...child.querySelectorAll()]);
-            return selector === '.culled'
-                ? nodes.filter(child => (child.getAttribute('class') || '').split(/\s+/).includes('culled'))
+            return selector?.startsWith('.')
+                ? nodes.filter(child => (child.getAttribute('class') || '').split(/\s+/).includes(selector.slice(1)))
                 : nodes;
         },
         cloneNode(deep) {
@@ -700,6 +700,8 @@ try {
     const sourceUse = layers.get('top-copper').appendChild(createNode('use'));
     sourceUse.setAttribute('href', '#source-image');
     sourceUse.setAttribute('clip-path', 'url(#source-image)');
+    const hoverOutline = layers.get('top-copper').appendChild(createNode('path'));
+    hoverOutline.setAttribute('class', 'pcb-image-hover-outline');
     const previewApp = { ...pcbEditorStubs(),
         boardShapes: [rectangleBoardOutline(20, 10)], panelization: { ...PANEL_DEFAULTS },
         viewport: { svg: root, scale: 1, addContent: node => root.appendChild(node) }, _layerGroups: layers, existingLayerGroups: () => layers,
@@ -726,6 +728,8 @@ try {
     assert.equal(clonedArtwork.getAttribute('display'), null, 'off-screen display is not baked into the panel raster');
     assert.equal(clonedUse.getAttribute('href'), '#source-image');
     assert.equal(clonedUse.getAttribute('clip-path'), 'url(#source-image)');
+    assert.equal(detached.children.at(-1).children[1].children.length, 2, 'Image hover frames are excluded from panel artwork');
+    assert.equal(hoverOutline.parentNode, layers.get('top-copper'), 'Panel rendering leaves the live hover frame intact');
     decodedImages.at(-1).onload();
     await initialRefresh;
     const originalURL = rasterImage.getAttribute('href');

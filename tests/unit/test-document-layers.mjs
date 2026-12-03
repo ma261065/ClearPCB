@@ -86,6 +86,15 @@ globalThis.document.documentElement = { getAttribute: () => 'dark' };
 globalThis.document.addEventListener = () => {};
 const editorGroups = { groups: new Map(), viewport: { addContent() {} }, existingLayerGroups() { return this.groups; } };
 createPcbLayerGroups(editorGroups);
+const layerOrder = [...editorGroups.groups.keys()];
+for (const bottom of ['bottom-mask', 'bottom-paste', 'bottom-fill', 'bottom-copper',
+    'bottom-pad-numbers', 'bottom-copper-knockout', 'bottom-copper-track-labels', 'bottom-silk', 'bottom-document']) {
+    for (const top of ['top-mask', 'top-paste', 'top-fill', 'top-copper',
+        'top-pad-numbers', 'top-copper-knockout', 'top-copper-track-labels', 'top-silk', 'top-document']) {
+        assert.ok(layerOrder.indexOf(bottom) < layerOrder.indexOf(top),
+            `${bottom} must draw behind ${top}, including filled images and document artwork`);
+    }
+}
 for (const [owner, ids] of [['PDF/print export', exportIds], ['editor', [...editorGroups.groups.keys()]]]) {
     assert.ok(!ids.includes('document'), `The ${owner} must not register a combined document layer`);
     assert.ok(ids.includes('top-document') && ids.includes('bottom-document'), `The ${owner} has both document layers`);

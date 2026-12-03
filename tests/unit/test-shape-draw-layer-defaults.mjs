@@ -43,7 +43,7 @@ const app = { ...pcbEditorStubs(),
     openPropertyPanel(panel) { syncPanel(panel); return true; },
     refreshPropertyPanel(panel) { syncPanel(panel); },
     setActiveRibbonTab() {},
-    status: { modeStatus: { textContent: '' } },
+    status: {},
     setPcbStatus: PCBApp.prototype.setPcbStatus,};
 const locks = PCB_LAYERS.map(layer => layer.locked);
 try {
@@ -59,7 +59,6 @@ try {
         assert.equal(app.activeLayer, select.value, 'The dropdown and drawing default agree');
         assert.match(select.warning, /“Top Copper” is locked/, 'The layer field says why nothing can be drawn');
         assert.equal(unlockAction(), null, 'Drawing Properties has no unlock section');
-        assert.ok(app.status.modeStatus.textContent.endsWith(' | Top Copper'));
         shapeDrawClick(app, kind, { x: 1, y: -1 });
         assert.equal(getShapeDraw(app), null, `${kind}: nothing is drawn on the locked layer`);
         app.activeLayer = 'bottom-copper';
@@ -110,7 +109,6 @@ try {
     assert.equal(select.value, 'hole', 'Unlocking the layer recovers the tool immediately');
     assert.equal(select.warning, '');
     assert.equal(app.activeLayer, 'hole');
-    assert.equal(app.status.modeStatus.textContent, 'Rect | Hole');
     shapeDrawClick(app, 'rect', { x: 1, y: -1 });
     shapeDrawClick(app, 'rect', { x: 5, y: -5 });
     assert.equal(model.boardShapes.length, 1);

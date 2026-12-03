@@ -1114,6 +1114,7 @@ keep the same name in both forms, including `type`, `id`, `x`, and `y`.
 | Schematic arc/text | `sp`, `ep`, `bp`, `t`, `fs`, `ff`, `ta`, `rot`, `cid`, `fk`, `att`, `bd` | `startPoint`, `endPoint`, `bulgePoint`, `text`, `fontSize`, `fontFamily`, `textAnchor`, `rotation`, `componentId`, `fieldKey`, `attachment`, `border` |
 | Component instance | `dn`, `rot`, `mir`, `ref`, `val`, `sr`, `sv`, `props`, `v`, `lk`, `pkg` | `definitionName`, `rotation`, `mirror`, `reference`, `value`, `showReference`, `showValue`, `properties`, `visible`, `locked`, `packageId` |
 | Component definition | `n`, `cat`, `desc`, `sym`, `dr`, `dv`, `dp`, `src`, `spn` | `name`, `category`, `description`, `symbol`, `defaultReference`, `defaultValue`, `defaultProperties`, `_source`, `supplier_part_numbers` |
+| Component purchasing | `mpn`, `mfr`, `lpn`, `pr`, `ib` | `mpn`, `manufacturer`, `lcscPartNumber`, `price`, `isBasic` (optional; unknown values are omitted) |
 | Component footprint/3D | `fsh`, `fbb`, `fn`, `m3o`, `m3u`, `m3n`, `h3` | `footprintShapes`, `footprintBBox`, `footprintName`, `model3dObj`, `model3dUrl`, `model3dName`, `has3d` |
 | Symbol | `w`, `h`, `o`, `g`, `p` | `width`, `height`, `origin`, `graphics`, `pins` |
 | Symbol graphic | `k`, `w`, `h`, `sw`, `s`, `f`, `pts`, `tx`, `fs`, `a`, `bl`, `tr`, `sa`, `ea` | `type`, `width`, `height`, `strokeWidth`, `stroke`, `fill`, `points`, `text`, `fontSize`, `anchor`, `baseline`, `transform`, `startAngle`, `endAngle` |

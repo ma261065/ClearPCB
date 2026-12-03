@@ -36,6 +36,7 @@ const PIN_CONNECTION = { cid: 'componentId', pn: 'pinNumber' };
 const DEFINITION = {
     n: 'name', cat: 'category', desc: 'description', sym: 'symbol', dr: 'defaultReference',
     dv: 'defaultValue', dp: 'defaultProperties', src: '_source', spn: 'supplier_part_numbers',
+    mfr: 'manufacturer', lpn: 'lcscPartNumber', pr: 'price', ib: 'isBasic',
     fsh: 'footprintShapes', fbb: 'footprintBBox', fn: 'footprintName',
     m3o: 'model3dObj', m3u: 'model3dUrl', m3n: 'model3dName', h3: 'has3d',
 };

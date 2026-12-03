@@ -20,6 +20,7 @@ import { endComponentDrag, getComponentDrag, showComponentPopup } from './compon
 import { endRefDrag, getRefDrag, selectRefText } from './ref-text-selection.js';
 import { showSaveToast } from './save-toast.js';
 import { isPcbObjectLocked } from './object-locks.js';
+import { errorMessage, isAbortError } from '../../core/errors.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('./selection-registry.js').PcbSelectionEntry} SelectionEntry */
 
@@ -239,9 +240,16 @@ export function runPcbHistoryAction(app, action) {
  * @param {boolean} [saveAs]
  */
 export async function savePcbProject(app, saveAs = false) {
-    const project = app.project;
-    if (!project) throw new Error('Cannot save PCB without its project.');
-    const result = await (saveAs ? project.saveAs() : project.save());
-    if (result?.success) showSaveToast(app, 'Saved');
-    return result;
+    try {
+        const project = app.project;
+        if (!project) throw new Error('Cannot save PCB without its project.');
+        const result = await (saveAs ? project.saveAs() : project.save());
+        if (result?.success) showSaveToast(app, 'Saved');
+        return result;
+    } catch (error) {
+        if (isAbortError(error)) return { success: false, cancelled: true };
+        console.error('Save failed:', error);
+        app.alert(`Failed to save: ${errorMessage(error)}`, { title: 'Save Failed' });
+        return { success: false, error: errorMessage(error) };
+    }
 }

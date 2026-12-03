@@ -214,13 +214,13 @@ export function createPcbRibbonDescription(app) {
                 ],
             },
             {
-                title: 'Layers',
+                title: 'Visibility',
                 className: 'ribbon-group--persistent ribbon-group--right',
                 items: [
                     E('div', { id: 'pcbLayerControl', className: 'pcb-layer-control' }, [
                         E('div', { id: 'pcbLayerTrigger', className: 'pcb-layer-trigger' }, [
                             E('span', { id: 'pcbLayerSwatch', className: 'pcb-layer-swatch' }),
-                            E('span', { id: 'pcbLayerLabel' }, 'Top Copper'),
+                            E('span', { id: 'pcbLayerLabel' }, 'Layers'),
                             E('span', { className: 'pcb-layer-arrow' }, '▾'),
                         ]),
                         E('div', { id: 'pcbLayerPanel', className: 'pcb-layer-panel' }),

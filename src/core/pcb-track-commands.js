@@ -66,6 +66,8 @@ export class MoveVertexCommand {
         this.nodeId = nodeId;
         this.from = { x: fromX, y: fromY };
         this.to = { x: toX, y: toY };
+        const connection = track.padConnections.get(nodeId);
+        this.padConnection = connection ? { ...connection } : null;
     }
     /** @param {{x:number,y:number}} point */
     _set(point) {
@@ -73,6 +75,11 @@ export class MoveVertexCommand {
         if (!node) throw new Error(`PCB track node is no longer available: ${this.track.id}/${this.nodeId}`);
         node.x = point.x;
         node.y = point.y;
+        if (this.padConnection && point.x === this.from.x && point.y === this.from.y) {
+            this.track.padConnections.set(this.nodeId, { ...this.padConnection });
+        } else {
+            this.track.padConnections.delete(this.nodeId);
+        }
         this.track.invalidate();
     }
     lockTargets() { return [{ kind: 'track', object: this.track }]; }

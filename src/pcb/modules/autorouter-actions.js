@@ -38,7 +38,7 @@ export function getAutorouter(app) {
             sessionEnded: () => noteEditSettled(app),
             setStatus: message => app.setStatus(message),
             presentation: {
-                getProgressHost: () => app.status.modeStatus,
+                getProgressHost: () => app.status.messageStatus,
                 getLayerGroup: id => app.getLayerGroup(id),
                 getSvg: () => /** @type {SVGElement|null} */ (app.viewport?.svg),
                 getRoutingParams: () => app.getRoutingParams(),

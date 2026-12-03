@@ -216,9 +216,11 @@ const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 for (const name of ['app', 'bootstrap']) Object.defineProperty(window, name, {
     get() { assert.fail('Export naming must not consult global project owners'); },
 });
-const ownedProject = { fileManager: { fileName: 'owned.rev2.cpcb' } };
+const manufacturer = '\u539a\u58f0 / M\u00fcller';
+const ownedProject = { fileManager: { fileName: 'owned.rev2.cpcb' },
+    schematicDocument: { components: [{ id: 'U1', definition: { name: 'Part', manufacturer } }] } };
 const { projectBaseName, savePcbBlob } = await import('../../src/pcb/modules/pcb-export.js');
-const { exportBOM, exportGerber, exportPickAndPlace, isGerberExportPending } = await import('../../src/pcb/modules/fabrication-actions.js');
+const { exportBOM, exportDSN, exportGerber, exportPickAndPlace, isGerberExportPending } = await import('../../src/pcb/modules/fabrication-actions.js');
 assert.equal(projectBaseName({ project: ownedProject }, 'untitled'), 'owned.rev2');
 assert.equal(projectBaseName({}, 'untitled'), 'untitled');
 for (const [fileName, expected] of [['owned.rev2.cpcb', 'owned.rev2'], ['board', 'board']]) {
@@ -231,19 +233,35 @@ assert.equal(projectBaseName({
 }, 'untitled'), 'untitled');
 
 const csvNames = [];
+const csvWrites = new Map();
+const unicodeValue = '10k\u03a9 / 10\u00b5F / 10\u03bcF';
 const csvApp = {
     project: ownedProject,
-    placements: new Map([['U1', { reference: 'U1', value: 'Part', footprint: 'Package' }]]),
+    placements: new Map([['U1', { reference: 'U1', value: unicodeValue, footprint: 'Package' }]]),
     setStatus() {},
 };
 window.showSaveFilePicker = async ({ suggestedName }) => {
     csvNames.push(suggestedName);
-    return { createWritable: async () => ({ write(blob) { assert.ok(blob instanceof Blob); }, close() {} }) };
+    return { createWritable: async () => ({
+        write(blob) { assert.ok(blob instanceof Blob); csvWrites.set(suggestedName, blob); }, close() {},
+    }) };
 };
 exportBOM(csvApp);
 exportPickAndPlace(csvApp);
-await Promise.resolve();
+await new Promise(resolve => setImmediate(resolve));
 assert.deepEqual(csvNames, ['owned.rev2-bom.csv', 'owned.rev2-pick-and-place.csv']);
+for (const name of csvNames) {
+    const blob = csvWrites.get(name);
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    assert.deepEqual([...bytes.slice(0, 3)], [0xef, 0xbb, 0xbf],
+        `${name}: saved CSV identifies UTF-8 to spreadsheet applications`);
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    assert.ok(text.includes(unicodeValue), `${name}: ohm and both micro characters survive export`);
+    if (name.endsWith('-bom.csv')) {
+        assert.ok(text.startsWith('ID,Name,'), 'Encoding marker does not become part of the BOM header');
+        assert.ok(text.includes(manufacturer), 'Accented and Chinese manufacturer names survive BOM export');
+    }
+}
 delete window.showSaveFilePicker;
 
 // The real export methods, observed through browser APIs the test supplies: the save
@@ -329,6 +347,123 @@ window.showSaveFilePicker = async () => {
     throw new Error('Picker failed');
 };
 await assert.rejects(savePcbBlob(async () => new Blob(), 'board.zip'), /Picker failed/);
+
+const dsnStatuses = [];
+const dsnApp = {
+    ...csvApp,
+    placements: new Map([['U1', { reference: 'U1', x: 10, y: 10,
+        padOffsets: [{ number: '1', dx: 0, dy: 0, width: 1, height: 1, layer: 'top' }] }]]),
+    netlist: [{ net: 'N', pins: [{ componentId: 'U1', pinNumber: '1' }] }],
+    getRoutingParams: () => ({ trackWidth: 0.25, clearance: 0.2, viaDiameter: 0.6 }),
+    setStatus(message) { dsnStatuses.push(message); },
+};
+let finishDsnWrite;
+window.showSaveFilePicker = async ({ suggestedName }) => {
+    assert.equal(suggestedName, 'board.dsn');
+    return { createWritable: async () => ({
+        async write(blob) {
+            assert.match(await blob.text(), /\(place U1 /);
+            await new Promise(resolve => { finishDsnWrite = resolve; });
+        },
+        close() {},
+    }) };
+};
+const dsnSave = exportDSN(dsnApp);
+await new Promise(resolve => setImmediate(resolve));
+assert.deepEqual(dsnStatuses, [], 'DSN success waits for saving to complete');
+finishDsnWrite();
+await dsnSave;
+assert.match(dsnStatuses[0], /^DSN exported/);
+
+const formats = [
+    { run: exportBOM, base: csvApp, title: 'BOM Export Failed' },
+    { run: exportPickAndPlace, base: csvApp, title: 'Pick-and-Place Export Failed' },
+    { run: exportGerber, base: exportApp, title: 'Gerber Export Failed' },
+    { run: exportDSN, base: dsnApp, title: 'DSN Export Failed' },
+];
+const originalConsoleError = console.error;
+const originalWorker = globalThis.Worker;
+const exportErrors = [];
+console.error = (...args) => exportErrors.push(args);
+try {
+    for (const { run, base, title } of formats) {
+        const alerts = [], statuses = [];
+        const app = Object.assign(Object.create(Object.getPrototypeOf(base)), base, {
+            alert(message, options) { alerts.push({ message, title: options.title }); return Promise.resolve(); },
+            setStatus(message) { statuses.push(message); },
+        });
+        const invoke = async () => {
+            await run(app);
+            await new Promise(resolve => setImmediate(resolve));
+        };
+        for (const stage of ['picker', 'write', 'close']) {
+            alerts.length = 0;
+            window.showSaveFilePicker = async () => {
+                if (stage === 'picker') throw new Error('Permission denied at picker');
+                return { createWritable: async () => ({
+                    write() { if (stage === 'write') throw new Error('Permission denied at write'); },
+                    close() { if (stage === 'close') throw new Error('Permission denied at close'); },
+                }) };
+            };
+            await invoke();
+            assert.deepEqual(alerts, [{ message: `Permission denied at ${stage}`, title }],
+                `${title}/${stage}: the real save failure opens an error dialog`);
+            assert.deepEqual(statuses, [], 'Failures never produce a success status');
+        }
+
+        alerts.length = 0;
+        if (run === exportBOM) {
+            app.placements = new Map([['bad', {
+                get value() { throw new Error('Invalid BOM value'); },
+            }]]);
+        } else if (run === exportPickAndPlace) {
+            app.placements = new Map([['bad', { reference: 'U1', mirror: true }]]);
+        } else if (run === exportDSN) {
+            app.getRoutingParams = () => ({ trackWidth: 0, clearance: 0.2, viaDiameter: 0.6 });
+        } else {
+            globalThis.Worker = class {
+                postMessage() { this.onmessage({ data: { type: 'error', message: 'Gerber generation failed' } }); }
+                terminate() {}
+            };
+        }
+        window.showSaveFilePicker = async () => ({
+            createWritable() { assert.fail('Generation failures must not write a file'); },
+        });
+        await invoke();
+        assert.equal(alerts.length, 1, `${title}: generation failures also open a dialog`);
+        assert.equal(alerts[0].title, title);
+        assert.match(alerts[0].message, /Invalid BOM value|U1 is mirrored|Gerber generation failed|trackWidth must be a positive number/);
+        assert.deepEqual(statuses, []);
+        globalThis.Worker = originalWorker;
+
+        alerts.length = 0;
+        app.placements = new Map();
+        app.pcbDocument = new PcbDocument();
+        await invoke();
+        assert.deepEqual(alerts, [{ message: run === exportGerber || run === exportDSN ? 'Nothing to export' : 'No components to export', title }],
+            'Empty exports explain the problem in a dialog');
+        assert.deepEqual(statuses, []);
+
+        alerts.length = 0;
+        app.placements = base.placements;
+        app.pcbDocument = base.pcbDocument;
+        app.getRoutingParams = base.getRoutingParams;
+        window.showSaveFilePicker = async () => {
+            throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
+        };
+        await invoke();
+        assert.deepEqual(alerts, [], 'Save cancellation is not an export failure');
+        assert.deepEqual(statuses, [], 'Cancelled exports never claim success');
+        if (run === exportGerber) {
+            assert.equal(isGerberExportPending(app), false, 'Gerber failure releases the export guard');
+            assert.equal(progressHost.hidden, true, 'Gerber failure clears progress');
+        }
+    }
+    assert.equal(exportErrors.length, 16, 'Generation and save failures retain explicit console logging');
+} finally {
+    console.error = originalConsoleError;
+    globalThis.Worker = originalWorker;
+}
 delete window.showSaveFilePicker;
 
 const downloadEvents = [];

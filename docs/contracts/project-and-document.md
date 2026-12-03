@@ -52,6 +52,10 @@ target physical component pins or a Net label's virtual `conn` pin at its anchor
 both require an existing target and wire-node coordinates within the editor's shared
 0.15 mm schematic connection tolerance (strictly less than the limit). Validation
 preserves saved geometry rather than snapping nearby bonded nodes.
+PCB pad bonds use the shared `validatePcbPadBonds` check on both open and storage:
+the referenced physical pad must exist and its anchored track node must be within
+0.001 mm of the pad centre. This also protects autosave from preserving a stale
+pad attachment after a node has moved away.
 A project that fails is not
 written. Save and Save As report the `ProjectIntegrityError` through the save-failure
 alert before any permission prompt or file picker, so the file on disk is not changed;
@@ -222,6 +226,30 @@ viewport exists.
 PDF, Gerber, BOM and pick-and-place naming share `projectBaseName()` from
 `pcb/modules/pcb-export.js`, using the owning project's `FileManager`. Unnamed
 exports use `pcb` for PDF and `untitled` for manufacturing exports.
+BOM and pick-and-place CSV downloads include a UTF-8 byte-order mark so
+spreadsheet applications recognize Unicode values and manufacturer names.
+BOM, Gerber, DSN and pick-and-place export failures (including empty exports) show an
+error dialog. Successful exports use the shared status-message area, replaced by
+new feedback or cleared after 15 seconds; cancelling a save dialog
+shows neither an error nor a success message.
+File Save and Save As keep their success toast rather than a status message.
+Save failures show a dialog, including unexpected preparation/write failures;
+the existing file-access recovery dialog still offers Save As.
+
+BOM CSV follows EasyEDA's column order without Price: ID, Name, Designator,
+Footprint, Quantity, Manufacturer Part, Manufacturer, Supplier, Supplier Part,
+JLCPCB Part Class.
+Placed parts are grouped by value, footprint and purchasing metadata, with
+naturally sorted designators. Metadata comes from their schematic component
+definitions and survives project save/load. Unknown fields stay blank; part
+classes are stored snapshots. Prices are neither exported nor used for grouping.
+
+Pick-and-place CSV converts the editor's Y-down coordinates and clockwise
+rotation to Y-up coordinates and counter-clockwise rotation on both board sides.
+Angles are rounded to two decimals and normalized to [0, 360). Bottom placement
+is identified by the Layer column; user-mirrored parts are rejected. Assembly
+suppliers may still require part-specific rotation corrections when their
+library's zero orientation differs from the footprint's.
 
 Open uses best-effort serialized rollback if a registered section fails to load
 after preflight. The rollback can round or normalize geometry and does not

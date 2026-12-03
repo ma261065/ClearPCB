@@ -14,8 +14,8 @@ import {
 } from './track-render.js';
 import { reconcileRatsnest } from './ratsnest.js';
 import { clearTrackSelection } from './track-select.js';
-import { refreshTrackSelectionHalo } from './copper-halos.js';
-import { getPcbSelection, syncPcbSelection, togglePcbSelection } from './selection-registry.js';
+import { refreshTrackSelectionHalo, setHoverHighlight } from './copper-halos.js';
+import { getPcbSelection, invalidatePcbSelectionEntries, syncPcbSelection, togglePcbSelection } from './selection-registry.js';
 import { showPcbSelectionProperties } from './selection-interaction.js';
 import { batchDerivedUpdates, deferDerivedUpdate } from '../../core/DerivedUpdates.js';
 import { isPlacementMirrored } from '../../shared/pcb/board-geometry.js';
@@ -431,6 +431,12 @@ function refreshEditedTrackClearance(app) {
     if (!areDragOverlaysDeferred(app)) app.refreshClearanceHalos();
 }
 
+/** @param {PcbEditor} app */
+function routedCopperChanged(app) {
+    invalidatePcbSelectionEntries(app);
+    setHoverHighlight(app, null);
+}
+
 /**
  * @param {PcbEditor} app
  * @param {Track} track
@@ -580,6 +586,7 @@ export class AddTrackCommand extends ModelAddTrackCommand {
 
     execute() {
         super.execute();
+        routedCopperChanged(this.app);
         renderTrack(this.track, (id) => this.app.getLayerGroup(id), _opts(this.app, this.track));
         for (const v of this.vias) {
             renderVia(v, (id) => this.app.getLayerGroup(id));
@@ -595,6 +602,7 @@ export class AddTrackCommand extends ModelAddTrackCommand {
         }
         removeTrackElements(this.track);
         super.undo();
+        routedCopperChanged(this.app);
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
     }
@@ -692,11 +700,13 @@ export class RemoveTrackCommand extends ModelRemoveTrackCommand {
         deselectRemovedTrack(this.app, this.track);
         removeTrackElements(this.track);
         super.execute();
+        routedCopperChanged(this.app);
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
     }
     undo() {
         super.undo();
+        routedCopperChanged(this.app);
         renderTrack(this.track, (id) => this.app.getLayerGroup(id), _opts(this.app, this.track));
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
@@ -771,6 +781,7 @@ export class AddViaCommand extends ModelAddViaCommand {
     constructor(app, via) { super(app.pcbDocument, via); this.app = app; }
     execute() {
         super.execute();
+        routedCopperChanged(this.app);
         renderVia(this.via, (id) => this.app.getLayerGroup(id));
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
@@ -778,6 +789,7 @@ export class AddViaCommand extends ModelAddViaCommand {
     undo() {
         removeViaElements(this.via);
         super.undo();
+        routedCopperChanged(this.app);
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
     }
@@ -789,11 +801,13 @@ export class RemoveViaCommand extends ModelRemoveViaCommand {
     execute() {
         removeViaElements(this.via);
         super.execute();
+        routedCopperChanged(this.app);
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);
     }
     undo() {
         super.undo();
+        routedCopperChanged(this.app);
         renderVia(this.via, (id) => this.app.getLayerGroup(id));
         refreshEditedTrackClearance(this.app);
         reconcileRatsnest(this.app);

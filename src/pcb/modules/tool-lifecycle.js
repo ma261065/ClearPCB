@@ -39,7 +39,7 @@ const ribbonBlockSignatures = new WeakMap();
 
 /**
  * Refresh the ribbon's tool availability when which tools are blocked changes. Called where
- * the status bar shows the tool's layer (setPcbStatus) and on layer lock/eye changes.
+ * the tool status refreshes (setPcbStatus) and on layer lock/eye changes.
  * @param {PcbEditor} app
  */
 export function syncPcbToolBlocks(app) {

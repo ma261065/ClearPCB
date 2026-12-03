@@ -82,6 +82,7 @@ export function createPanelArtworkRaster(app, sourceLayers, target, bounds) {
                     element.classList.remove('culled');
                     element.removeAttribute('display');
                 }
+                clone.querySelectorAll('.pcb-image-hover-outline').forEach(element => element.remove());
                 stripRemovalHatches(clone);
                 artwork.appendChild(clone);
             }
