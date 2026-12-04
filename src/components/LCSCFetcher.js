@@ -18,11 +18,11 @@
  * @typedef {{ladder?: number|string, usdPrice?: number|string|null, currencyPrice?: number|string|null, [key:string]: unknown}} LCSCPriceTier
  * @typedef {{quantity: number|string|undefined, price: number|string|null|undefined}} LCSCPriceBreak
  * @typedef {{productCode?: string, productModel?: string, brandNameEn?: string, productIntroEn?: string, productDescEn?: string, parentCatalogName?: string, catalogName?: string, encapStandard?: string, stockNumber?: number, isEnvironment?: boolean, isHot?: boolean, productImageUrl?: string, productImageUrlBig?: string, pdfUrl?: string, productPriceList?: LCSCPriceTier[], minBuyNumber?: number, [key:string]: unknown}} RawLCSCProduct
- * @typedef {{c_para?: Record<string, string|undefined>, [key:string]: unknown}} EasyEDAHead
+ * @typedef {{x?:number|string, y?:number|string, c_para?: Record<string, string|undefined>, [key:string]: unknown}} EasyEDAHead
  * @typedef {{shape?: string[], BBox?: LCSCBoundingBox|null, bbox?: LCSCBoundingBox|null, head?: EasyEDAHead, [key:string]: unknown}} EasyEDADataStr
  * @typedef {{title?: string, dataStr?: EasyEDADataStr, [key:string]: unknown}} EasyEDAPackageDetail
  * @typedef {{dataStr?: EasyEDADataStr, packageDetail?: EasyEDAPackageDetail, hasFootprint?: boolean, footprintName?: string, package?: string, footprintShapes?: string[]|null, footprintBBox?: LCSCBoundingBox|null, has3d?: boolean, model3dName?: string, model3dUrl?: string|null, model3dObj?: string, [key:string]: unknown}} EasyEDADetail
- * @typedef {{lcscPartNumber: string, mpn: string, manufacturer: string, description: string, category: string, package: string, stock: number, price: number|string|null|undefined, isBasic: boolean, isPreferred?: boolean, imageUrl: string, thumbUrl?: string, datasheet: string, productUrl: string, easyedaSymbolData?: EasyEDADataStr, easyedaSymbolBBox?: LCSCBoundingBox|null, hasEasyedaSymbol?: boolean, hasFootprint?: boolean, footprintName?: string, footprintShapes?: string[], footprintBBox?: LCSCBoundingBox|null, has3d?: boolean, model3dName?: string, model3dUrl?: string|null, model3dObj?: string, priceBreaks?: LCSCPriceBreak[], minOrderQty?: number, stockStatus?: string}} LCSCMetadata
+ * @typedef {{lcscPartNumber: string, mpn: string, manufacturer: string, description: string, category: string, package: string, stock: number, price: number|string|null|undefined, isBasic: boolean, isPreferred?: boolean, imageUrl: string, thumbUrl?: string, datasheet: string, productUrl: string, easyedaSymbolData?: EasyEDADataStr, easyedaSymbolBBox?: LCSCBoundingBox|null, hasEasyedaSymbol?: boolean, hasFootprint?: boolean, footprintName?: string, footprintShapes?: string[], footprintBBox?: LCSCBoundingBox|null, footprintOrigin?: {x:number, y:number}|null, has3d?: boolean, model3dName?: string, model3dUrl?: string|null, model3dObj?: string, priceBreaks?: LCSCPriceBreak[], minOrderQty?: number, stockStatus?: string}} LCSCMetadata
  * @typedef {LCSCMetadata & {error?: boolean, message?: string, _thumbPromise?: Promise<string|null>|null, _detailPromise?: Promise<LCSCMetadata|null>|null, _definitionPromise?: Promise<import('./Component.js').ComponentDefinition|null>|null, _detail?: LCSCMetadata|null}} LCSCSearchResult
  * @typedef {{number?: string, stock?: number, price?: number|string|null, image?: string, url?: string, [key:string]: *}} EasyEDAVendorInfo
  * @typedef {{lcsc?: *, szlcsc?: *, lcscPartNumber?: string, lcsc_part_number?: string, productCode?: string, product_code?: string, component_code?: string, componentCode?: string, lcsc_number?: string, dataStr?: EasyEDADataStr, mpn?: string, productModel?: string, model?: string, part_number?: string, partNumber?: string, title?: string, manufacturer?: string, brand?: string, brandName?: string, brand_name?: string, description?: string, intro?: string, productIntro?: string, productIntroEn?: string, productDesc?: string, productDescEn?: string, category?: string, catalog?: string, catalogName?: string, parentCatalogName?: string, class?: string, package?: string, encapStandard?: string, footprint?: string, stock?: number, stockNumber?: number, stock_number?: number, price?: number|string|null, unitPrice?: number|string|null, usdPrice?: number|string|null, isBasic?: boolean, is_basic?: boolean, isPreferred?: boolean, is_preferred?: boolean, imageUrl?: string, image?: string, productImageUrl?: string, productImageUrlBig?: string, thumb?: string, thumbUrl?: string, thumbnail?: string, datasheet?: string, pdf?: string, pdfUrl?: string, productUrl?: string, url?: string, [key:string]: unknown}} RawEasyEDAItem
@@ -252,7 +252,8 @@ export class LCSCFetcher {
         }
 
         const cached = this.metadataCache.get(normalizedPart);
-        if (cached?.hasEasyedaSymbol || cached?.hasFootprint || cached?.has3d) {
+        if ((cached?.hasEasyedaSymbol || cached?.hasFootprint || cached?.has3d)
+            && (!cached.hasFootprint || cached.footprintOrigin)) {
             return cached;
         }
 
@@ -643,6 +644,12 @@ export class LCSCFetcher {
         exact.footprintName = detail.packageDetail.title || dataStr?.head?.c_para?.package || '';
         exact.footprintShapes = Array.isArray(dataStr.shape) ? dataStr.shape : [];
         exact.footprintBBox = dataStr.BBox || dataStr.bbox || null;
+        const ox = dataStr.head?.x, oy = dataStr.head?.y;
+        exact.footprintOrigin = (typeof ox === 'number' || typeof ox === 'string' && ox.trim() !== '')
+            && (typeof oy === 'number' || typeof oy === 'string' && oy.trim() !== '')
+            && Number.isFinite(Number(ox)) && Number.isFinite(Number(oy))
+            ? { x: Number(ox), y: Number(oy) } : null;
+        if (!exact.footprintOrigin) console.warn('[LCSC] Footprint has no valid source origin; pick-and-place export requires refreshed footprint data.');
         exact.model3dName = dataStr?.head?.c_para?.['3DModel'] || '';
         exact.hasFootprint = exact.footprintShapes.length > 0;
         exact.has3d = !!exact.model3dName;

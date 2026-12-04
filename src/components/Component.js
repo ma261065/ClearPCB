@@ -35,6 +35,7 @@ import { IdAllocator } from '../core/id-allocator.js';
  *   footprintFilters?: string[],
  *   footprintShapes?: string[]|null,
  *   footprintBBox?: ComponentFootprintBox|null,
+ *   footprintOrigin?: {x:number, y:number}|null,
  *   hasFootprint?: boolean,
  *   model3dName?: string|null,
  *   model3dUrl?: string|null,
@@ -918,6 +919,10 @@ export class Component {
                 json.def.footprintBBox = {
                     x: b.x, y: b.y, width: b.width, height: b.height,
                 };
+            }
+            if (this.definition.footprintOrigin) {
+                const { x, y } = this.definition.footprintOrigin;
+                json.def.footprintOrigin = { x, y };
             }
             if (this.definition.footprintName) {
                 json.def.footprintName = this.definition.footprintName;

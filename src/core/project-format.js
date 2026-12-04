@@ -21,7 +21,7 @@ const SCHEMATIC_SETTINGS_FIELDS = new Set([...GRID_FIELDS,
     'paperSize', 'paperOrientation', 'titleBlock', 'titleBlockInfo', 'titleBlockData']);
 const COMPONENT_FIELDS = fields('type', 'id', 'dn', 'x', 'y', 'rot', 'mir', 'ref', 'val', 'sr', 'sv', 'props', 'v', 'lk', 'pkg');
 const DEFINITION_FIELDS = fields('name', 'category', 'description', 'symbol', 'defaultReference', 'defaultValue',
-    'defaultProperties', '_source', 'supplier_part_numbers', 'footprintShapes', 'footprintBBox', 'footprintName',
+    'defaultProperties', '_source', 'supplier_part_numbers', 'footprintShapes', 'footprintBBox', 'footprintOrigin', 'footprintName',
     'mpn', 'manufacturer', 'lcscPartNumber', 'price', 'isBasic',
     'model3dObj', 'model3dUrl', 'model3dName', 'has3d');
 const SHAPE_COMMON_FIELDS = fields('id', 'type', 'c', 'l', 'lw', 'v', 'lk');
@@ -271,6 +271,18 @@ function validateSchematic(schematic) {
         for (const [name, definition] of Object.entries(schematic.defs)) {
             requireRecord(definition, `schematic.defs.${name}`);
             rejectUnknownFields(definition, DEFINITION_FIELDS, `schematic.defs.${name}`);
+            if (definition.footprintOrigin !== undefined) {
+                const path = `schematic.defs.${name}.footprintOrigin`;
+                requireRecord(definition.footprintOrigin, path);
+                rejectUnknownFields(definition.footprintOrigin, fields('x', 'y'), path);
+                requireFields(definition.footprintOrigin, fields('x', 'y'), path);
+                for (const axis of ['x', 'y']) {
+                    if (typeof definition.footprintOrigin[axis] !== 'number'
+                        || !Number.isFinite(definition.footprintOrigin[axis])) {
+                        invalid(`${path}.${axis}`, 'Footprint origin must be a finite number in source units.', definition.footprintOrigin);
+                    }
+                }
+            }
         }
     }
     validateSchematicPinBonds(schematic);

@@ -160,9 +160,11 @@ assert.equal(whollyInside.has('fabrication-notes.txt'), false);
 project.pcbDocument.placementState.record('part', { x: 20, y: -20, side: 'bottom', rotation: 0, mirror: false });
 const csvPlacement = () => new Map([['part', {
     ...project.pcbDocument.placementState.overrides.get('part'), reference: 'J1', footprint: 'Audit',
+    geometry: { assembly: { origin: { x: 0, y: 0 } } },
+    padOffsets: [{ number: '1', dx: 0, dy: 0 }],
 } ]]);
 const originalCsv = generatePickAndPlace(csvPlacement());
-assert.match(originalCsv, /20\.0000,20\.0000,0\.00,Bottom/);
+assert.match(originalCsv, /20mm,20mm,20mm,20mm,20mm,20mm,B,0/);
 const command = new FlipPlacementCommand(project, 'part', 'H');
 command.execute();
 assert.throws(() => generatePickAndPlace(csvPlacement()), /J1 is mirrored.*Remove its mirror.*Top\/Bottom/);
@@ -177,20 +179,22 @@ for (const side of ['top', 'bottom']) {
         [-90, '90.00'], [450, '270.00'], [-450, '90.00'], [720, '0.00'],
         [37.25, '322.75'], [0.001, '0.00'],
     ]) {
-        const placement = { reference: 'U1', x: 12.5, y: -8.25, side, rotation };
+        const placement = { reference: 'U1', x: 12.5, y: -8.25, side, rotation,
+            geometry: { assembly: { origin: { x: 0, y: 0 } } },
+            padOffsets: [{ number: '1', dx: -2, dy: 1 }] };
         const csv = generatePickAndPlace(new Map([['u1', placement]]));
         const [header, row] = csv.trim().split('\r\n');
         const fields = Object.fromEntries(header.split(',').map((name, i) => [name, row.split(',')[i]]));
         const label = `${side}, rotation ${rotation}`;
-        assert.equal(fields.Rotation, expected, `${label}: assembly uses normalized CCW degrees`);
-        assert.equal(fields.Layer, side === 'bottom' ? 'Bottom' : 'Top', label);
+        assert.equal(Number(fields.Rotation), Number(expected), `${label}: assembly uses normalized CCW degrees`);
+        assert.equal(fields.Layer, side === 'bottom' ? 'B' : 'T', label);
         const angle = Number(fields.Rotation) * Math.PI / 180;
         for (const pad of [{ dx: -2, dy: 1 }, { dx: 3, dy: -0.5 }]) {
             const x = side === 'bottom' ? -pad.dx : pad.dx;
             const y = -pad.dy;
             const exported = {
-                x: Number(fields['Mid X']) + x * Math.cos(angle) - y * Math.sin(angle),
-                y: Number(fields['Mid Y']) + x * Math.sin(angle) + y * Math.cos(angle),
+                x: parseFloat(fields['Ref X']) + x * Math.cos(angle) - y * Math.sin(angle),
+                y: parseFloat(fields['Ref Y']) + x * Math.sin(angle) + y * Math.cos(angle),
             };
             const board = placementPose(placement).xf(pad.dx, pad.dy);
             assert.ok(Math.abs(exported.x - board.x) < 0.001

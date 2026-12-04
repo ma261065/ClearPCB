@@ -9,6 +9,8 @@ import { generateGerberArchive, showGerberProgress } from './gerber-export.js';
 import { generateBOM, generatePickAndPlace } from './assembly.js';
 import { projectBaseName, savePcbBlob } from './pcb-export.js';
 import { renderRouteResult } from './autorouter-actions.js';
+import { blocksPcbExport } from './pcb-interactions.js';
+import { flushSettledChanges } from '../../shared/ui/settled-input.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 
 /** @type {WeakMap<PcbEditor, boolean>} */
@@ -120,7 +122,11 @@ export function exportPickAndPlace(app) {
     }
     let blob;
     try {
-        const csv = generatePickAndPlace(app.placements);
+        flushSettledChanges();
+        if (blocksPcbExport(app)) throw new Error('Finish the current edit before exporting.');
+        if (!app.project) throw new Error('Cannot export pick-and-place without an open project.');
+        const placements = app.project.resolvePcbLayout({ persistAutoSlots: false }).placements;
+        const csv = generatePickAndPlace(placements);
         blob = new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' });
     } catch (err) {
         console.error('Pick-and-place export failed:', err);

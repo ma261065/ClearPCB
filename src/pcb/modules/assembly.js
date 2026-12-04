@@ -11,6 +11,8 @@
  * Y value and clockwise rotation at emission time — matching the Gerber
  * exporter's coordinate convention and the assembly format's CCW angles.
  */
+import { placementPose } from '../../shared/pcb/board-geometry.js';
+import { pcbAngle } from '../../shared/pcb/angle.js';
 
 /**
  * Quote a CSV field if it contains a comma, quote, or newline. Embedded
@@ -107,15 +109,21 @@ export function generateBOM(placements, components = []) {
 /**
  * Build a Pick-and-Place (centroid) CSV from the current placements.
  *
- * Coordinates are the component centre (placement origin), emitted in Y-up
- * millimetres. Rotation is counter-clockwise in degrees, rounded to two
- * decimals in [0, 360). Layer is reported as Top/Bottom.
+ * EasyEDA column meanings: board-space pad-centre bounds midpoint, source
+ * origin and lowest-numbered pad (string order). Coordinates use Y-up mm.
  *
- * @param {Map<string, {reference?: string, value?: string, footprint?: string, x?: number, y?: number, rotation?: number, side?: string, mirror?: boolean}>} placements
+ * @param {Map<string, import('../../shared/pcb/board-geometry.js').BoardPlacement & {reference?:string, value?:string, footprint?:string, geometry?:import('../../shared/pcb/footprint.js').FootprintGeometry}>} placements
  * @returns {string} CSV text (with header row)
  */
 export function generatePickAndPlace(placements) {
-    const lines = ['Designator,Val,Package,Mid X,Mid Y,Rotation,Layer'];
+    const lines = ['Designator,Footprint,Mid X,Mid Y,Ref X,Ref Y,Pad X,Pad Y,Layer,Rotation,Comment'];
+    /** @param {number} value */
+    const millimetres = value => {
+        // Match EasyEDA's half-up rounding, including floating-point tolerance.
+        return String(Math.round(value * 100 + 1e-10) / 100) + 'mm';
+    };
+    /** @param {{x:number, y:number}} point */
+    const coordinates = point => [millimetres(point.x), millimetres(-point.y)];
 
     const rows = [...placements.values()].sort((a, b) =>
         compareRefs(a.reference || '', b.reference || ''));
@@ -125,17 +133,45 @@ export function generatePickAndPlace(placements) {
             throw new Error(`Cannot export pick-and-place: ${pl.reference || 'a component'} is mirrored. `
                 + 'Remove its mirror (Flip) transform; use Top/Bottom side to place a component on the other face.');
         }
-        const layer = pl.side === 'bottom' ? 'Bottom' : 'Top';
-        const x = (pl.x || 0).toFixed(4);
-        // App stores Y-down; pick-and-place files are Y-up.
-        const y = (-(pl.y || 0)).toFixed(4);
-        const rotation = ((-(pl.rotation || 0) % 360) + 360) % 360;
-        const rot = (Math.round(rotation * 100) / 100 % 360).toFixed(2);
+        const anchors = pl.geometry?.assembly;
+        const pads = pl.padOffsets;
+        if (!anchors || !pads?.length) {
+            throw new Error(`Cannot export pick-and-place: ${pl.reference || 'a component'} is missing `
+                + 'source footprint origin or pad data. Refresh its footprint before exporting.');
+        }
+        if (![pl.x, pl.y, pl.rotation ?? 0, anchors.origin.x, anchors.origin.y].every(Number.isFinite)) {
+            throw new Error(`Cannot export pick-and-place: ${pl.reference || 'a component'} has invalid footprint coordinates.`);
+        }
+        const pose = placementPose(pl);
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        /** @type {{number:string, point:{x:number, y:number}}|null} */
+        let firstPad = null;
+        for (const offset of pads) {
+            if (typeof offset.dx !== 'number' || typeof offset.dy !== 'number'
+                || !Number.isFinite(offset.dx) || !Number.isFinite(offset.dy)
+                || !['string', 'number'].includes(typeof offset.number)
+                || (typeof offset.number === 'number' && !Number.isFinite(offset.number))
+                || String(offset.number).trim() === '') {
+                throw new Error(`Cannot export pick-and-place: ${pl.reference || 'a component'} has invalid footprint pad data.`);
+            }
+            const point = pose.xf(offset.dx, offset.dy);
+            minX = Math.min(minX, point.x);
+            minY = Math.min(minY, point.y);
+            maxX = Math.max(maxX, point.x);
+            maxY = Math.max(maxY, point.y);
+            const padNumber = String(offset.number);
+            if (!firstPad || padNumber < firstPad.number) firstPad = { number: padNumber, point };
+        }
+        if (!firstPad) throw new Error(`Cannot export pick-and-place: ${pl.reference || 'a component'} has no numbered pads.`);
+        const mid = { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+        const ref = pose.xf(anchors.origin.x, anchors.origin.y);
+        const layer = pl.side === 'bottom' ? 'B' : 'T';
+        const rot = String(pcbAngle(-(pl.rotation ?? 0)));
         lines.push(csvRow([
             pl.reference || '',
-            pl.value || '',
             pl.footprint || '',
-            x, y, rot, layer,
+            ...coordinates(mid), ...coordinates(ref), ...coordinates(firstPad.point), layer, rot,
+            pl.value || '',
         ]));
     }
 
