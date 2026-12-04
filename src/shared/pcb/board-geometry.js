@@ -16,6 +16,15 @@ export { padFlashOutline } from '../../shapes/pad-geometry.js';
 export { CORNER_CHORD_TOLERANCE, roundedPathCorners, sampleRoundedCorner } from '../../shapes/rounded-path.js';
 import { pcbPosition } from './position.js';
 
+/** @param {{x:number,y:number}} start @param {{x:number,y:number}} end */
+export function trackDisplayAngle(start, end) {
+    const angle = (Math.atan2(start.y - end.y, end.x - start.x) * 180 / Math.PI + 180) % 180;
+    const signed = angle > 90 ? angle - 180 : angle;
+    const degrees = Number((Math.abs(signed) + 1e-9).toFixed(1));
+    if (degrees === 90) return 90;
+    return signed < 0 ? -degrees : degrees;
+}
+
 /** @typedef {import('../../core/geometry.js').Point} Point */
 /** @typedef {string} PadLayer */
 /** @typedef {string} BoardSide */

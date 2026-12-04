@@ -16,20 +16,23 @@ assert.equal(model.hasAppliedSettings, false);
 assert.throws(() => model.update({ clearance: 0 }), /positive finite/);
 assert.equal(model.hasAppliedSettings, false, 'Rejected settings must not suppress startup defaults');
 const precise = { trackWidth: 0.2, clearance: 0.123, viaDiameter: 0.6, viaDrill: 0.3,
-    units: 'mm', router: 'pathfinder', excludeSameFootprintPadClearance: false };
+    units: 'mm', router: 'pathfinder', excludeSameFootprintPadClearance: false, checkAngles: true };
 const expectedRouting = { trackWidth: 0.2, clearance: 0.123, viaDiameter: 0.6, viaDrill: 0.3 };
 {
     const document = new PcbDocument();
-    document.designSettings.update({ ...precise, excludeSameFootprintPadClearance: true });
+    document.designSettings.update({ ...precise, excludeSameFootprintPadClearance: true, checkAngles: false });
     const loaded = new PcbDocument();
     loaded.load(document.serialize());
     assert.equal(loaded.designSettings.values.excludeSameFootprintPadClearance, true,
         'Project round trip preserves the exclusion');
+    assert.equal(loaded.designSettings.values.checkAngles, false, 'Project round trip preserves the angle setting');
     const legacyDesign = { ...precise };
     delete legacyDesign.excludeSameFootprintPadClearance;
+    delete legacyDesign.checkAngles;
     loaded.load({ stackup: defaultPcbStackup(), design: legacyDesign });
     assert.equal(loaded.designSettings.values.excludeSameFootprintPadClearance, false,
         'Older files do not inherit the previous project exclusion');
+    assert.equal(loaded.designSettings.values.checkAngles, true, 'Older files enable angle checks by default');
 }
 model.update(precise);
 const copy = model.values;
@@ -42,6 +45,7 @@ for (const value of [0, -1, Infinity, NaN]) {
 assert.throws(() => model.update({ units: 'unknown' }), /units/);
 assert.throws(() => model.update({ router: 'unknown' }), /router/);
 assert.throws(() => model.update({ excludeSameFootprintPadClearance: 'true' }), /boolean/);
+assert.throws(() => model.update({ checkAngles: 'false' }), /boolean/);
 for (const via of [
     { viaDiameter: 0.1, viaDrill: 0.7 },
     { viaDiameter: 0.3, viaDrill: 0.3 },
@@ -61,7 +65,7 @@ assert.equal(model.getRoutingParams().clearance, 0.123, 'Routing uses canonical 
 const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 const { bindPcbControls } = await import('../../src/pcb/modules/controls.js');
 const { serializePcb, preparePcb } = await import('../../src/pcb/modules/project-state.js');
-const { refreshDesignSettings, commitDesignValue, commitSameFootprintPadClearanceExclusion } = await import('../../src/pcb/modules/design-settings.js');
+const { refreshDesignSettings, commitDesignValue, commitCheckAngles, commitSameFootprintPadClearanceExclusion } = await import('../../src/pcb/modules/design-settings.js');
 const { normalizePcbSection } = await import('../../src/core/project-field-aliases.js');
 const ids = ['pcbTrackWidth', 'pcbClearance', 'pcbViaDiameter', 'pcbViaDrill'];
 const storage = new Map();
@@ -327,3 +331,15 @@ diameter = panel.fields.find(field => field.id === 'pcbPropViaToolDiameter');
 assert.match(diameter.error, /positive finite/);
 assert.equal(tools.getRoutingParams().viaDiameter, 0.8);
 console.log('PASS track/via tool editors share canonical millimetre state and field validation');
+
+{
+    storage.clear();
+    const { app, changes } = fixture();
+    commitCheckAngles(app, false);
+    assert.equal(changes.dirty, 1, 'Changing the angle check marks the project dirty');
+    assert.equal(changes.fills, 0, 'Changing the angle check does not recompute copper');
+    assert.equal(fixture().app.designSettings.values.checkAngles, false, 'New editor restores the last-used angle setting');
+    commitCheckAngles(app, false);
+    assert.equal(changes.dirty, 1, 'No-op angle setting changes do not dirty the project');
+    storage.clear();
+}

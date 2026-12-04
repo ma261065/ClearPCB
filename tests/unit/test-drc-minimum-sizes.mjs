@@ -37,7 +37,8 @@ for (const offset of [-0.01, -0.00005, 0, 0.01]) {
     assert.equal(result.violations.length, 2, 'One issue per undersized authored edge, not per arc sample');
     assert.deepEqual(result.violations.map(item => item.id),
         [`drc:track-width|trk:per-edge:${second}`, `drc:track-width|trk:per-edge:${third}`]);
-    assert.match(result.violations[0].message, /Track SIGNAL: width 0.150 mm < 0.200 mm/);
+    assert.equal(result.violations[0].message, 'Track SIGNAL (Top): width 0.150 mm < 0.200 mm');
+    assert.equal(result.violations[1].message, 'Track SIGNAL (Bottom): width 0.100 mm < 0.200 mm');
     assert.deepEqual([result.violations[1].x, result.violations[1].y], [12.5, 0]);
     assert.ok(result.violations[0].x > 5 && result.violations[0].x < 10
         && Math.abs(result.violations[0].y) > 0.1, 'Curved edge marker is on its sampled path');

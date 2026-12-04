@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { openPcb, clickWorld, screenPoint, viewportSettled } from './helpers/editor-helpers.mjs';
+import { openPcb, clickWorld, screenPoint, viewportSettled, waitForPage } from './helpers/editor-helpers.mjs';
 
 export const scenarios = [{
     name: 'track-segment-joins-show-yellow-targets-and-undo',
@@ -55,4 +55,63 @@ export const scenarios = [{
         await page.keyboard.press('Control+y');
         await page.waitForFunction(() => window.bootstrap.pcbApp.tracks.length === 1);
     },
-}];
+}, ...[0, 1, 0.5].map(slope => ({
+    name: `track-node-straight-continuation-keeps-grid-and-perpendicular-alignment-slope-${slope}`,
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.evaluate(() => {
+            const view = window.bootstrap.pcbApp.viewport;
+            view.zoomToLevel(view.zoomScales.findIndex(scale => scale >= 100));
+            view.gridSize = 0.127;
+            view.gridVisible = true;
+        });
+        await viewportSettled(page);
+        const points = await page.evaluate(async slope => {
+            const app = window.bootstrap.pcbApp, view = app.viewport;
+            const rect = view.svg.getBoundingClientRect();
+            const center = view.screenToWorld({ x: rect.width / 2, y: rect.height / 2 });
+            const origin = { x: Math.round(center.x / 0.127) * 0.127, y: Math.round(center.y / 0.127) * 0.127 };
+            const point = (x, y) => ({ x: origin.x + x, y: origin.y + y + slope * x });
+            const { Track } = await import('/src/shapes/track.js');
+            const { AddTrackCommand } = await import('/src/pcb/modules/track-commands.js');
+            const start = point(1.756, 0), fixed = point(2.058, 3.264);
+            app.history.execute(new AddTrackCommand(app, new Track({ id: 'grid-continuation',
+                points: [fixed, start, point(2.668, 0), point(3.442, 0)] })));
+            return { start, middle: point(2.212, 0), grid: point(1.79, 0.02),
+                expectedGrid: point(1.778, 0), aligned: point(2.03, 0.02),
+                expectedAligned: point(2.058, 0) };
+        }, slope);
+        await page.locator('#pcbToolSelect').click();
+        await clickWorld(page, 'pcb', points.middle.x, points.middle.y);
+        const start = await screenPoint(page, 'pcb', points.start.x, points.start.y);
+        const grid = await screenPoint(page, 'pcb', points.grid.x, points.grid.y);
+        const aligned = await screenPoint(page, 'pcb', points.aligned.x, points.aligned.y);
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down();
+        await page.mouse.move(grid.x, grid.y);
+        const preview = () => page.evaluate(async () => {
+            const { getVertexDrag } = await import('/src/pcb/modules/track-drag.js');
+            const { getAxisGlowState } = await import('/src/shapes/axis-glow.js');
+            const app = window.bootstrap.pcbApp, drag = getVertexDrag(app);
+            if (!drag) return null;
+            return { point: { ...drag.track.nodes.get(drag.nodes[0].nodeId) },
+                axes: getAxisGlowState(app).resolved.map(({ segment }) => segment.axisKind) };
+        });
+        await waitForPage(page, async () => {
+            const { getVertexDrag } = await import('/src/pcb/modules/track-drag.js');
+            return !!getVertexDrag(window.bootstrap.pcbApp)?.preview;
+        });
+        const gridResult = await preview();
+        assert.ok(Math.hypot(gridResult.point.x - points.expectedGrid.x, gridResult.point.y - points.expectedGrid.y) < 1e-6,
+            `The grid remains effective along the straightened continuation: ${JSON.stringify(gridResult.point)} vs ${JSON.stringify(points.expectedGrid)}`);
+        await page.mouse.move(aligned.x, aligned.y);
+        const alignedResult = await preview();
+        assert.ok(Math.hypot(alignedResult.point.x - points.expectedAligned.x, alignedResult.point.y - points.expectedAligned.y) < 1e-6);
+        assert.ok(alignedResult.axes.includes('v'), 'The vertical segment highlights');
+        if (slope !== 0.5) {
+            assert.ok(alignedResult.axes.includes(slope === 0 ? 'h' : 'd'),
+                'The aligned continuation also highlights');
+        }
+        await page.mouse.up();
+    },
+}))];

@@ -369,6 +369,10 @@ function pressNewTarget(app, press) {
  * @returns {string}
  */
 export function selectToolTip(app) {
+    const drag = getVertexDrag(app);
+    if (drag?.mode === 'node' && drag.pinSnappingDisabled) {
+        return 'Tip: Pin snapping temporarily disabled after multiple pull-aways';
+    }
     const selection = getPcbSelection(app);
     if (selection.length > 0 && getPcbSelection(app, 'component').length === selection.length) {
         return 'Tip: SPACE to rotate, X for horizontal flip, Y for vertical flip';

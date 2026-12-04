@@ -311,6 +311,9 @@ export function createPcbRibbonDescription(app) {
                         B('pcbUndoBtn', '↶ Undo', 'Undo (Ctrl+Z)', { disabled: () => !app.canUndoPcbHistory(), run: () => runPcbHistoryAction(app, 'undo') }),
                         B('pcbRedoBtn', '↷ Redo', 'Redo (Ctrl+Y)', { disabled: () => !app.history?.canRedo?.(), run: () => runPcbHistoryAction(app, 'redo') }),
                     ] },
+                    { title: 'Search', className: 'ribbon-group--component-search', items: [
+                        { kind: 'slot', id: 'pcbComponentSearch', className: 'component-search' },
+                    ] },
                     { title: 'Clipboard', itemsClassName: 'ribbon-group-items prop-actions', items: [
                         cutButton('pcbCutHome'),
                         B('pcbCopyHome', '⧉ Copy', 'Copy (Ctrl+C)', { disabled: () => !canCopyCut(), run: () => app.copySelection() }),

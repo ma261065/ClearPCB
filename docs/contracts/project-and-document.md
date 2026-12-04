@@ -214,6 +214,8 @@ the model's values without reading rounded controls back.
 The same-footprint pad clearance exclusion is an optional boolean Design field
 (`epc` in compact files). Files without it load with exclusion off instead of
 inheriting an exclusion from the previously open project.
+The optional `checkAngles` boolean (`ca` in compact files) similarly persists
+the DRC angle checkbox; files without it load with angle checking enabled.
 The first viewport restores the model's loaded grid preferences. Controls bound
 before or after viewport creation synchronize from the live viewport, selecting
 the nearest fixed grid preset. Later viewport checks do not

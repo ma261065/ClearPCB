@@ -200,6 +200,79 @@ body {
     padding: 6px 8px 0;
 }
 
+.component-search {
+    position: relative;
+    width: max-content;
+}
+
+.ribbon-group--component-search {
+    flex: 0 0 auto;
+}
+
+.component-search::before {
+    content: attr(data-placeholder);
+    display: block;
+    visibility: hidden;
+    white-space: nowrap;
+    padding: 3px 11px 3px 7px;
+    border: 1px solid transparent;
+    font-size: 11px;
+    line-height: 1.3;
+}
+
+.component-search input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 3px 7px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 11px;
+    line-height: 1.3;
+    user-select: text;
+}
+
+.component-search-results {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    width: max(100%, 260px);
+    max-height: 320px;
+    overflow-y: auto;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.component-search-results[hidden] { display: none; }
+
+.ribbon-group-items .component-search-results button {
+    display: block;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+    font-size: 13px;
+}
+
+.ribbon-group-items .component-search-results button:hover,
+.ribbon-group-items .component-search-results button:focus-visible { background: var(--bg-tertiary); }
+
+.component-search-empty {
+    padding: 8px 10px;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+
 .mode-bar,
 .mode-tab {
     -webkit-user-select: none;
@@ -3502,12 +3575,6 @@ svg.pcb-zoom-low .pcb-track-label { display: none; }
     display: inline-flex;
 }
 
-.drc-panel-options {
-    flex: none;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--border-color);
-}
-
 .drc-exclusion-control {
     display: flex;
     align-items: flex-start;
@@ -3521,6 +3588,10 @@ svg.pcb-zoom-low .pcb-track-label { display: none; }
     flex: none;
     margin: 2px 0 0;
     accent-color: var(--accent-color);
+}
+
+.drc-group-options {
+    padding: 6px 9px;
 }
 
 .drc-exclusion-notice {
@@ -3577,11 +3648,9 @@ svg.pcb-zoom-low .pcb-track-label { display: none; }
 .drc-status-pending .drc-status-icon { background: #888; }
 .drc-status-ok .drc-status-icon { background: #2ea043; }
 .drc-status-error .drc-status-icon { background: #d1242f; }
-.drc-status-warn .drc-status-icon { background: #d9a40a; }
 
 .drc-status-ok { border-color: rgba(46, 160, 67, 0.5); }
 .drc-status-error { border-color: rgba(209, 36, 47, 0.5); }
-.drc-status-warn { border-color: rgba(217, 164, 10, 0.5); }
 
 /* Pressed/toggle state: highlighted while the problem panel is open.
    Matches the 2D/3D view toggle buttons. Scoped under .ribbon-group-items
@@ -3650,6 +3719,56 @@ svg.pcb-zoom-low .pcb-track-label { display: none; }
 .drc-slide-close:hover {
     color: var(--text-primary);
     background: var(--btn-hover-bg, rgba(255, 255, 255, 0.08));
+}
+
+.drc-panel-summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--border-color);
+    color: var(--text-secondary);
+    font-size: 11px;
+    line-height: 16px;
+    min-height: 16px;
+}
+
+.drc-summary-icon:not([data-state]) { visibility: hidden; }
+.drc-summary-icon[data-state="ok"] { background: #2ea043; }
+.drc-summary-icon[data-state="error"] { background: #d1242f; }
+
+.drc-summary-count {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.drc-panel-progress {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    white-space: nowrap;
+}
+
+.drc-progress-spinner {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border: 2px solid var(--border-color);
+    border-top-color: var(--accent-color);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+}
+
+.drc-panel-progress[hidden], .drc-progress-spinner[hidden] {
+    display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .drc-progress-spinner { animation: none; }
 }
 
 .drc-slide-body {
@@ -3762,8 +3881,7 @@ svg.pcb-zoom-low .pcb-track-label { display: none; }
     border-radius: 50%;
 }
 
-.drc-item-error .drc-item-dot { background: #d1242f; }
-.drc-item-warn .drc-item-dot { background: #d9a40a; }
+.drc-item-dot { background: #d1242f; }
 
 .drc-item-text { flex: 1 1 auto; }
 .mcp-session-overlay {

@@ -4,6 +4,11 @@ Both editors' status bars align labels, monospace values, hints and filenames
 on a shared text baseline rather than vertically centering their different font
 boxes. The status bar retains its 24 px height.
 
+The component search in each Home ribbon searches the active editor by reference,
+value, component name, part number and component properties. Choosing a result
+clears the search, selects the component and centers the view on it; PCB results
+include only placed footprints.
+
 The PCB status bar shows contextual tips, explicit messages and progress, not
 a tool/layer summary. Tips and explicit messages share one status area: a new tip
 or message replaces the previous feedback. Repeated refreshes of an unchanged
@@ -139,8 +144,9 @@ PCB track net tooltips show the angle of the nearest visible segment before
 the net name, for example `45° - Net0001` or `-45° - Net0001`. Angles are counterclockwise from
 horizontal in board coordinates, normalized to −90–90° independently of drawing
 direction: rising diagonals show 45°, falling diagonals −45°, and verticals 90°.
-Angles are rounded to one decimal place when needed. Curved tracks use the
-local rendered centreline segment. Other copper tooltips retain just the net name.
+Angles are rounded to one decimal place when needed. Curved tracks and rounded
+corners use the hovered authored edge's endpoints, as does DRC. Other copper
+tooltips retain just the net name.
 
 The flat 2D board viewer pans and zooms a cached transparent board image, leaving
 its background fixed. Dragging with either the left or right mouse button pans

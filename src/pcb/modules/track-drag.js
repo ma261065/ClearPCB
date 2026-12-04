@@ -23,6 +23,7 @@ import { clearTrackEdit, createTrackSelectionAdapter, getTrackEdit } from './tra
 import { refreshTrackSelectionHalo } from './copper-halos.js';
 import { CompoundCommand, canonicalTrack, getPlacementPreviewTracks, syncTrackPropertyPanel } from './track-commands.js';
 import { pointsCollinear, collinearSnap } from '../../core/geometry.js';
+import { gridSnapTolerance, snapToGridLines } from '../../core/grid-snap.js';
 import { Track } from '../../shapes/track.js';
 import { isLayerLocked, isLayerVisible } from './layers.js';
 import { bulgeRatio } from '../../core/geometry.js';
@@ -45,6 +46,7 @@ import { findNearbyVia, hitTestTrackEdge, hitTestTrackMidpoint, hitTestTrackNode
 import { lockedJoinTarget, trackPointerCommands } from './track-drop.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {{x: number, y: number}} Point */
+/** @typedef {{neighbours: Point[], gridSize: number, scale: number}} ContinuationSnapContext */
 /**
  * @typedef {ReturnType<Track['captureState']>} TrackState
  * @typedef {import('./drag-session.js').DragSession} DragSession
@@ -59,7 +61,7 @@ import { lockedJoinTarget, trackPointerCommands } from './track-drop.js';
  * @typedef {{tracks: Track[]}} TrackDragPreview
  * @typedef {{excludeTracks?: Set<Track>, ratlinePointKeys?: Set<string>}} TrackGuideExclude
  * @typedef {{original: Track, track: Track, layers: Set<string>, lastDx: number, lastDy: number, session: DragSession, before: TrackState, preview?: TrackDragPreview, topology?: boolean, preparingSplit?: boolean, splitNodeId?: string, bridges?: TrackDragBridge[], snapTargetNode?: TrackNodeTarget|null, snapTargetSegment?: import('./track-snap.js').TrackSegmentTarget|null, snapTargetVia?: Via|Pad|null, snapTargetKind?: 'pad'|'via', translationPoints?: Point[], constraints?: PathDragConstraint[], neighborIds?: Set<string>, guideExclude?: TrackGuideExclude|null, userDragged?: boolean}} TrackDragCommon
- * @typedef {TrackDragCommon & {mode: 'node', grabX: number, grabY: number, nodes: TrackDragNode[]}} TrackNodeDrag
+ * @typedef {TrackDragCommon & {mode: 'node', grabX: number, grabY: number, nodes: TrackDragNode[], pinSnapTarget?: PadConnection|null, pinSnappingDisabled?: boolean}} TrackNodeDrag
  * @typedef {TrackDragCommon & {mode: 'segment', grabX: number, grabY: number, edgeId: string, bridges: TrackDragBridge[], nodes: [TrackDragNode, TrackDragNode]}} TrackSegmentDrag
  * @typedef {TrackDragCommon & {mode: 'move', grabX: number, grabY: number, topology: true, nodes: TrackDragNode[]}} TrackMoveDrag
  * @typedef {TrackDragCommon & {mode: 'rectangle', handle: number, grabX: number, grabY: number, nodes: TrackDragNode[]}} TrackRectangleDrag
@@ -69,6 +71,26 @@ import { lockedJoinTarget, trackPointerCommands } from './track-drop.js';
 
 /** @type {WeakMap<PcbEditor, {downScreen: Point|null, segmentEdgeId: string|null}>} */
 const vertexClickState = new WeakMap();
+
+/** @type {WeakMap<PcbEditor, WeakMap<Track, Map<string, number[]>>>} */
+const pinSnapAttempts = new WeakMap();
+
+/** @param {PcbEditor} app @param {Track} track @param {string} nodeId */
+function repeatedPinSnapDeparture(app, track, nodeId) {
+    let tracks = pinSnapAttempts.get(app);
+    if (!tracks) pinSnapAttempts.set(app, tracks = new WeakMap());
+    let nodes = tracks.get(track);
+    if (!nodes) tracks.set(track, nodes = new Map());
+    const now = performance.now();
+    const departures = (nodes.get(nodeId) || []).filter(time => now - time <= 15000);
+    departures.push(now);
+    if (departures.length < 3) {
+        nodes.set(nodeId, departures);
+        return false;
+    }
+    nodes.delete(nodeId);
+    return true;
+}
 
 /** @param {PcbEditor} app */
 function clickState(app) {
@@ -560,12 +582,26 @@ export function updateVertexDrag(app, worldPos) {
     // collapse that edge to zero length).
     const draggedId = nd.nodeId;
     const neighborIds = drag.neighborIds ||= new Set(/** @type {Array<{edgeId:string, otherNode:string}>} */ (drag.track.incidentEdges(draggedId)).map(edge => edge.otherNode));
-    const snap = resolveTrackSnap(app, worldPos, {
+    const snapOptions = {
         net: drag.track.net,
         layer: drag.track.getEdgeLayer(drag.track.incidentEdges(draggedId)[0]?.edgeId) || drag.track.layer,
+        skipComponentPads: drag.pinSnappingDisabled,
+        /** @param {Track} track @param {string} nid */
         excludeNode: (track, nid) =>
             canonicalTrack(app, track) === drag.original && (nid === draggedId || neighborIds.has(nid)),
-    });
+    };
+    let snap = resolveTrackSnap(app, worldPos, snapOptions);
+    const previousPin = drag.pinSnapTarget === undefined ? nd.padLink : drag.pinSnapTarget;
+    const currentPin = snap.snapType === 'pad' && snap.pad?.componentId
+        ? { componentId: snap.pad.componentId, pinNumber: snap.pad.pinNumber } : null;
+    if (!drag.pinSnappingDisabled && !app.viewport?.shiftHeld && previousPin
+        && (previousPin.componentId !== currentPin?.componentId || previousPin.pinNumber !== currentPin?.pinNumber)
+        && repeatedPinSnapDeparture(app, drag.original, draggedId)) {
+        drag.pinSnappingDisabled = true;
+        if (currentPin) snap = resolveTrackSnap(app, worldPos, { ...snapOptions, skipComponentPads: true });
+        app.setPcbStatus();
+    }
+    drag.pinSnapTarget = drag.pinSnappingDisabled ? null : currentPin;
     const current = drag.track.nodes.get(nd.nodeId);
     if (!current) return;
     const snapVia = app.viewport?.shiftHeld
@@ -604,21 +640,29 @@ export function updateVertexDrag(app, worldPos) {
         const rawPos = { x: worldPos.x, y: worldPos.y };
         const gridPos = { x: snap.x, y: snap.y };
         const threshold = COLLINEAR_SNAP_SCREEN_PX / (app.viewport?.scale || 1);
+        const axisPos = snapNodeToAxis(rawPos, neighbours, threshold, gridPos);
+        const context = {
+            neighbours,
+            gridSize: app.viewport?.gridVisible === false ? 0
+                : app.viewport?.getEffectiveGridSize?.() ?? app.viewport?.gridSize ?? 0,
+            scale: app.viewport?.scale || 1,
+        };
         // 1. Dragged node is itself a degree-2 waypoint between its two
         //    neighbours: project onto the line through them so both incident
         //    segments become one straight run.
         let snapped = snapNodeToCollinear(rawPos, neighbours, threshold);
+        if (snapped) snapped = combineContinuationSnap(snapped, neighbours[0], neighbours[1], rawPos, threshold, context);
         // 2. Otherwise, when dragging an endpoint whose neighbour is a
         //    degree-2 corner, project onto the extension of that corner's
         //    far segment so the dragged segment lines up straight through
         //    the corner (the across-the-node collinear case). Subtle pull,
         //    same band as the green collinear glow.
-        if (!snapped) snapped = snapNodeAcrossNeighbour(drag.track, nd.nodeId, rawPos, threshold);
+        if (!snapped) snapped = snapNodeAcrossNeighbour(drag.track, nd.nodeId, rawPos, threshold, context);
         // 3. Fall back to the per-segment H/V/45° axis snap (same pull band).
         //    Both incident axes are tested independently against the raw
         //    cursor, so an L-pivot can lock H and V at once; unaligned axes
         //    keep the grid-snapped coordinate.
-        if (!snapped) snapped = snapNodeToAxis(rawPos, neighbours, threshold, gridPos);
+        if (!snapped) snapped = axisPos;
         n.x = snapped.x;
         n.y = snapped.y;
     }
@@ -875,9 +919,10 @@ export function incidentSegments(track, nodes) {
  * @param {string} nodeId dragged node
  * @param {{x:number,y:number}} pos current dragged-node position
  * @param {number} threshold perpendicular pull distance (world mm)
+ * @param {ContinuationSnapContext} [context] Compatible alignment and grid candidates
  * @returns {{x:number,y:number}|null}
  */
-export function snapNodeAcrossNeighbour(track, nodeId, pos, threshold) {
+export function snapNodeAcrossNeighbour(track, nodeId, pos, threshold, context) {
     let best = null;
     let bestDist = Infinity;
     for (const { edgeId, otherNode } of track.incidentEdges(nodeId)) {
@@ -896,10 +941,59 @@ export function snapNodeAcrossNeighbour(track, nodeId, pos, threshold) {
         const d = Math.hypot(proj.x - pos.x, proj.y - pos.y);
         if (d < bestDist) {
             bestDist = d;
-            best = proj;
+            best = context ? combineContinuationSnap(proj, corner, far, pos, threshold, context) : proj;
         }
     }
     return best;
+}
+
+/**
+ * Intersect the continuation with nearby alignment or grid lines instead of
+ * letting either snap bend it. Parallel constraints cannot add an alignment.
+ * @param {Point} snapped @param {Point} a @param {Point} b
+ * @param {Point} raw @param {number} threshold @param {ContinuationSnapContext} context
+ */
+function combineContinuationSnap(snapped, a, b, raw, threshold, context) {
+    const epsilon = 1e-9;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length < epsilon) return snapped;
+    const dx = (b.x - a.x) / length, dy = (b.y - a.y) / length;
+    /** @param {Point} anchor @param {number} nx @param {number} ny */
+    const intersect = (anchor, nx, ny) => {
+        const denominator = nx * dx + ny * dy;
+        if (Math.abs(denominator) < epsilon) return null;
+        const t = (nx * (anchor.x - snapped.x) + ny * (anchor.y - snapped.y)) / denominator;
+        return { x: snapped.x + t * dx, y: snapped.y + t * dy };
+    };
+    let best = null, bestDistance = Infinity;
+    for (const neighbour of context.neighbours) {
+        for (const [nx, ny] of [[1, 0], [0, 1], [1, -1], [1, 1]]) {
+            const candidate = intersect(neighbour, nx, ny);
+            if (!candidate || context.neighbours.some(point =>
+                Math.hypot(candidate.x - point.x, candidate.y - point.y) < 1e-6)) continue;
+            const distance = Math.hypot(candidate.x - raw.x, candidate.y - raw.y);
+            if (distance <= threshold + epsilon && distance < bestDistance) {
+                best = candidate;
+                bestDistance = distance;
+            }
+        }
+    }
+    if (best) return best;
+    const grid = snapToGridLines(raw, context.gridSize, context.scale);
+    const gridTolerance = Math.SQRT2 * gridSnapTolerance(context.gridSize, context.scale);
+    const candidates = [
+        grid.snappedX ? intersect(grid, 1, 0) : null,
+        grid.snappedY ? intersect(grid, 0, 1) : null,
+    ];
+    for (const candidate of candidates) {
+        if (!candidate) continue;
+        const distance = Math.hypot(candidate.x - snapped.x, candidate.y - snapped.y);
+        if (distance <= gridTolerance + epsilon && distance < bestDistance) {
+            best = candidate;
+            bestDistance = distance;
+        }
+    }
+    return best || snapped;
 }
 
 /**
@@ -999,8 +1093,12 @@ function endTrackPointer(app, drag, committed) {
         }
         if (present) syncTrackPropertyPanel(app, drag.original);
     } finally {
-        _endVertexDragOverlayDeferral(app, drag);
-        if (drag.preview) reconcileRatsnest(app, { skipFillRefresh: !committed });
-        if (!isBoardViewRefreshSuspended(app) && drag.preview) refreshBoardView(app);
+        try {
+            _endVertexDragOverlayDeferral(app, drag);
+            if (drag.preview) reconcileRatsnest(app, { skipFillRefresh: !committed });
+            if (!isBoardViewRefreshSuspended(app) && drag.preview) refreshBoardView(app);
+        } finally {
+            if (drag.mode === 'node' && drag.pinSnappingDisabled) app.setPcbStatus();
+        }
     }
 }

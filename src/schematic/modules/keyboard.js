@@ -204,6 +204,7 @@ export function bindKeyboardShortcuts(app) {
             else app.saveFile();
             return;
         }
+        if (targetElement?.closest('.component-search')) return;
         // A Properties control that took the keyboard mid-edit hands back the
         // characters it cannot use, so the user can keep typing the text.
         if (shouldRoutePropertyKeyToTextEdit(app, e, targetElement)

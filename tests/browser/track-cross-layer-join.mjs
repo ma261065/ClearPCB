@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { openPcb, clickWorld, screenPoint, waitForPage } from './helpers/editor-helpers.mjs';
+import { openPcb, clickWorld, screenPoint, waitForPage, viewportSettled } from './helpers/editor-helpers.mjs';
 
 export const scenarios = [{
     name: 'track-cross-layer-node-drop-inserts-via-and-undoes',
@@ -113,5 +113,80 @@ export const scenarios = [{
         assert.deepEqual(await page.evaluate(() => window.bootstrap.pcbApp.pcbDocument.captureGeometry()), before);
         await page.keyboard.press('Control+y');
         assert.deepEqual(await page.evaluate(() => window.bootstrap.pcbApp.pcbDocument.captureGeometry()), after);
+    },
+}, {
+    name: 'track-node-repeated-pin-pull-aways-temporarily-disable-snapping',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.evaluate(() => {
+            const view = window.bootstrap.pcbApp.viewport;
+            view.zoomToLevel(view.zoomScales.findIndex(scale => scale >= 20));
+            view.gridVisible = false;
+        });
+        await viewportSettled(page);
+        const points = await page.evaluate(async () => {
+            const app = window.bootstrap.pcbApp, view = app.viewport;
+            const rect = view.svg.getBoundingClientRect();
+            const pin = view.screenToWorld({ x: rect.width / 2, y: rect.height / 2 });
+            const { Track } = await import('/src/shapes/track.js');
+            const { AddTrackCommand } = await import('/src/pcb/modules/track-commands.js');
+            const start = { x: pin.x - 6, y: pin.y - 3 };
+            const fixed = { x: pin.x - 12, y: pin.y - 6 };
+            app.placements.set('pull-away-pin', { x: pin.x, y: pin.y, side: 'top', rotation: 0,
+                pads: new Map([['1', { ...pin, number: '1' }]]),
+                padOffsets: [{ padId: '1', number: '1', dx: 0, dy: 0,
+                    width: 2, height: 2, shape: 'rect', layer: 'top' }] });
+            app.netlist = [{ net: 'SIGNAL', pins: [{ componentId: 'pull-away-pin', pinNumber: '1' }] }];
+            app.history.execute(new AddTrackCommand(app, new Track({ id: 'pull-away-track', net: 'SIGNAL',
+                points: [fixed, start] })));
+            return { pin, start, middle: { x: (fixed.x + start.x) / 2, y: (fixed.y + start.y) / 2 },
+                inside: { x: pin.x + 0.3, y: pin.y + 0.35 },
+                outside: { x: pin.x + 1.1, y: pin.y + 0.35 } };
+        });
+        await page.locator('#pcbToolSelect').click();
+        await clickWorld(page, 'pcb', points.middle.x, points.middle.y);
+        const start = await screenPoint(page, 'pcb', points.start.x, points.start.y);
+        const inside = await screenPoint(page, 'pcb', points.inside.x, points.inside.y);
+        const outside = await screenPoint(page, 'pcb', points.outside.x, points.outside.y);
+        await page.mouse.move(start.x, start.y);
+        await page.mouse.down();
+        for (let index = 0; index < 3; index++) {
+            await page.mouse.move(inside.x, inside.y);
+            await waitForPage(page, async () => {
+                const { getVertexDrag } = await import('/src/pcb/modules/track-drag.js');
+                return getVertexDrag(window.bootstrap.pcbApp)?.pinSnapTarget?.componentId === 'pull-away-pin';
+            });
+            await page.mouse.move(outside.x, outside.y);
+        }
+        await waitForPage(page, async () => {
+            const { getVertexDrag } = await import('/src/pcb/modules/track-drag.js');
+            return getVertexDrag(window.bootstrap.pcbApp)?.pinSnappingDisabled;
+        });
+        assert.equal(await page.locator('#pcbStatusMessage').textContent(),
+            'Tip: Pin snapping temporarily disabled after multiple pull-aways');
+        await page.mouse.move(inside.x, inside.y);
+        const preview = await page.evaluate(async () => {
+            const { getVertexDrag } = await import('/src/pcb/modules/track-drag.js');
+            const drag = getVertexDrag(window.bootstrap.pcbApp);
+            return drag.track.nodes.get(drag.nodes[0].nodeId);
+        });
+        assert.ok(Math.hypot(preview.x - points.inside.x, preview.y - points.inside.y) < 0.05,
+            'The dragged node can be placed inside the pin without snapping to its centre');
+        await page.mouse.up();
+        assert.notEqual(await page.locator('#pcbStatusMessage').textContent(),
+            'Tip: Pin snapping temporarily disabled after multiple pull-aways');
+        const placed = await page.evaluate(() => [...window.bootstrap.pcbApp.tracks
+            .find(track => track.id === 'pull-away-track').nodes.values()].at(-1));
+        assert.ok(Math.hypot(placed.x - points.inside.x, placed.y - points.inside.y) < 0.05,
+            'The unsnapped position is committed on release');
+        await page.mouse.move(inside.x, inside.y);
+        await page.mouse.down();
+        await page.mouse.move(outside.x, outside.y);
+        await page.mouse.move(inside.x, inside.y);
+        await waitForPage(page, async () => {
+            const { getVertexDrag } = await import('/src/pcb/modules/track-drag.js');
+            return getVertexDrag(window.bootstrap.pcbApp)?.pinSnapTarget?.componentId === 'pull-away-pin';
+        });
+        await page.mouse.up();
     },
 }];

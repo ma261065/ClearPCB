@@ -62,7 +62,7 @@ const STACKUP = { cl: 'copperLayers' };
 const BOARD = { w: 'width', h: 'height', r: 'radius' };
 const DESIGN = {
     tw: 'trackWidth', cl: 'clearance', vd: 'viaDiameter', dr: 'viaDrill',
-    u: 'units', rt: 'router', epc: 'excludeSameFootprintPadClearance',
+    u: 'units', rt: 'router', epc: 'excludeSameFootprintPadClearance', ca: 'checkAngles',
 };
 const TRACK = {
     ...SHAPE_COMMON,

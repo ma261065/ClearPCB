@@ -3,7 +3,7 @@ import { PcbDocument } from '../../src/core/PcbDocument.js';
 import { getPcbSelection, getPcbSelectionManager } from '../../src/pcb/modules/selection-registry.js';
 import { getTrackEdit, setTrackEdit } from '../../src/pcb/modules/track-select.js';
 import { isBoardOutlineSelected, setBoardOutlineSelected } from '../../src/pcb/modules/board-outline-resize.js';
-import { installFakeDom } from './helpers/fake-dom.mjs';
+import { fakeElement, installFakeDom } from './helpers/fake-dom.mjs';
 
 const document = installFakeDom();
 
@@ -18,11 +18,11 @@ const rows = ['a', 'b', 'c'].map(id => ({
         this.scrolled = options?.block === 'nearest';
     },
 }));
-const list = {
+const list = Object.assign(fakeElement('ul'), {
     querySelectorAll(selector) {
         return selector === '.drc-item' ? rows : [];
     },
-};
+});
 document.getElementById = id => {
     return id === 'pcbDrcList' ? list : null;
 };

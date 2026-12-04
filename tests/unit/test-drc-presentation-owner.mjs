@@ -59,7 +59,8 @@ class Element {
 
 function fixture(extraCapabilities = {}) {
     const ids = ['pcbDrcStatus', 'pcbDrcIcon', 'pcbDrcLabel', 'pcbDrcSlideClose', 'pcbDrcSlidePanel',
-        'pcbDrcList', 'pcbDrcEmpty', 'pcbDrcSlideTitle', 'pcbDrcExclusionNotice', 'pcbExcludeSameFootprintPadClearance',
+        'pcbDrcList', 'pcbDrcSummary', 'pcbDrcSummaryIcon', 'pcbDrcSlideTitle',
+        'pcbDrcProgress', 'pcbDrcProgressSpinner', 'pcbDrcProgressText',
         'pcbClearance', 'pcbViaDiameter', 'pcbViaDrill', 'pcbRouteUnits'];
     const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
     const all = Object.values(elements);
@@ -74,8 +75,10 @@ function fixture(extraCapabilities = {}) {
     panel.offsetParent = container;
     panel.offsetLeft = 0;
     all.push(body);
+    const findInList = (element, id) => element.id === id ? element
+        : element.children.map(child => findInList(child, id)).find(Boolean) || null;
     const dom = {
-        getElementById: id => elements[id] || null,
+        getElementById: id => elements[id] || findInList(elements.pcbDrcList, id),
         querySelector: () => body,
         createElement: tag => { const el = new Element(tag); all.push(el); return el; },
         createElementNS: (_, tag) => { const el = new Element(tag); all.push(el); return el; },
@@ -113,6 +116,72 @@ const ratline = (id, x = 0, net = 'N') => ({
 const result = violations => ({ violations, ok: violations.length === 0,
     counts: { errors: violations.filter(v => v.severity === 'error').length,
         warnings: violations.filter(v => v.severity !== 'error').length } });
+
+{
+    const { owner, elements } = fixture();
+    owner.initialize();
+    assert.equal(elements.pcbDrcProgress.hidden, false);
+    assert.equal(elements.pcbDrcProgressSpinner.hidden, false);
+    assert.equal(elements.pcbDrcProgressText.textContent, 'Checking…');
+    assert.equal(elements.pcbDrcSummary.textContent, 'No results yet.', 'A pending check is not reported as clear');
+    assert.equal(elements.pcbDrcSummaryIcon.textContent, '');
+    assert.equal(elements.pcbDrcSummaryIcon.dataset.state, undefined);
+    assert.equal(elements.pcbDrcList.getAttribute('aria-busy'), 'true');
+    owner.pending = true;
+    owner.adoptResult(result([violation('old')]));
+    assert.equal(owner.violations.length, 1, 'Existing results stay visible during a recheck');
+    assert.equal(elements.pcbDrcSummary.textContent, 'Previous: 1 problem found.');
+    assert.equal(elements.pcbDrcSummaryIcon.textContent, '✕');
+    assert.equal(elements.pcbDrcSummaryIcon.dataset.state, 'error');
+    assert.equal(elements.pcbDrcProgress.hidden, false);
+    owner.error = new Error('test failure');
+    owner.updateStatus(result([]), true);
+    assert.equal(elements.pcbDrcProgressText.textContent, 'DRC check failed');
+    assert.equal(elements.pcbDrcProgressSpinner.hidden, true, 'A failed check does not keep spinning');
+    assert.equal(elements.pcbDrcList.getAttribute('aria-busy'), 'false');
+    owner.error = null;
+    owner.pending = false;
+    owner.adoptResult(result([]));
+    assert.equal(elements.pcbDrcProgress.hidden, true);
+    assert.equal(elements.pcbDrcSummary.textContent, '0 problems found.');
+    assert.equal(elements.pcbDrcSummaryIcon.textContent, '✓');
+    assert.equal(elements.pcbDrcSummaryIcon.dataset.state, 'ok');
+    owner.adoptResult(result([{ ...violation('warning', 'track-angle'), severity: 'warning' }]));
+    assert.equal(elements.pcbDrcSummaryIcon.textContent, '✕', 'Warnings also count as problems');
+    assert.equal(elements.pcbDrcSummaryIcon.dataset.state, 'error');
+    assert.equal(elements.pcbDrcIcon.textContent, '✕');
+    assert.equal(elements.pcbDrcStatus.classList.contains('drc-status-error'), true);
+    assert.equal(elements.pcbDrcList.querySelectorAll('.drc-item')[0].className, 'drc-item');
+    owner.dispose();
+}
+
+{
+    let enabled = true;
+    const { owner, elements, overlay } = fixture({ checkAnglesEnabled: () => enabled });
+    const angle = { ...violation('angle', 'track-angle'), severity: 'warning' };
+    const other = violation('other');
+    owner.initialize();
+    owner.openPanel();
+    owner.adoptResult(result([angle, other]));
+    owner.selectViolation('angle');
+    owner.pending = true;
+    enabled = false;
+    owner.hideAngleWarnings();
+    assert.deepEqual(owner.violations, [other], 'Disabling retains unrelated results');
+    assert.equal(owner.selectedId, null);
+    assert.equal(overlay.children.length, 0);
+    assert.equal(elements.pcbDrcLabel.textContent, 'Checking…', 'A pre-existing pending check remains pending');
+    owner.pending = false;
+    owner.adoptResult(result([angle, other]));
+    assert.deepEqual(owner.violations, [other], 'An in-flight result cannot restore disabled warnings');
+    assert.equal(elements.pcbDrcLabel.textContent, '1 problem');
+    enabled = true;
+    owner.adoptResult(result([angle, other]));
+    assert.equal(owner.violations.length, 2, 'Enabled angle warnings are adopted normally');
+    assert.equal(elements.pcbDrcLabel.textContent, '2 problems', 'Errors and warnings are counted together');
+    assert.equal(elements.pcbDrcStatus.classList.contains('drc-status-error'), true);
+    owner.dispose();
+}
 
 {
     const { owner, capabilities, container, viewBox } = fixture();
@@ -153,22 +222,23 @@ const result = violations => ({ violations, ok: violations.length === 0,
 
 {
     let excluded = false;
-    const { owner, elements } = fixture({ sameFootprintPadClearanceExcluded: () => excluded,
+    const { owner, dom } = fixture({ sameFootprintPadClearanceExcluded: () => excluded,
         setSameFootprintPadClearanceExcluded: value => { excluded = value; } });
     owner.initialize();
-    assert.equal(elements.pcbDrcExclusionNotice.hidden, true);
-    assert.equal(elements.pcbExcludeSameFootprintPadClearance.checked, false);
-    elements.pcbExcludeSameFootprintPadClearance.checked = true;
-    elements.pcbExcludeSameFootprintPadClearance.fire('change');
+    assert.equal(dom.getElementById('pcbDrcExclusionNotice').hidden, true);
+    const checkbox = dom.getElementById('pcbExcludeSameFootprintPadClearance');
+    assert.equal(checkbox.checked, false);
+    checkbox.checked = true;
+    checkbox.fire('change');
     assert.equal(excluded, true, 'The panel checkbox commits through its capability');
     owner.updateStatus(result([]), true);
-    assert.equal(elements.pcbDrcExclusionNotice.hidden, false, 'Notice updates as soon as a check is pending');
+    assert.equal(dom.getElementById('pcbDrcExclusionNotice').hidden, false, 'Notice updates as soon as a check is pending');
     owner.adoptResult(result([]));
-    assert.equal(elements.pcbDrcExclusionNotice.hidden, false, 'No problems must not hide an active exclusion');
+    assert.equal(dom.getElementById('pcbDrcExclusionNotice').hidden, false, 'No problems must not hide an active exclusion');
     excluded = false;
     owner.updateStatus(result([]), true);
-    assert.equal(elements.pcbDrcExclusionNotice.hidden, true);
-    assert.equal(elements.pcbExcludeSameFootprintPadClearance.checked, false, 'Panel controls reflect adopted model settings');
+    assert.equal(dom.getElementById('pcbDrcExclusionNotice').hidden, true);
+    assert.equal(dom.getElementById('pcbExcludeSameFootprintPadClearance').checked, false, 'Panel controls reflect adopted model settings');
 }
 
 {
@@ -226,10 +296,12 @@ const result = violations => ({ violations, ok: violations.length === 0,
     assert.equal(f.overlay.children.length, 0);
     assert.equal(owner.connectorSvg.style.display, 'none');
     owner.adoptResult(result([{ ...short, severity: 'warning' }]));
-    assert.equal(elements.pcbDrcLabel.textContent, '1 warning');
+    assert.equal(elements.pcbDrcLabel.textContent, '1 problem');
+    assert.equal(elements.pcbDrcStatus.classList.contains('drc-status-error'), true);
+    assert.equal(elements.pcbDrcIcon.textContent, '✕');
     owner.adoptResult(result([]));
-    assert.equal(elements.pcbDrcLabel.textContent, 'No DRC errors');
-    assert.equal(elements.pcbDrcEmpty.style.display, '');
+    assert.equal(elements.pcbDrcLabel.textContent, '0 problems');
+    assert.equal(elements.pcbDrcSummary.textContent, '0 problems found.');
     elements.pcbDrcSlideClose.fire('click');
     assert.equal(owner.shouldRun(), false);
     assert.equal(panel.attributes['aria-hidden'], 'true');
@@ -250,7 +322,7 @@ const result = violations => ({ violations, ok: violations.length === 0,
     assert.equal(owner.violations[0].x, 21);
     owner.adoptResult(result([ratline('other-net', 20, 'OTHER'), ratline('far', 100), ratline('new', 20)]));
     assert.equal(owner.selectedId, 'new', 'moved coordinate identities rematch by net and nearest endpoints');
-    const heading = elements.pcbDrcList.children[0];
+    const heading = elements.pcbDrcList.children.find(item => item.children[1]?.textContent.startsWith('Incomplete Connections'));
     heading.fire('keydown', { key: 'Enter' });
     assert.equal(overlay.children.length, 0, 'collapsed group removes marker');
     owner.adoptResult(result([ratline('new', 21)]));
@@ -258,7 +330,7 @@ const result = violations => ({ violations, ok: violations.length === 0,
     owner.updateConnector();
     assert.equal(overlay.children.length, 0, 'fresh results and live moves cannot resurrect a collapsed marker');
     assert.equal(owner.connectorSvg.style.display, 'none');
-    elements.pcbDrcList.children[0].fire('click');
+    elements.pcbDrcList.children.find(item => item.children[1]?.textContent.startsWith('Incomplete Connections')).fire('click');
     assert.equal(overlay.children.length, 2, 'expansion restores the selected hidden airwire');
     f.rats.style.display = '';
     const airwire = new Element('line');

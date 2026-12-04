@@ -7,8 +7,8 @@ function element() {
 }
 const document = installFakeDom();
 document.createElement = element;
-const list = element(), empty = element(), title = element();
-document.getElementById = id => ({ pcbDrcList: list, pcbDrcEmpty: empty, pcbDrcSlideTitle: title })[id];
+const list = element(), title = element();
+document.getElementById = id => ({ pcbDrcList: list, pcbDrcSlideTitle: title })[id];
 const { default: PCBApp } = await import('../../src/ui/PCBApp.js');
 const { getDrcPresentation } = await import('../../src/pcb/modules/drc-state.js');
 const app = Object.create(PCBApp.prototype);
@@ -30,6 +30,8 @@ assert.deepEqual(rows.slice(0, 2).map(row => row.dataset.drcId), ['first-short',
 assert.equal(rows.length, 200, 'priority ordering preserves the DOM performance limit');
 assert.equal(rows[1].tabIndex, 0, 'selected short remains keyboard accessible');
 assert.equal(list.children[0].children[1].textContent, 'Shorted Nets (2)');
+assert.ok(list.children.some(child => child.children[1]?.textContent === 'Incomplete Connections (213)'),
+    'Category counts include findings beyond the row cap');
 assert.match(list.children.at(-1).textContent, /15 more$/);
 assert.match(title.textContent, /215 problems$/);
 assert.deepEqual(drc.violations, original, 'rendering does not reorder the underlying results');
@@ -78,5 +80,35 @@ drc.collapsedGroups.delete('Minimum Sizes');
 drc.refreshSelectedMarker();
 assert.equal(drawn, 1, 'Expanding the size group restores its selected marker');
 assert.equal(connected, 1);
+
+drc.violations.push({ ...violation('track-angle', 'track-angle'), severity: 'warning' });
+drc.renderList();
+rows = list.querySelectorAll('.drc-item');
+assert.deepEqual(rows.slice(0, 8).map(row => row.dataset.drcId), [
+    'first-short', 'via-shape-short', 'clearance', 'track-width', 'via-diameter', 'via-drill',
+    'airwire-0', 'airwire-1',
+], 'Incomplete connections appear before angle warnings');
+assert.equal(rows.at(-1).dataset.drcId, 'track-angle',
+    'Angle warnings appear last but retain priority over incomplete connections at the row cap');
+assert.ok(list.children.some(child => child.children[1]?.textContent === 'Angles (1)'));
+
+drc.violations = [];
+drc.collapsedGroups.clear();
+drc.renderList();
+assert.deepEqual(list.querySelectorAll('.drc-group-label').map(label => label.textContent), [
+    'Shorted Nets (0)', 'Clearance (0)', 'Minimum Sizes (0)', 'Incomplete Connections (0)', 'Angles (0)',
+], 'Every category remains visible without findings');
+const headings = list.querySelectorAll('.drc-group-heading');
+const clearanceRow = headings[1].nextSibling;
+assert.ok(clearanceRow.querySelector('#pcbExcludeSameFootprintPadClearance'),
+    'The clearance exclusion is at the top of its group');
+assert.ok(headings[4].nextSibling.querySelector('#pcbDrcCheckAngles'),
+    'The angle setting is at the top of its group');
+headings[1].fire('click');
+assert.equal(list.querySelector('#pcbExcludeSameFootprintPadClearance'), null,
+    'Collapsing Clearance hides its option');
+list.querySelectorAll('.drc-group-heading')[1].fire('click');
+assert.ok(list.querySelector('#pcbExcludeSameFootprintPadClearance'),
+    'Expanding Clearance restores its option even without findings');
 
 console.log('PASS DRC priority before row cap, grouped sizes, selection, keyboard navigation and collapsed markers');

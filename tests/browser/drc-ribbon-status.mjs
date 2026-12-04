@@ -111,6 +111,7 @@ export const scenarios = [{
                 const rect = button.getBoundingClientRect();
                 return { width: rect.width, height: rect.height, label: label.textContent,
                     iconWidth: icon.getBoundingClientRect().width,
+                    icon: icon.textContent, iconColor: getComputedStyle(icon).backgroundColor,
                     fits: button.scrollWidth <= button.clientWidth,
                     labelClipped: label.scrollWidth > label.clientWidth };
             };
@@ -120,7 +121,7 @@ export const scenarios = [{
                 { pending: true, errors: 0, warnings: 0 },
                 { pending: false, errors: 1, warnings: 0 },
                 { pending: false, errors: 0, warnings: 1 },
-                { pending: false, errors: 999999, warnings: 999999 },
+                { pending: false, errors: 999999999999, warnings: 999999999999 },
                 { pending: true, errors: 0, warnings: 0, error: new Error('Test failure') },
             ]) {
                 drc.error = state.error || null;
@@ -135,9 +136,12 @@ export const scenarios = [{
             return measurements;
         });
         assert.deepEqual(measurements.map(item => item.label), [
-            'No DRC errors', 'Checking…', '1 error', '1 warning',
-            '999999 errors, 999999 warnings', 'DRC check failed', 'No DRC errors',
+            '0 problems', 'Checking…', '1 problem', '1 problem',
+            '1999999999998 problems', 'DRC check failed', '0 problems',
         ]);
+        assert.equal(measurements[2].icon, '✕');
+        assert.equal(measurements[3].icon, '✕', 'All findings use the same problem indicator');
+        assert.equal(measurements[3].iconColor, 'rgb(209, 36, 47)');
         for (const item of measurements) {
             assert.equal(item.width, 160, `Fixed rendered width for ${item.label}`);
             assert.equal(item.height, measurements[0].height, `Stable height for ${item.label}`);
@@ -148,5 +152,88 @@ export const scenarios = [{
         assert.equal(measurements[1].labelClipped, false, 'Checking label fits in full');
         assert.equal(measurements[4].labelClipped, true, 'Long counts ellipsize inside the fixed width');
         assert.equal(measurements[5].labelClipped, false, 'Failure label fits in full');
+    },
+}, {
+    name: 'drc-results-panel-shows-checking-and-failure',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.locator('#ribbonPCB [data-tab="pcb-design"]').click();
+        await page.locator('#pcbDrcStatus').click();
+        const waitForCompletion = () => waitForPage(page, async () => {
+            const { getDrcPresentation } = await import('/src/pcb/modules/drc-state.js');
+            return !getDrcPresentation(window.bootstrap.pcbApp).pending;
+        });
+        await waitForCompletion();
+        const progress = page.locator('#pcbDrcProgress');
+        const spinner = page.locator('#pcbDrcProgressSpinner');
+        const summary = page.locator('#pcbDrcSummary');
+        const summaryIcon = page.locator('#pcbDrcSummaryIcon');
+        const firstHeading = page.locator('.drc-group-heading').first();
+        const headingTop = () => firstHeading.evaluate(element => element.getBoundingClientRect().top);
+        const initialTop = await headingTop();
+        assert.deepEqual(await page.locator('.drc-group-label').allTextContents(), [
+            'Shorted Nets (0)', 'Clearance (0)', 'Minimum Sizes (0)', 'Incomplete Connections (0)', 'Angles (0)',
+        ], 'All categories are visible with no findings');
+        assert.equal(await progress.isVisible(), false);
+        assert.equal(await summary.textContent(), '0 problems found.');
+        assert.equal(await summaryIcon.textContent(), '✓');
+        assert.deepEqual(await summaryIcon.evaluate(element => {
+            const style = getComputedStyle(element);
+            return { color: style.backgroundColor, radius: style.borderRadius,
+                width: element.getBoundingClientRect().width };
+        }), { color: 'rgb(46, 160, 67)', radius: '50%', width: 16 });
+        await page.evaluate(async () => {
+            const app = window.bootstrap.pcbApp;
+            const { setFillRefreshSuspended } = await import('/src/pcb/modules/refresh-state.js');
+            const { scheduleDrc } = await import('/src/pcb/modules/drc-state.js');
+            setFillRefreshSuspended(app, true);
+            scheduleDrc(app);
+        });
+        assert.equal(await progress.isVisible(), true);
+        assert.equal(await spinner.isVisible(), true);
+        assert.equal(await page.locator('#pcbDrcProgressText').textContent(), 'Checking…');
+        assert.equal(await spinner.evaluate(element => getComputedStyle(element).animationName), 'spin');
+        assert.equal(await summary.textContent(), 'Previous: 0 problems found.',
+            'Pending results are clearly identified as previous');
+        assert.equal(await headingTop(), initialTop, 'Checking does not move the category headers');
+        assert.equal(await page.locator('#pcbDrcList').getAttribute('aria-busy'), 'true');
+        await page.evaluate(async () => {
+            const { getDrcPresentation } = await import('/src/pcb/modules/drc-state.js');
+            const drc = getDrcPresentation(window.bootstrap.pcbApp);
+            drc.adoptResult({ ok: false, counts: { errors: 1, warnings: 0 }, violations: [
+                { id: 'existing', rule: 'short', severity: 'error', message: 'Previous issue',
+                    x: 0, y: 0, marker: { type: 'short' } },
+            ] });
+        });
+        assert.equal(await page.locator('.drc-item[data-drc-id="existing"]').count(), 1);
+        assert.equal(await summary.textContent(), 'Previous: 1 problem found.');
+        assert.equal(await summaryIcon.textContent(), '✕');
+        assert.equal(await summaryIcon.evaluate(element => getComputedStyle(element).backgroundColor), 'rgb(209, 36, 47)');
+        assert.equal(await headingTop(), initialTop, 'Changing the result count does not move the headers');
+        assert.equal(await progress.isVisible(), true, 'Existing findings remain accessible during a check');
+        await page.evaluate(async () => {
+            const { getDrcPresentation } = await import('/src/pcb/modules/drc-state.js');
+            const drc = getDrcPresentation(window.bootstrap.pcbApp);
+            drc.error = new Error('Test failure');
+            drc.updateStatus(null, true);
+        });
+        assert.equal(await page.locator('#pcbDrcProgressText').textContent(), 'DRC check failed');
+        assert.equal(await spinner.isVisible(), false);
+        assert.equal(await summary.textContent(), 'Previous: 1 problem found.');
+        assert.equal(await headingTop(), initialTop, 'Failure does not move the headers');
+        assert.equal(await page.locator('#pcbDrcList').getAttribute('aria-busy'), 'false');
+        await page.evaluate(async () => {
+            const { getDrcPresentation } = await import('/src/pcb/modules/drc-state.js');
+            const { setFillRefreshSuspended } = await import('/src/pcb/modules/refresh-state.js');
+            const app = window.bootstrap.pcbApp, drc = getDrcPresentation(app);
+            drc.error = null;
+            drc.updateStatus(null, true);
+            setFillRefreshSuspended(app, false);
+        });
+        await waitForCompletion();
+        assert.equal(await progress.isVisible(), false);
+        assert.equal(await summary.textContent(), '0 problems found.');
+        assert.equal(await headingTop(), initialTop, 'Finishing the check does not move the headers');
+        assert.equal(await page.locator('#pcbDrcList').getAttribute('aria-busy'), 'false');
     },
 }];

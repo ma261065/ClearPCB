@@ -19,7 +19,7 @@ import { getTrackDraw, getTrackToolLayer, getTrackToolNet } from './track-draw.j
 /** @typedef {{x: number, y: number}} Point */
 /** @typedef {{x:number, y:number, componentId?:string, pinNumber?:string, number?:string, net:string, standalonePad?:object}} PadSnap */
 /** @typedef {{track: Track, edgeId: string, x: number, y: number}} TrackSegmentTarget */
-/** @typedef {{padTolerance?: number, trackTolerance?: number, excludeTrack?: Track|null, excludePad?: unknown, layer?: string, excludeNode?: (track: Track, nodeId: string) => boolean, lastPt?: Point|null, net?: string, checkNodeContacts?: boolean}} TrackSnapOptions */
+/** @typedef {{padTolerance?: number, trackTolerance?: number, excludeTrack?: Track|null, excludePad?: unknown, skipComponentPads?: boolean, layer?: string, excludeNode?: (track: Track, nodeId: string) => boolean, lastPt?: Point|null, net?: string, checkNodeContacts?: boolean}} TrackSnapOptions */
 /**
  * @typedef {object} TrackSnap
  * @property {number} x
@@ -76,14 +76,15 @@ export const TRACK_SNAP_SCREEN_PX = 8;
  * @param {number} [tolerance]
  * @param {string} [layer]
  * @param {unknown} [excludePad]
+ * @param {boolean} [skipComponentPads]
  * @returns {PadSnap|null}
  */
-export function findNearbyPad(app, worldPos, tolerance = PAD_SNAP_TOL, layer = 'top-copper', excludePad = null) {
+export function findNearbyPad(app, worldPos, tolerance = PAD_SNAP_TOL, layer = 'top-copper', excludePad = null, skipComponentPads = false) {
     if (!app) return null;
     /** @type {PadSnap|null} */
     let best = null;
     let bestD2 = Infinity;
-    for (const [compId, pl] of app.placements || []) {
+    for (const [compId, pl] of skipComponentPads ? [] : app.placements || []) {
         if (!pl?.pads) continue;
         const pose = placementPose(pl);
         /** @param {string|number} padId @param {{x:number,y:number,number?:string|number}} pad @param {{width?:number,height?:number,shape?:string}} geometry @param {boolean} rotated */
@@ -204,7 +205,7 @@ export function resolveTrackSnap(app, worldPos, options = {}) {
     const net = options.net || '';
 
     const layer = options.layer || getTrackDraw(app)?.currentLayer || getTrackToolLayer(app) || 'top-copper';
-    const nearPad = findNearbyPad(app, worldPos, padTol, layer, options.excludePad);
+    const nearPad = findNearbyPad(app, worldPos, padTol, layer, options.excludePad, options.skipComponentPads);
     if (nearPad) {
         return { x: nearPad.x, y: nearPad.y, snapType: 'pad', pad: nearPad };
     }

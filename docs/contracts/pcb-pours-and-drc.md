@@ -206,6 +206,18 @@ size rule must be a positive finite number. Scheduled and direct editor checks
 always use all routing values in millimetres, regardless of display units, and
 worker snapshots retain their full precision.
 
+With Check Angles enabled (the default), DRC reports an Angles warning for each
+authored track edge whose endpoint direction is between 0.05° and 3° inclusive
+from horizontal, vertical or a 45° diagonal. Smaller deviations pass, and
+warnings show the track angle in the same signed, one-decimal format as the
+tooltip, followed by its deviation from the nearest alignment. Curved edges use the direction
+between their endpoints, while their marker sits on the rendered track. The
+check does not modify track geometry and runs in direct and worker checks. The
+checkbox at the top of the Angles results section persists with the project and
+as the last-used design default. Disabling it immediately removes angle warnings
+without restarting an unrelated check; any in-flight result also respects the
+current setting. Re-enabling it schedules a fresh check.
+
 The 0.050 mm minimum Via annular ring is shared with Design validation and the
 autorouter. Settings updates and loaded settings require diameter >= drill +
 0.100 mm; invalid combinations are rejected atomically, not migrated or clamped.
@@ -215,6 +227,20 @@ building model objects, preventing the Via constructor's drill clamp from
 turning a requested drill into an undersized, ringless result.
 
 Scheduled live DRC uses `drc-refresh.js` and a module worker. The
+results panel keeps all category headers visible even when empty, with the
+same-footprint exclusion under Clearance and Check Angles under Angles. Track
+labels in results identify the affected edge's Top or Bottom layer. It
+counts errors and warnings together as problems in both the ribbon button and
+the results panel, without severity-specific colors or icons. All findings have
+red list dots; both status indicators show a red cross for any problems.
+The count remains in
+the fixed-height summary row. The summary count has a green circled tick for
+zero problems or a red circled cross for any problems, including warnings;
+the icon remains blank until the first result. The panel shows a checking spinner
+while a check is pending, keeps previous findings available and labels their
+count as previous during checks or failures. Before the first result it reports
+that there are no results yet. Failures are shown instead of spinning
+indefinitely. The
 `drc-worker-inputs.js` capture supplies detached, full-precision physical geometry
 and neutral ratline data; the worker imports no editor, storage or network code.
 Ratsnest rendering publishes that neutral data instead of making DRC recover

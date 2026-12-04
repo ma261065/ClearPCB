@@ -98,9 +98,9 @@ export const scenarios = [{
         await page.locator('#pcbDrcStatus').click();
         const panel = page.locator('#pcbDrcSlidePanel');
         await panel.locator('.drc-item').first().waitFor();
-        assert.equal(await panel.locator('.drc-group-label').textContent(), 'Minimum Sizes (3)');
+        assert.equal(await panel.locator('.drc-group-label').filter({ hasText: 'Minimum Sizes' }).textContent(), 'Minimum Sizes (3)');
         assert.deepEqual(await panel.locator('.drc-item-text').allTextContents(), [
-            'Track: width 0.150 mm < 0.200 mm',
+            'Track (Top): width 0.150 mm < 0.200 mm',
             'Via: diameter 0.500 mm < 0.600 mm',
             'Via: drill 0.250 mm < 0.300 mm',
         ]);
@@ -111,10 +111,10 @@ export const scenarios = [{
             return [Number(marker.getAttribute('cx')), Number(marker.getAttribute('cy'))];
         });
         assert.deepEqual(location, [25, -20], 'Size issue marker is on the narrow track edge');
-        await panel.locator('.drc-group-heading').click();
+        await panel.locator('.drc-group-heading').filter({ hasText: 'Minimum Sizes' }).click();
         assert.equal(await page.evaluate(() => window.bootstrap.pcbApp.getLayerGroup('drc-overlay').childElementCount),
             0, 'Collapsing size issues hides the selected marker');
-        await panel.locator('.drc-group-heading').click();
+        await panel.locator('.drc-group-heading').filter({ hasText: 'Minimum Sizes' }).click();
         await waitForPage(page, () => window.bootstrap.pcbApp.getLayerGroup('drc-overlay')?.childElementCount === 1);
         await page.evaluate(async () => {
             const app = window.bootstrap.pcbApp;

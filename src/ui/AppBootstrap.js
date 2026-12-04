@@ -16,6 +16,7 @@ import { McpBridge } from '../core/McpBridge.js';
 import { createMcpSessionUi } from './mcp-session.js';
 import { createMcpDesignTools } from './mcp-design-tools.js';
 import { checkForReleaseUpdate } from './release-update.js';
+import { createComponentSearch } from './component-search.js';
 
 /** @typedef {import('../core/ProjectDocument.js').ProjectData} ProjectData */
 /** @typedef {'schematic'|'pcb'} EditorMode */
@@ -93,6 +94,7 @@ export class AppBootstrap {
         }
         this.schematicApp = new this._services.SchematicApp(this.project);
 
+        this.componentSearch = createComponentSearch(this);
         this._bindModeTabs();
         await this.schematicApp._recoverAutoSave?.();
         await this._initializeStartupSplash();
@@ -286,6 +288,7 @@ export class AppBootstrap {
     /** @param {EditorMode} mode */
     async switchMode(mode) {
         if (this.project.fileManager.loading || this._switchingMode) return;
+        this.componentSearch?.close();
         // The editor being left keeps a number field's settling value.
         flushSettledChanges();
         this._cancelPcbPreload();
