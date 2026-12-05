@@ -125,9 +125,15 @@ export async function openBoard3DViewer(app, opts = {}) {
     // The docked host is already an absolute overlay, so opening/closing only
     // animates its translateX. The editor underneath is never touched.
     let slideTimer = 0;
+    /** @type {(() => void) | null} */
+    let slideFinish = null;
+    const cancelSlide = () => {
+        if (slideTimer) { window.clearTimeout(slideTimer); slideTimer = 0; }
+        if (slideFinish) { host.removeEventListener('transitionend', slideFinish); slideFinish = null; }
+    };
     /** @param {() => void} [onDone] */
     const slideIn = (onDone) => {
-        if (slideTimer) { window.clearTimeout(slideTimer); slideTimer = 0; }
+        cancelSlide();
         host.style.display = '';
         splitter.style.display = 'none';
         applyDockLayout();
@@ -141,18 +147,19 @@ export async function openBoard3DViewer(app, opts = {}) {
         const finish = () => {
             if (done) return;
             done = true;
-            host.removeEventListener('transitionend', finish);
+            cancelSlide();
             host.classList.remove('cpcb3d-sliding');
             host.style.transition = '';
             host.style.transform = '';
             splitter.style.display = '';
             onDone?.();
         };
+        slideFinish = finish;
         host.addEventListener('transitionend', finish);
         slideTimer = window.setTimeout(finish, 420);
     };
     const slideOut = (/** @type {(()=>void)=} */ onDone) => {
-        if (slideTimer) { window.clearTimeout(slideTimer); slideTimer = 0; }
+        cancelSlide();
         splitter.style.display = 'none';
         host.classList.add('cpcb3d-sliding');
         host.style.transition = 'none';
@@ -164,12 +171,13 @@ export async function openBoard3DViewer(app, opts = {}) {
         const finish = () => {
             if (done) return;
             done = true;
-            host.removeEventListener('transitionend', finish);
+            cancelSlide();
             host.classList.remove('cpcb3d-sliding');
             host.style.transition = '';
             host.style.transform = '';
             onDone?.();
         };
+        slideFinish = finish;
         host.addEventListener('transitionend', finish);
         slideTimer = window.setTimeout(finish, 420);
     };
@@ -541,6 +549,7 @@ export async function openBoard3DViewer(app, opts = {}) {
         // Group component bodies by colour so coincident markings/pads on the
         // shell get a stepped depth bias and don't z-fight (see addMesh).
         const mesh = scene.addMesh(body || fallbackBoxMesh(pl), undefined, true);
+        /** @type {{photoComponentId?: string}} */ (mesh.userData).photoComponentId = id;
         mesh.visible = partsVisible;
         bodyMeshes.set(id, mesh);
         if (body) resolved.add(id); else resolved.delete(id);
@@ -892,7 +901,7 @@ export async function openBoard3DViewer(app, opts = {}) {
         if (pollTimer) { window.clearInterval(pollTimer); pollTimer = 0; }
         syncScheduler.cancel();
         surfaceBuilder.dispose();
-        if (slideTimer) { window.clearTimeout(slideTimer); slideTimer = 0; }
+        cancelSlide();
         // Unhook the live-sync wrapper (only if nothing re-wrapped after us).
         if (app.history && app.history.onChanged === onHistoryChanged) {
             app.history.onChanged = prevOnChanged;

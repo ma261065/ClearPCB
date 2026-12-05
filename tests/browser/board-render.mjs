@@ -567,11 +567,23 @@ export const scenarios = [{
                 await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                 const gl = view.renderer.getContext();
                 const original = gl.clientWaitSync;
-                window.__releasePhotoGpu = () => { gl.clientWaitSync = original; };
-                gl.clientWaitSync = (...args) => view.samples >= 1 ? gl.TIMEOUT_EXPIRED : original.call(gl, ...args);
+                window.__photoGpuBlocked = false;
+                gl.clientWaitSync = (...args) => {
+                    if (view.samples < 1) return original.call(gl, ...args);
+                    window.__photoGpuBlocked = true;
+                    return gl.TIMEOUT_EXPIRED;
+                };
                 await view.render();
+                const tracer = view.tracer;
+                const renderSample = tracer.renderSample;
+                // This lifecycle test does not need an expensive software path-traced sample.
+                tracer.renderSample = () => { tracer._pathTracer.samples++; };
+                window.__releasePhotoGpu = () => {
+                    gl.clientWaitSync = original;
+                    tracer.renderSample = renderSample;
+                };
             });
-            await waitForPage(page, () => window.__photoView.samples >= 1);
+            await waitForPage(page, () => window.__photoGpuBlocked);
         };
         await beginBlockedRender();
         const hidden = await page.evaluate(async () => {
@@ -603,6 +615,8 @@ export const scenarios = [{
         await photo.click();
         assert.equal(await save.isDisabled(), false, 'Reopening preserves the finished partial image');
         assert.match(await progress.textContent(), /Render stopped/);
+        await waitForPage(page, () => !document.querySelector('.cpcb3d-host').classList.contains('cpcb3d-sliding'));
+        assert.equal(await host.isVisible(), true, 'An interrupted hide cannot hide the reopened panel');
 
         const popupPromise = page.waitForEvent('popup');
         await host.locator('[data-act="pop"]').click();
@@ -977,6 +991,73 @@ export const scenarios = [{
         }
         assert.equal(result.calls, 16, 'Persistent driver flags cannot cause an infinite loop');
         assert.match(result.persistentMessage, /Unknown error \(0x9999\).*Error flags did not clear/);
+    },
+}, {
+    name: 'board-render-component-roughness-varies-by-placement',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.evaluate(async () => {
+            const { getBuiltInModel3D } = await import('/src/components/BuiltInModels3D.js');
+            const app = window.bootstrap.pcbApp;
+            for (const [id, x] of [['component-a', 20], ['component-b', 30], ['component-fallback', 40]]) {
+                app.placements.set(id, { x, y: -20, rotation: 0, side: 'top', padOffsets: [],
+                    model3dObj: id === 'component-fallback' ? null : getBuiltInModel3D('ClearPCB:soic8') });
+            }
+        });
+        await page.locator('#pcb3dView').click();
+        await waitForPage(page, () => !document.querySelector('.cpcb3d-spinner3d').classList.contains('show'));
+        const result = await page.evaluate(async () => {
+            const THREE = await import('/assets/vendor/three.module.js');
+            const { BoardRender } = await import('/src/pcb/modules/board-render.js');
+            const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
+            const { fallbackBoxMesh } = await import('/src/pcb/modules/board3d-parts.js');
+            const source = getBoardViewPanel(window.bootstrap.pcbApp).scene;
+            const ids = ['component-a', 'component-b', 'component-fallback'];
+            const parts = ids.map(id => source.root.children.find(child => child.userData.photoComponentId === id));
+            if (parts.some(part => !part)) throw new Error('Expected component placement metadata on every body mesh');
+            source.replaceMesh(parts[2], fallbackBoxMesh({ x: 40, y: -20 }), true);
+            const sourceState = parts.map(part => ({
+                geometry: part.geometry,
+                material: part.material,
+                roughness: (Array.isArray(part.material) ? part.material : [part.material]).map(material => material.roughness),
+            }));
+            const canvas = document.createElement('canvas');
+            canvas.style.cssText = 'position:fixed;left:-1000px;width:64px;height:64px';
+            document.body.appendChild(canvas);
+            const view = new BoardRender(canvas, () => {});
+            try {
+                view.setSource(source);
+                const snapshot = () => {
+                    view.snapshot();
+                    const originals = source.root.children.filter(child => child instanceof THREE.Mesh && child.visible);
+                    return Object.fromEntries(ids.map(id => {
+                        const index = originals.findIndex(child => child.userData.photoComponentId === id);
+                        const material = view.boardRoot.children[index].material;
+                        return [id, (Array.isArray(material) ? material : [material]).map(value => value.roughness)];
+                    }));
+                };
+                const initial = snapshot();
+                source.root.add(parts[0]);
+                const reordered = snapshot();
+                const originalUnchanged = parts.every((part, i) => part.geometry === sourceState[i].geometry
+                    && part.material === sourceState[i].material
+                    && (Array.isArray(part.material) ? part.material : [part.material])
+                        .every((material, j) => material.roughness === sourceState[i].roughness[j]));
+                return { initial, reordered, originalUnchanged, idAfterReplacement: parts[2].userData.photoComponentId };
+            } finally {
+                view.dispose();
+                canvas.remove();
+                getBoardViewPanel(window.bootstrap.pcbApp).close();
+            }
+        });
+        assert.deepEqual(result.reordered, result.initial, 'Roughness stays stable across snapshots and mesh order');
+        assert.ok(result.initial['component-a'].length > 1, 'Real component material groups are covered');
+        assert.equal(result.initial['component-a'].length, result.initial['component-b'].length);
+        assert.notDeepEqual(result.initial['component-a'], result.initial['component-b'],
+            'Identical component models have different placement-specific finishes');
+        assert.ok(result.initial['component-fallback'].length, 'Fallback component bodies also receive a finish');
+        assert.equal(result.idAfterReplacement, 'component-fallback', 'Replacing a model retains its placement identity');
+        assert.ok(result.originalUnchanged, '3D source materials and geometry are not modified');
     },
 }, {
     name: 'board-render-denoiser-invalid-pixel-isolation',

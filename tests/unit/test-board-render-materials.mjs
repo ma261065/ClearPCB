@@ -10,6 +10,30 @@ assert.ok(mask.clearcoat > 0 && mask.clearcoatRoughness > 0, 'Solder mask has a 
 assert.ok(Math.abs((1 - mask.opacity) ** 2 - (1 - original.opacity)) < 1e-12,
     'Incoming and outgoing mask transmission together preserve the selected copper visibility');
 assert.equal(mask.normalMap, textures.maskNormal);
+assert.equal(mask.roughnessMap, textures.maskRoughness);
+assert.equal(mask.clearcoatRoughnessMap, textures.maskRoughness);
+const broadResiduals = [];
+for (let by = 0; by < 8; by++) for (let bx = 0; bx < 8; bx++) {
+    let residual = 0;
+    for (let y = by * 16; y < (by + 1) * 16; y++) for (let x = bx * 16; x < (bx + 1) * 16; x++) {
+        const index = (y * 128 + x) * 4;
+        const surface = (textures.maskColor.image.data[index] - 239) / 16;
+        residual += textures.maskRoughness.image.data[index] - (185 + 70 * surface);
+    }
+    broadResiduals.push(residual / 256);
+}
+const broadMean = broadResiduals.reduce((sum, value) => sum + value, 0) / broadResiduals.length;
+const broadDeviation = Math.sqrt(broadResiduals.reduce((sum, value) => sum + (value - broadMean) ** 2, 0) / broadResiduals.length);
+let neighborDifference = 0;
+for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    const value = broadResiduals[y * 8 + x];
+    neighborDifference += Math.abs(value - broadResiduals[y * 8 + (x + 1) % 8]);
+    neighborDifference += Math.abs(value - broadResiduals[((y + 1) % 8) * 8 + x]);
+}
+assert.ok(broadDeviation > 2 && broadDeviation < 6,
+    'Solder-mask roughness has a subtle broad-scale variation beyond its existing fine grain');
+assert.ok(Math.abs(broadMean) < 0.5, 'Broad variation preserves the average mask finish');
+assert.ok(neighborDifference / 128 < broadDeviation, 'Broad roughness varies smoothly in both directions');
 assert.deepEqual(original.color.toArray(), [1, 1, 1], 'Material conversion never tints the editing material');
 assert.equal(original.normalMap, null, 'Microtexture is confined to the render snapshot');
 
@@ -42,6 +66,34 @@ for (const [rgb, metallic, name] of samples) {
         `${name} only receives the grain appropriate to its surface`);
     material.dispose();
 }
+const plasticColor = new THREE.Color().setRGB(35 / 255, 38 / 255, 43 / 255, THREE.SRGBColorSpace);
+const metalColor = new THREE.Color().setRGB(180 / 255, 188 / 255, 198 / 255, THREE.SRGBColorSpace);
+const plasticBase = makeRenderMaterial(original, 'component', plasticColor, textures);
+const metalBase = makeRenderMaterial(original, 'component', metalColor, textures);
+const componentFactors = [];
+for (let i = 0; i < 16; i++) {
+    const id = `component-${i}`;
+    const plastic = makeRenderMaterial(original, 'component', plasticColor, textures, id);
+    const repeat = makeRenderMaterial(original, 'component', plasticColor, textures, id);
+    const metal = makeRenderMaterial(original, 'component', metalColor, textures, id);
+    const factor = plastic.roughness / plasticBase.roughness;
+    componentFactors.push(factor);
+    assert.ok(factor >= 0.88 && factor <= 1.12, 'Component variation stays subtle');
+    assert.equal(plastic.roughness, repeat.roughness, 'A placement retains its finish across render snapshots');
+    assert.ok(Math.abs(metal.roughness / metalBase.roughness - factor) < 1e-12,
+        'Different material groups on one component share the same variation');
+    assert.equal(metal.metalness, metalBase.metalness, 'Variation does not alter material classification');
+    plastic.dispose();
+    repeat.dispose();
+    metal.dispose();
+}
+assert.ok(Math.max(...componentFactors) - Math.min(...componentFactors) > 0.1,
+    'Different placements receive distinguishable finishes');
+const sameMask = makeRenderMaterial(original, 'mask', white, textures, 'component-1');
+assert.equal(sameMask.roughness, mask.roughness, 'Board materials do not receive component variation');
+sameMask.dispose();
+plasticBase.dispose();
+metalBase.dispose();
 const pad = makeRenderMaterial(original, 'pad', white, textures);
 const silk = makeRenderMaterial(original, 'silk', white, textures);
 assert.ok(pad.metalness > 0.9 && pad.roughness < mask.roughness, 'Exposed pads reflect differently from paint');

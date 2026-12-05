@@ -454,6 +454,8 @@ export class BoardRender {
         for (const original of source.root.children) {
             if (!(original instanceof THREE.Mesh) || !original.visible) continue;
             const geometry = original.geometry.clone();
+            const photoData = /** @type {{photoComponentId?: string}} */ (original.userData);
+            const componentId = typeof photoData.photoComponentId === 'string' ? photoData.photoComponentId : undefined;
             const position = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
             // Raster depth bias does not exist for rays: physically separate the
             // board's paint layers by a few microns on each side.
@@ -487,7 +489,7 @@ export class BoardRender {
                 const color = new THREE.Color(1, 1, 1);
                 const colors = geometry.getAttribute('color');
                 if (material.vertexColors && colors) color.fromBufferAttribute(colors, vertex);
-                return makeRenderMaterial(material, surface, color, this.textures);
+                return makeRenderMaterial(material, surface, color, this.textures, componentId);
             };
             const materials = Array.isArray(original.material)
                 ? original.material.map(convert) : boardEdges

@@ -55,12 +55,19 @@ export function createSurfaceTextures() {
     const maskNormalData = new Uint8Array(normal.length);
     const maskColorData = new Uint8Array(normal.length);
     const maskRoughnessData = new Uint8Array(normal.length);
+    const broadCellSize = 32, broadCells = size / broadCellSize;
+    // The periodic grain's average is the average of its lattice values.
+    let broadMean = 0;
+    for (let y = 0; y < broadCells; y++) for (let x = 0; x < broadCells; x++) {
+        broadMean += heights[y * size + x] / (broadCells * broadCells);
+    }
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
         const index = y * size + x, offset = index * 4;
         const surface = grain(x, y, 4);
+        const broad = grain(x, y, broadCellSize);
         maskHeights[index] = 1.4 * surface + 0.15 * heights[index];
         maskColorData.fill(Math.round(239 + 16 * surface), offset, offset + 3);
-        maskRoughnessData.fill(Math.round(185 + 70 * surface), offset, offset + 3);
+        maskRoughnessData.fill(Math.round(Math.min(255, Math.max(0, 185 + 70 * surface + 18 * (broad - broadMean)))), offset, offset + 3);
         maskColorData[offset + 3] = maskRoughnessData[offset + 3] = 255;
     }
     fillNormals(maskHeights, maskNormalData);
@@ -176,8 +183,9 @@ export function addSurfaceUVs(geometry) {
  * @param {RenderSurface} surface
  * @param {THREE.Color} faceColor linear vertex colour, or white when vertex colours are disabled
  * @param {ReturnType<typeof createSurfaceTextures>} textures
+ * @param {string} [componentId] stable placement identity, if this is a component body
  */
-export function makeRenderMaterial(original, surface, faceColor, textures) {
+export function makeRenderMaterial(original, surface, faceColor, textures, componentId) {
     const material = new THREE.MeshPhysicalMaterial({
         color: original.color, vertexColors: original.vertexColors,
         opacity: original.opacity, transparent: original.transparent,
@@ -238,6 +246,15 @@ export function makeRenderMaterial(original, surface, faceColor, textures) {
                 material.normalMap = textures.plasticNormal;
                 material.normalScale.set(0.20, 0.20);
             }
+        }
+        if (componentId !== undefined) {
+            let hash = 2166136261;
+            for (let i = 0; i < componentId.length; i++) hash = Math.imul(hash ^ componentId.charCodeAt(i), 16777619);
+            hash ^= hash >>> 16;
+            hash = Math.imul(hash, 0x7feb352d);
+            hash ^= hash >>> 15;
+            const factor = 0.88 + (hash >>> 0) / 0xffffffff * 0.24;
+            material.roughness = Math.min(1, material.roughness * factor);
         }
     }
     return material;

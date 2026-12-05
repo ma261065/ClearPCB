@@ -344,7 +344,12 @@ Render-only physical materials
 distinguish satin solder mask with a subtle rough clear coat, exposed metal,
 substrate, ink and component surfaces, with subtle procedural normal/roughness
 textures at millimetre scale. Solder mask has its own correlated grain in colour,
-normal and roughness maps, rather than relying solely on fine normal noise.
+normal and roughness maps, rather than relying solely on fine normal noise. Its
+existing roughness map also includes a subtle, broader 3 mm-scale variation;
+mask colour, normal detail and opacity are unchanged.
+Each component body's Photo View roughness varies by at most 12% according to
+its stable placement ID, consistently across its material groups and repeated
+renders. This does not alter editor/3D materials, placement or board finishes.
 Render-only neutral albedo darkening gives the green mask a darker, deeper tone while
 preserving authored hue, mask opacity and editor/fabrication colours.
 Its restrained, rough clear coat supports a broad localized highlight without
