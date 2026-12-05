@@ -45,6 +45,8 @@ export class ArcballController {
         this._anchor = new THREE.Vector3();     // sphere point under mouse-down
 
         this._mode = 0; // 0 none, 1 rotate, 2 pan
+        /** @type {number|null} */
+        this._pointerId = null;
         this._rect = domElement.getBoundingClientRect();
         this._panStartX = 0;
         this._panStartY = 0;
@@ -162,6 +164,7 @@ export class ArcballController {
             this._panDepth = this._grabDepth(e.clientX, e.clientY);
         }
         this.domElement.setPointerCapture?.(e.pointerId);
+        this._pointerId = e.pointerId;
         // Resolve the window from the canvas's CURRENT document each time: the
         // canvas can be re-homed between the in-page panel and a torn-off pop-up
         // (document.adoptNode), so a window captured at construction would go
@@ -183,6 +186,7 @@ export class ArcballController {
         const wasRotate = this._mode === 1;
         this._mode = 0;
         this.domElement.releasePointerCapture?.(e.pointerId);
+        this._pointerId = null;
         const win = this._activeWin || this._win;
         win.removeEventListener('pointermove', this._onPointerMove);
         win.removeEventListener('pointerup', this._onPointerUp);
@@ -487,7 +491,23 @@ export class ArcballController {
         else p.z = bb.min.z;
     }
 
+    cancelInteraction() {
+        const win = this._activeWin || this._win;
+        win.removeEventListener('pointermove', this._onPointerMove);
+        win.removeEventListener('pointerup', this._onPointerUp);
+        if (this._pointerId !== null && this.domElement.hasPointerCapture?.(this._pointerId)) {
+            this.domElement.releasePointerCapture(this._pointerId);
+        }
+        this._pointerId = null;
+        this._mode = 0;
+        this._spinning = false;
+        this._spinVel = 0;
+        this._zoomGoalCam = null;
+        this._zoomGoalTarget = null;
+    }
+
     dispose() {
+        this.cancelInteraction();
         this.domElement.removeEventListener('pointerdown', this._onPointerDown);
         this.domElement.removeEventListener('wheel', this._onWheel);
         this.domElement.removeEventListener('contextmenu', this._onContextMenu);

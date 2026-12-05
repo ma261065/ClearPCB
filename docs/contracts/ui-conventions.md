@@ -167,6 +167,142 @@ behind the loading spinner.
 The 2D and 3D views have independent loading overlays. Loading 2D must not
 suppress the first 3D build's spinner; switching views hides the other view's
 overlay without clearing its pending loading state.
+The experimental Render view shares the same panel and starts with an orbitable
+wireframe-style edge preview: solid muted board/component shapes occlude hidden
+edges; coplanar triangle edges and copper/pad/mask/silkscreen artwork are omitted.
+This simplification affects positioning only; rendering retains the full detail.
+A labelled Samples slider selects an integer from 1 to 256, defaulting to 200
+for a new panel, with a live numeric readout. Output selects 512, 1024 (default)
+or 2048 pixels on the longest edge, preserving the preview's aspect ratio and
+framing independently of panel size. Optional 2x AA (off by default) renders at
+twice the width and height, then high-quality downsampling produces a PNG at
+the selected output dimensions. This costs approximately four times the work.
+Background selects Light or Dark (default). Light uses a reflective grey studio
+floor with board reflections; Dark uses a rough charcoal floor bright enough
+to retain visible contact shadows. Both floors have a rough-paper texture
+with isotropic granular colour, normal and roughness maps, tiled at a fixed
+12 mm scale independently of board size. This adds no floor geometry.
+The choice is locked during rendering and
+survives view switches/pop-out. Changing it in View only affects the next render,
+preserving the current image and PNG export; Adjust previews its background.
+Background reflectivity selects 0–100%, default 50%, with a live numeric readout.
+It controls the physical floor's reflection strength and polish: 0 is diffuse,
+100 produces softened reflections of scene geometry; even the most polished
+setting retains paper-like roughness instead of a watery mirror. Dark limits
+the floor's specular response so the sky fill does not wash charcoal into grey.
+This is an artistic
+control, not a literal percentage of reflected light. It is greyed out/locked
+during rendering, persists within the panel, and affects only the next render
+when changed in View. Object materials and lighting are unchanged.
+Unsupported GPU dimensions are reported rather than silently reduced.
+The experimental renderer also rejects settings above 4,194,304 internal pixels
+before allocating render buffers. In particular, square/landscape 2048 output
+with 2x AA exceeds this safety budget; use 2048 without AA or 1024 with AA.
+Ray-tracing and final denoising draws cover at most 256 by 256 pixels.
+Keep this conservative limit to reduce GPU timeout risk; larger 512-pixel tiles
+have caused failures, even though they reduce scheduling overhead.
+A cancellable GPU fence is awaited between chunks so the CPU cannot queue up
+an unbounded backlog. Final denoising accumulates into a depth-free HDR target
+across chunks, with tone mapping applied only when presenting the result.
+The rendering canvas does not allocate MSAA buffers: path-traced edge quality
+comes from sampling and supersampling, not raster MSAA.
+All quality controls are disabled during preparation, sampling and finishing.
+The samples slider is visibly greyscale/dimmed, including its numeric label. Changing
+them after a render affects the next render without discarding the current
+image or changing its exported dimensions. Settings survive view switches and
+pop-out within that panel.
+Render lazily loads the local GPU path tracer and refines an image to the selected
+sample count. Only the lightweight positioning preview follows the panel size
+(capped at 1024 by 768); returning to positioning restores that smaller buffer.
+Stop interrupts preparation or sampling; a partial image with at least one
+sample can still be saved as PNG.
+Save becomes available once rendering/finishing stops; Stop first to save a
+partial render. Stop also interrupts denoising and keeps the unfiltered partial
+image. Saving reuses the finished result without running another denoise or
+path-tracing pass.
+Naturally completed images with at least four samples receive a small
+edge-preserving GPU denoise pass; PNG export uses the same processed image.
+There are three modes: Adjust shows the interactive wireframe; Render draws the
+image with the camera locked; View shows the fixed completed or stopped image.
+The Render button becomes Stop throughout preparation, sampling and finishing.
+Stop immediately enters View without starting additional denoising. If stopped
+before the first sample, View explains that no image is available to save.
+From View, Render starts a fresh render with the same camera, while Adjust
+discards the image and returns to the wireframe. Adjust and Fit are disabled
+during rendering; Fit is also disabled in View. Clicks, drags and wheel events
+cannot change the camera or discard an image in Render or View, including any
+gesture or eased zoom already in flight when rendering starts.
+Resizing preserves render dimensions, framing and mode; the fixed image is
+scaled to fit its panel. A board edit invalidates the snapshot and returns to
+Adjust. Hiding or leaving the view stops active work and retains the partial
+image in View; returning does not discard an unchanged snapshot.
+Progress includes elapsed time as minutes:seconds, starting with preparation
+and including sampling and finishing. It updates every second even while
+waiting for GPU work, freezes on Stop/completion/error, and resets for each new
+render. Adjust clears the timer. Closing the panel clears its timer.
+Render snapshots expand RGB vertex colours to RGBA with alpha 1 before scene
+merging. Existing RGBA alpha is preserved, and no colour-space conversion is
+performed. This keeps authored board/component colours compatible with the
+studio's generated RGBA attributes regardless of mesh ordering; editing
+geometry is never modified.
+Scene merging must also preserve component material groups and their offsets
+in the combined material list, independent of mesh ordering. Metal shells,
+plastic inserts and markings must retain their own inferred finishes across
+repeated renders.
+Hiding or closing the panel stops sampling. Render geometry and approximate
+physical materials are independent snapshots: micron-scale paint-layer spacing
+for ray tracing must never alter the interactive 3D or fabrication geometry.
+The path tracer's coordinate-scaled ray-origin offset must not step across
+these layers after transparent solder-mask hits; full copper coverage must
+remain visible beneath the mask across the board.
+The render uses the selected studio floor with soft contact shadows, three area
+softboxes, a focused highlight light and a local procedural HDR environment. The floor is hidden while
+positioning and moves behind the board for underside renders; studio geometry
+must not affect Fit framing or camera bounds. Softboxes are repositioned outside
+the floor's mirrored camera frame for each render, with distance-compensated
+intensity. A dominant front-side key and much weaker fill/rim lights provide
+front-to-back falloff and avoid competing, similarly strong cast shadows.
+A soft-edged spotlight targets the camera-relative front-right of the viewed
+board face. Its direction mirrors the viewing direction about the board normal,
+producing a localized specular highlight in the mask's clear coat, not merely
+brighter diffuse illumination. Source radius and clear-coat roughness broaden
+the visible sheen; widening the beam alone mainly changes the illuminated
+footprint. It has no visible rectangular emitter.
+The HDR softboxes match those positions instead of introducing
+separate visible rectangles. The floor retains the board reflection, not bright
+lightbox images. Render-only physical materials
+distinguish satin solder mask with a subtle rough clear coat, exposed metal,
+substrate, ink and component surfaces, with subtle procedural normal/roughness
+textures at millimetre scale. Solder mask has its own correlated grain in colour,
+normal and roughness maps, rather than relying solely on fine normal noise.
+Its satin finish supports a broad localized highlight without changing
+metal/component textures.
+Under-mask track detail comes from the existing copper geometry and the selected
+mask opacity, not a rasterized copper-detail bake. Neither wireframe loading nor
+render preparation rasterizes copper triangles into additional textures. An
+opaque mask naturally hides the underlying copper; solid pours do not acquire
+invented trace patterns.
+For translucent mask, the editor's one-pass visibility is converted to
+per-crossing opacity so incoming and outgoing light together preserve the
+intended copper visibility, rather than attenuating it twice. A smooth sky fill
+lights flat copper without reintroducing rectangular softbox images on the
+floor. The front-side key retains the directional lighting gradient.
+These textures are owned and disposed by the render view.
+Dark plastic bodies have a separate, very fine moulded grain without changing
+metal or light-coloured component finishes. Plastic and mask grain use 12 mm
+texture tiles with stronger relief to help retain surface detail through final
+denoising, without reducing noise cleanup globally.
+Exposed substrate walls use subtle
+layered/fibrous relief and neutral colour variation, retaining the authored FR4
+tint. The main edge bands repeat every 0.5 mm so they remain legible across a
+thin board edge. Render-copy geometry groups restrict this edge finish to outer walls and
+unplated cutouts/bores, not the flat board faces or solder-mask openings.
+Component finishes are approximated from imported face colours; existing model
+detail is preserved, not replaced with invented connector geometry or markings.
+The prototype requires WebGL2/float-rendering
+support, and reports initialization/render failures rather than silently
+substituting a normal 3D image. Missing component models retain the existing
+box fallback. Rendering does not upload the board to a service.
 The first switch from 3D to 2D paints the background and shows the 2D spinner
 immediately, yielding through two animation frames before building artwork.
 Switching away or closing/hiding the panel cancels that pending first render.

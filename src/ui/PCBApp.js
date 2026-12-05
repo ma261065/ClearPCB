@@ -1274,6 +1274,17 @@ export default class PCBApp {
         return p && !p.closed && !p.hidden ? p.view : null;
     }
 
+    openRenderView() {
+        const panel = getBoardViewPanel(this);
+        if (panel && !panel.closed) {
+            if (!panel.hidden && panel.view === 'render') { panel.hide?.(); return; }
+            if (panel.hidden) panel.show?.();
+            panel.setView?.('render');
+            return;
+        }
+        openBoard3DViewer(this, { view: 'render' });
+    }
+
     last2DSide() {
         return getLastBoard2DSide(this);
     }

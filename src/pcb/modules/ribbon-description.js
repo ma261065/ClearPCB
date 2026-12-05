@@ -211,6 +211,7 @@ export function createPcbRibbonDescription(app) {
                 items: [
                     B('pcb2dView', '🟩 2D View', 'Toggle the flat 2D board view', { active: () => boardView(app) === 'top' || boardView(app) === 'bottom', run: () => app.open2DView(app.last2DSide() || 'top') }),
                     B('pcb3dView', '🧊 3D View', 'Toggle the interactive 3D board view', { active: () => boardView(app) === '3d', run: () => app.open3DView() }),
+                    B('pcbRenderView', 'Render', 'Prototype photorealistic board rendering', { active: () => boardView(app) === 'render', run: () => app.openRenderView() }),
                 ],
             },
             {
