@@ -49,7 +49,7 @@ export function objModelToMesh(parsed, pl) {
     const ocy = !kicad && isFinite(minY) ? (minY + maxY) / 2 : 0;
 
     // EasyEDA seats the model with an intrinsic Z rotation and an origin
-    // offset relative to the footprint centroid (model3dPlacement). The
+    // offset relative to the footprint origin (model3dPlacement). The
     // placement rotation orients the whole footprint on the board.
     const mp = pl.model3dPlacement || { dx: 0, dy: 0, rotation: 0, z: 0 };
     // Intrinsic model spin (about the model's own centre). The spin is NEGATED

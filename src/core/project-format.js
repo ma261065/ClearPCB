@@ -21,7 +21,7 @@ const SCHEMATIC_SETTINGS_FIELDS = new Set([...GRID_FIELDS,
     'paperSize', 'paperOrientation', 'titleBlock', 'titleBlockInfo', 'titleBlockData']);
 const COMPONENT_FIELDS = fields('type', 'id', 'dn', 'x', 'y', 'rot', 'mir', 'ref', 'val', 'sr', 'sv', 'props', 'v', 'lk', 'pkg');
 const DEFINITION_FIELDS = fields('name', 'category', 'description', 'symbol', 'defaultReference', 'defaultValue',
-    'defaultProperties', '_source', 'supplier_part_numbers', 'footprintShapes', 'footprintBBox', 'footprintName',
+    'defaultProperties', '_source', 'supplier_part_numbers', 'footprintShapes', 'footprintBBox', 'footprintOrigin', 'footprintName',
     'mpn', 'manufacturer', 'lcscPartNumber', 'price', 'isBasic',
     'model3dObj', 'model3dUrl', 'model3dName', 'has3d');
 const SHAPE_COMMON_FIELDS = fields('id', 'type', 'c', 'l', 'lw', 'v', 'lk');
@@ -40,7 +40,7 @@ const PCB_FIELDS = fields('stackup', 'board', 'design', 'panelization', 'setting
 const STACKUP_FIELDS = fields('copperLayers');
 const BOARD_FIELDS = fields('width', 'height', 'radius');
 const DESIGN_FIELDS = fields('trackWidth', 'clearance', 'viaDiameter', 'viaDrill', 'units', 'router');
-const OPTIONAL_DESIGN_FIELDS = fields('excludeSameFootprintPadClearance');
+const OPTIONAL_DESIGN_FIELDS = fields('excludeSameFootprintPadClearance', 'checkAngles');
 const TRACK_FIELDS = new Set([...SHAPE_COMMON_FIELDS,
     'nd', 'ed', 'cl', 'f', 'fa', 'cr', 'ncr', 'bg', 'el', 'ew', 'n', 'w', 'pdc', 'sbs']);
 const VIA_FIELDS = fields('type', 'id', 'x', 'y', 'd', 'dr', 'n', 'lk', 'v', 'span');
@@ -271,6 +271,18 @@ function validateSchematic(schematic) {
         for (const [name, definition] of Object.entries(schematic.defs)) {
             requireRecord(definition, `schematic.defs.${name}`);
             rejectUnknownFields(definition, DEFINITION_FIELDS, `schematic.defs.${name}`);
+            if (definition.footprintOrigin !== undefined) {
+                const path = `schematic.defs.${name}.footprintOrigin`;
+                requireRecord(definition.footprintOrigin, path);
+                rejectUnknownFields(definition.footprintOrigin, fields('x', 'y'), path);
+                requireFields(definition.footprintOrigin, fields('x', 'y'), path);
+                for (const axis of ['x', 'y']) {
+                    if (typeof definition.footprintOrigin[axis] !== 'number'
+                        || !Number.isFinite(definition.footprintOrigin[axis])) {
+                        invalid(`${path}.${axis}`, 'Footprint origin must be a finite number in source units.', definition.footprintOrigin);
+                    }
+                }
+            }
         }
     }
     validateSchematicPinBonds(schematic);
@@ -434,6 +446,9 @@ function validatePcb(pcb) {
     if (pcb.design.excludeSameFootprintPadClearance !== undefined
         && typeof pcb.design.excludeSameFootprintPadClearance !== 'boolean') {
         invalid('pcb.design.excludeSameFootprintPadClearance', 'Expected a boolean.', pcb.design);
+    }
+    if (pcb.design.checkAngles !== undefined && typeof pcb.design.checkAngles !== 'boolean') {
+        invalid('pcb.design.checkAngles', 'Expected a boolean.', pcb.design);
     }
     validateUnits(pcb.design, 'pcb.design');
     if (pcb.board !== undefined) {

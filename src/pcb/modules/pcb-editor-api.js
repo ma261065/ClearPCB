@@ -74,7 +74,7 @@
  *   Snap a world point to the PCB viewport grid.
  * @property {() => void} ensureViewport
  *   Create the canvas viewport on first use (loading may render before the tab is shown).
- * @property {() => void} markDirty
+ * @property {(options?: {refreshDrc?: boolean}) => void} markDirty
  *   Flag a PCB edit: cancels a running route, notifies the project and refreshes
  *   the panel preview, clearance halos and DRC.
  * @property {(message?: string|null) => void} cancelAutoRoute

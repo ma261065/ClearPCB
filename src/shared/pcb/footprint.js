@@ -22,7 +22,9 @@ import { pcbCoordinate } from './position.js';
 /** @typedef {{type:'path', d:string, strokeWidth:number, layer:FootprintLayer, filled?:boolean}} FootprintPath */
 /** @typedef {(FootprintLine|FootprintCircle|FootprintPath) & {padIndex?:number, pasteIndex?:number}} FootprintGraphic */
 /** @typedef {{dx:number, dy:number, rotation:number, z:number}} FootprintModel3d */
-/** @typedef {{pads:FootprintPad[], silks:FootprintGraphic[], outline:FootprintBox|null, courtyard:FootprintBox|null, pasteApertures?:PasteAperture[], model3d?:FootprintModel3d|null}} FootprintGeometry */
+/** @typedef {{x:number, y:number}} FootprintPoint */
+/** @typedef {{origin:FootprintPoint}} FootprintAssembly */
+/** @typedef {{pads:FootprintPad[], silks:FootprintGraphic[], outline:FootprintBox|null, courtyard:FootprintBox|null, pasteApertures?:PasteAperture[], model3d?:FootprintModel3d|null, assembly?:FootprintAssembly|null}} FootprintGeometry */
 
 const NS = 'http://www.w3.org/2000/svg';
 
@@ -91,11 +93,12 @@ export function applyRefGeometry(refGroup, ref, cxRef, baseY, size, strokeWidth)
  * @param {string} _footprintName - Footprint name (unused, kept for API compat)
  * @param {Array<{number: string, name: string}>} _pins - Schematic pins (unused)
  * @param {string[]|null} [footprintShapes] - Real pad data (PAD~TYPE~x~y~w~h~num)
- * @param {object|null} [footprintBBox] - Bounding box {x, y, width, height}
+ * @param {FootprintBox|null} [footprintBBox] - Bounding box in source units.
  * @param {string} [source] - Component source ('EasyEDA', 'LCSC', 'KiCad', 'Built-in')
+ * @param {FootprintPoint|null} [footprintOrigin] - Original footprint origin in source units.
  * @returns {FootprintGeometry}
  */
-export function generateFootprint(_footprintName, _pins, footprintShapes, footprintBBox, source) {
+export function generateFootprint(_footprintName, _pins, footprintShapes, footprintBBox, source, footprintOrigin) {
     if (!Array.isArray(footprintShapes) || footprintShapes.length === 0) {
         return {
             pads: [],
@@ -105,7 +108,7 @@ export function generateFootprint(_footprintName, _pins, footprintShapes, footpr
         };
     }
 
-    return generateFromShapes(footprintShapes, footprintBBox, source);
+    return generateFromShapes(footprintShapes, footprintBBox, source, footprintOrigin);
 }
 
 // ── Pad shape parser ─────────────────────────────────────────────
@@ -119,11 +122,12 @@ export function generateFootprint(_footprintName, _pins, footprintShapes, footpr
  *   for EasyEDA sources which are auto-scaled).
  *
  * @param {string[]} shapes - Array of PAD~ strings
- * @param {object|null|undefined} bbox - Optional bounding box from source
+ * @param {FootprintBox|null|undefined} bbox - Optional bounding box from source
  * @param {string} [source] - Component source ('EasyEDA', 'LCSC', 'KiCad', 'Built-in')
+ * @param {FootprintPoint|null} [origin] - Original footprint origin in source units.
  * @returns {FootprintGeometry}
  */
-function generateFromShapes(shapes, bbox, source) {
+function generateFromShapes(shapes, bbox, source, origin) {
     /** @type {FootprintPad[]} */
     const pads = [];
     /** @type {FootprintGraphic[]} */
@@ -131,11 +135,7 @@ function generateFromShapes(shapes, bbox, source) {
     /** @type {PasteAperture[]} Paste-only stencil apertures (no copper): {x,y,width,height,shape,side} */
     const pasteApertures = [];
     let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    // Separate bounding box of the copper PADS only. The footprint is centred on
-    // this (not the all-geometry bbox) so the pads stay symmetric about the
-    // origin: asymmetric silkscreen / courtyard / pin-1 markers would otherwise
-    // pull the bbox centre off the pad centre, leaving the pads (and thus the
-    // 3D model, which self-centres) misaligned with each other.
+    // Copper bounds provide the legacy origin and the fallback 3D body centre.
     let padMinX = Infinity, padMinY = Infinity, padMaxX = -Infinity, padMaxY = -Infinity;
 
     const isEasyEDA = source === 'EasyEDA' || source === 'LCSC';
@@ -258,15 +258,8 @@ function generateFromShapes(shapes, bbox, source) {
         break;
     }
 
-    // KiCad footprints carry no EasyEDA SVGNODE outline. Their 3D model is
-    // authored at the KiCad footprint origin (raw 0,0) — the SAME origin the
-    // pads are positioned around. When we recentre the footprint on the pad
-    // bounding box below (centerX/centerY), that origin moves to footprint-local
-    // (-centerX,-centerY). Seat the model there rather than at the pad-bbox
-    // centre, so 3-sided parts (modules with pads on only some edges, e.g.
-    // ESP32-S3-WROOM-1) keep their body aligned to the copper instead of
-    // self-centring on the asymmetric pad cluster. ox=oy=0 makes the model3d
-    // dx/dy formula below resolve to dx=-centerX, dy=-centerY.
+    // KiCad models are authored at raw (0,0), not the body centre. Apply the
+    // same local-frame shift as the pads to keep asymmetric models aligned.
     if (!model3dRaw && source === 'KiCad') {
         model3dRaw = { rotation: 0, z: 0, ox: 0, oy: 0 };
     }
@@ -679,52 +672,50 @@ function generateFromShapes(shapes, bbox, source) {
         return { pads: [], silks: [], outline: null, courtyard: null };
     }
 
-    // Center the footprint at the origin — EasyEDA data uses arbitrary
-    // absolute coordinates, so shift everything so the origin is at the pad
-    // centre. Centre on the PAD bounding box when pads exist (so the copper
-    // pads stay symmetric about the origin and align with the self-centring 3D
-    // model); fall back to the all-geometry bbox for silk-only footprints.
     const hasPads = padMaxX > padMinX;
-    const centerX = hasPads ? (padMinX + padMaxX) / 2 : (minX + maxX) / 2;
-    const centerY = hasPads ? (padMinY + padMaxY) / 2 : (minY + maxY) / 2;
-    if (Math.abs(centerX) > 0.01 || Math.abs(centerY) > 0.01) {
+    const padCenterX = hasPads ? (padMinX + padMaxX) / 2 : (minX + maxX) / 2;
+    const padCenterY = hasPads ? (padMinY + padMaxY) / 2 : (minY + maxY) / 2;
+    const legacyRecentered = Math.abs(padCenterX) > 0.01 || Math.abs(padCenterY) > 0.01;
+    const legacyShiftX = legacyRecentered ? padCenterX : 0;
+    const legacyShiftY = legacyRecentered ? padCenterY : 0;
+    const validOrigin = origin && [origin.x, origin.y].every(Number.isFinite);
+    const useSourceOrigin = isEasyEDA && validOrigin;
+    // Placement, rotation and fabrication share the original EasyEDA origin.
+    const shiftX = useSourceOrigin ? origin.x * S : legacyShiftX;
+    const shiftY = useSourceOrigin ? origin.y * S : legacyShiftY;
+    const assembly = isEasyEDA && !validOrigin ? null : {
+        origin: { x: (validOrigin ? origin.x * S : 0) - shiftX,
+            y: (validOrigin ? origin.y * S : 0) - shiftY },
+    };
+    if (shiftX !== 0 || shiftY !== 0) {
         for (const pad of pads) {
-            pad.x -= centerX;
-            pad.y -= centerY;
+            pad.x -= shiftX;
+            pad.y -= shiftY;
         }
         for (const ap of pasteApertures) {
-            ap.x -= centerX;
-            ap.y -= centerY;
+            ap.x -= shiftX;
+            ap.y -= shiftY;
         }
         for (const s of silks) {
-            if (s.type === 'line') { s.x1 -= centerX; s.y1 -= centerY; s.x2 -= centerX; s.y2 -= centerY; }
-            else if (s.type === 'circle') { s.cx -= centerX; s.cy -= centerY; }
+            if (s.type === 'line') { s.x1 -= shiftX; s.y1 -= shiftY; s.x2 -= shiftX; s.y2 -= shiftY; }
+            else if (s.type === 'circle') { s.cx -= shiftX; s.cy -= shiftY; }
             else if (s.type === 'path') {
-                // Offset path coordinates for centering
-                s.d = _offsetPath(s.d, -centerX, -centerY);
+                s.d = _offsetPath(s.d, -shiftX, -shiftY);
             }
         }
-        // Re-reference the full-geometry bbox to the new (pad-centred) origin.
-        // This bbox can be asymmetric (silk/courtyard extend further on one
-        // side), so shift it rather than forcing it symmetric.
-        minX -= centerX; maxX -= centerX;
-        minY -= centerY; maxY -= centerY;
+        minX -= shiftX; maxX -= shiftX;
+        minY -= shiftY; maxY -= shiftY;
     }
 
-    // Seat the 3D model on its true planar centre (the outline-geometry centre
-    // captured above), expressed relative to the now-centred footprint origin.
-    // The OBJ re-centres on its own XY bbox in the 3D viewer (objModelToMesh),
-    // so dx/dy place that centre exactly on the body centre. For parts whose
-    // body is centred on the pads (most SMD/THT parts) this resolves to ~0; for
-    // parts with offset bodies (modules, edge connectors) it correctly shifts
-    // the model so its leads land on the copper. Falls back to 0 (footprint
-    // origin) when no outline geometry is available.
+    // EasyEDA OBJ models self-centre on their body bounds. Seat that centre
+    // at the source outline centre, or retain the legacy copper-centre fallback,
+    // expressed in the same local frame as the pads.
     /** @type {{dx:number, dy:number, rotation:number, z:number}|null} */
-    const model3d = model3dRaw ? {
-        dx: Number.isFinite(model3dRaw.ox) ? model3dRaw.ox * S - centerX : 0,
-        dy: Number.isFinite(model3dRaw.oy) ? model3dRaw.oy * S - centerY : 0,
-        rotation: model3dRaw.rotation,
-        z: model3dRaw.z,
+    const model3d = model3dRaw || useSourceOrigin ? {
+        dx: model3dRaw && Number.isFinite(model3dRaw.ox) ? model3dRaw.ox * S - shiftX : legacyShiftX - shiftX,
+        dy: model3dRaw && Number.isFinite(model3dRaw.oy) ? model3dRaw.oy * S - shiftY : legacyShiftY - shiftY,
+        rotation: model3dRaw?.rotation || 0,
+        z: model3dRaw?.z || 0,
     } : null;
 
     const padding = 0.5;
@@ -802,7 +793,7 @@ function generateFromShapes(shapes, bbox, source) {
         emitFilledOpening(ap.x, ap.y, ap.width, ap.height, ap.shape, 0, `${ap.side}-paste`, { pasteIndex });
     }
 
-    return { pads, silks, outline, courtyard, pasteApertures, model3d };
+    return { pads, silks, outline, courtyard, pasteApertures, model3d, assembly };
 }
 
 /**

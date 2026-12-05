@@ -44,6 +44,7 @@ export function handlePcbKeyDown(app, e) {
     // (e.g. the Properties panel text fields). Otherwise Backspace
     // would delete the selected text instead of a character.
     const tgt = /** @type {HTMLElement} */ (e.target);
+    if (tgt?.closest?.('.component-search')) return false;
     if (tgt && (tgt.tagName === 'INPUT' || tgt.tagName === 'TEXTAREA' || tgt.tagName === 'SELECT' || tgt.isContentEditable)) {
         return false;
     }

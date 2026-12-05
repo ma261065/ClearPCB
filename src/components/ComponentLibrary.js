@@ -314,7 +314,7 @@ export class ComponentLibrary {
             const needsEasyeda = !cached.symbol
                 || cached.symbol._source !== 'EasyEDA'
                 || cached._easyedaParserVersion !== this._easyedaSymbolParserVersion;
-            const needsFootprint = !cached.hasFootprint;
+            const needsFootprint = !cached.hasFootprint || !cached.footprintOrigin;
             if (!needsEasyeda && !needsFootprint) {
                 return cached;
             }
@@ -364,6 +364,7 @@ export class ComponentLibrary {
             footprintName: metadata.footprintName || metadata.package || '',
             footprintShapes: metadata.footprintShapes || null,
             footprintBBox: metadata.footprintBBox || null,
+            footprintOrigin: metadata.footprintOrigin || null,
             hasFootprint: !!metadata.hasFootprint,
             model3dName: metadata.model3dName || '',
             model3dUrl: metadata.model3dUrl || null,

@@ -2,11 +2,11 @@ import { generateFootprint } from '../shared/pcb/footprint.js';
 
 /**
  * Resolve footprint artwork data and physical pad descriptors without rendering.
- * @param {{footprint:string, pins:Array<{number:string, name:string}>, footprintShapes?:string[]|null, footprintBBox?:object|null, source?:string}} component
+ * @param {{footprint:string, pins:Array<{number:string, name:string}>, footprintShapes?:string[]|null, footprintBBox?:import('../shared/pcb/footprint.js').FootprintBox|null, footprintOrigin?:{x:number, y:number}|null, source?:string}} component
  */
 export function createPcbFootprint(component) {
     const geometry = generateFootprint(component.footprint, component.pins,
-        component.footprintShapes, component.footprintBBox, component.source);
+        component.footprintShapes, component.footprintBBox, component.source, component.footprintOrigin);
     /** @type {Map<string, number>} */
     const counts = new Map();
     const padOffsets = geometry.pads.map(pad => {

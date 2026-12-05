@@ -8,10 +8,13 @@
  * @property {(violation:DrcViolation) => DrcViolation|null} [resolvePairMarker] Recheck the selected pair's displayed copper.
  * @property {() => boolean} [sameFootprintPadClearanceExcluded] Whether the Design exclusion is enabled.
  * @property {(excluded: boolean) => void} setSameFootprintPadClearanceExcluded Commit the panel's saved exclusion setting.
+ * @property {() => boolean} [checkAnglesEnabled] Whether track angles are checked.
+ * @property {(enabled: boolean) => void} setCheckAnglesEnabled Commit the panel's saved angle setting.
  *
  * @typedef {object} DrcViewport
  * @property {{x:number,y:number,width:number,height:number}} viewBox
  * @property {SVGElement} svg
+ * @property {HTMLElement} container Fixed canvas host, outside the translated pan wrapper.
  * @property {number} scale
  * @property {((point:{x:number,y:number}) => {x:number,y:number})|null} worldToScreen
  * @property {() => void} updateViewBox
@@ -30,7 +33,16 @@ function groupOf(violation) {
     if (violation?.rule === 'short') return 'Shorted Nets';
     if (violation?.rule === 'unrouted') return 'Incomplete Connections';
     if (['track-width', 'via-diameter', 'via-drill'].includes(violation?.rule || '')) return 'Minimum Sizes';
+    if (violation?.rule === 'track-angle') return 'Angles';
     return 'Clearance';
+}
+
+/** @param {DrcViolation[]} violations @returns {DrcResult} */
+function withoutAngleWarnings(violations) {
+    const remaining = violations.filter(violation => violation.rule !== 'track-angle');
+    const errors = remaining.filter(violation => violation.severity === 'error').length;
+    return { ok: remaining.length === 0, violations: remaining,
+        counts: { errors, warnings: remaining.length - errors } };
 }
 
 /** DRC UI ownership. Computation, worker revisions and refresh debt stay in drc-refresh. */
@@ -50,6 +62,7 @@ export class DrcPresentation {
         /** @type {SVGPolylineElement|null} */
         this.connectorLine = null;
         this.pending = false;
+        this.hasResult = false;
         /** @type {unknown} */
         this.error = null;
         this.initialized = false;
@@ -187,11 +200,6 @@ export class DrcPresentation {
             e.stopPropagation();
             this.closePanel();
         });
-        const exclusion = /** @type {HTMLInputElement|null} */ (this.dom.getElementById('pcbExcludeSameFootprintPadClearance'));
-        this.listen(exclusion, 'change', () => {
-            this.capabilities.setSameFootprintPadClearanceExcluded(/** @type {HTMLInputElement} */ (exclusion).checked);
-            this.updateExclusionNotice();
-        });
         const slidePanel = this.dom.getElementById('pcbDrcSlidePanel');
         const clearBoardSelection = () => this.capabilities.clearBoardSelection();
         if (slidePanel) {
@@ -227,6 +235,7 @@ export class DrcPresentation {
             this.listen(el, 'change', () => this.capabilities.requestRefresh());
         }
 
+        this.renderList();
         this.updateStatus({ ok: true, violations: [], counts: { errors: 0, warnings: 0 } }, true);
     }
 
@@ -240,6 +249,10 @@ export class DrcPresentation {
     /** @param {DrcResult} result */
     adoptResult(result) {
         if (this.disposed) return;
+        if (this.capabilities.checkAnglesEnabled?.() === false
+            && result.violations.some(violation => violation.rule === 'track-angle')) {
+            result = withoutAngleWarnings(result.violations);
+        }
         this.cancelMarkerRefresh();
         // Capture the currently-selected violation before the list is replaced,
         // so a coordinate-keyed ratline that gets renumbered can be re-adopted.
@@ -247,7 +260,8 @@ export class DrcPresentation {
             ? this.violations?.find(v => v.id === this.selectedId)
             : null;
         this.violations = result.violations;
-        this.updateStatus(result);
+        this.hasResult = true;
+        this.updateStatus(result, this.pending);
         this.renderList();
 
         // Keep the selected marker in sync: if the violation still exists,
@@ -272,6 +286,12 @@ export class DrcPresentation {
                 this.selectedId = null;
                 this.clearMarker();
             }
+        }
+    }
+
+    hideAngleWarnings() {
+        if (this.violations.some(violation => violation.rule === 'track-angle')) {
+            this.adoptResult(withoutAngleWarnings(this.violations));
         }
     }
 
@@ -301,12 +321,20 @@ export class DrcPresentation {
     updateStatus(result, pending = false) {
         if (this.disposed) return;
         this.updateExclusionNotice();
+        const progress = this.dom.getElementById('pcbDrcProgress');
+        const spinner = this.dom.getElementById('pcbDrcProgressSpinner');
+        const progressText = this.dom.getElementById('pcbDrcProgressText');
+        if (progress) progress.hidden = !pending && !this.error;
+        if (spinner) spinner.hidden = !!this.error;
+        if (progressText) progressText.textContent = this.error ? 'DRC check failed' : 'Checking…';
+        this.dom.getElementById('pcbDrcList')?.setAttribute('aria-busy', String(pending && !this.error));
+        this.updateSummary(pending);
         const btn = this.dom.getElementById('pcbDrcStatus');
         const icon = this.dom.getElementById('pcbDrcIcon');
         const label = this.dom.getElementById('pcbDrcLabel');
         if (!btn || !icon || !label) return;
 
-        btn.classList.remove('drc-status-pending', 'drc-status-ok', 'drc-status-error', 'drc-status-warn');
+        btn.classList.remove('drc-status-pending', 'drc-status-ok', 'drc-status-error');
 
         if (pending) {
             btn.classList.add('drc-status-pending');
@@ -316,20 +344,39 @@ export class DrcPresentation {
         }
 
         const { errors, warnings } = result.counts;
-        if (errors === 0 && warnings === 0) {
+        const problems = errors + warnings;
+        if (problems === 0) {
             btn.classList.add('drc-status-ok');
             icon.textContent = '✓';
-            label.textContent = 'No DRC errors';
-        } else if (errors > 0) {
+        } else {
             btn.classList.add('drc-status-error');
             icon.textContent = '✕';
-            const w = warnings > 0 ? `, ${warnings} warning${warnings === 1 ? '' : 's'}` : '';
-            label.textContent = `${errors} error${errors === 1 ? '' : 's'}${w}`;
-        } else {
-            btn.classList.add('drc-status-warn');
-            icon.textContent = '!';
-            label.textContent = `${warnings} warning${warnings === 1 ? '' : 's'}`;
         }
+        label.textContent = `${problems} problem${problems === 1 ? '' : 's'}`;
+    }
+
+    /** @param {boolean} pending */
+    updateSummary(pending) {
+        const icon = this.dom.getElementById('pcbDrcSummaryIcon');
+        if (icon) {
+            if (this.hasResult) {
+                const clear = this.violations.length === 0;
+                icon.dataset.state = clear ? 'ok' : 'error';
+                icon.textContent = clear ? '✓' : '✕';
+            } else {
+                delete icon.dataset.state;
+                icon.textContent = '';
+            }
+        }
+        const summary = this.dom.getElementById('pcbDrcSummary');
+        if (!summary) return;
+        if (!this.hasResult) {
+            summary.textContent = 'No results yet.';
+            return;
+        }
+        const count = this.violations.length;
+        const previous = pending || this.error ? 'Previous: ' : '';
+        summary.textContent = `${previous}${count} problem${count === 1 ? '' : 's'} found.`;
     }
 
     updateExclusionNotice() {
@@ -346,8 +393,10 @@ export class DrcPresentation {
         this.updateExclusionNotice();
         for (const remove of this.rowListeners.splice(0)) remove();
         const list = this.dom.getElementById('pcbDrcList');
-        const empty = this.dom.getElementById('pcbDrcEmpty');
-        if (!list || !empty) return;
+        if (!list) return;
+        const activeId = this.dom.activeElement?.id;
+        const focusedControl = activeId === 'pcbDrcCheckAngles' || activeId === 'pcbExcludeSameFootprintPadClearance'
+            ? activeId : null;
         list.textContent = '';
 
         const title = this.dom.getElementById('pcbDrcSlideTitle');
@@ -358,26 +407,22 @@ export class DrcPresentation {
                 : `Design Rule Check — ${n} problem${n === 1 ? '' : 's'}`;
         }
 
-        if (this.violations.length === 0) {
-            empty.removeAttribute('hidden');
-            empty.style.display = '';
-            return;
-        }
-        empty.setAttribute('hidden', '');
-        empty.style.display = 'none';
+        this.updateSummary(this.pending);
 
-        // Group violations under section headings. Sections appear only when
-        // they have at least one violation (built from the data below), so an
-        // empty category never shows a header. Shorted nets are listed first
-        // (highest severity), then clearance, minimum sizes and incomplete connections.
-        const ORDER = ['Shorted Nets', 'Clearance', 'Minimum Sizes', 'Incomplete Connections'];
+        const ORDER = ['Shorted Nets', 'Clearance', 'Minimum Sizes', 'Incomplete Connections', 'Angles'];
+        const PRIORITY = ['Shorted Nets', 'Clearance', 'Minimum Sizes', 'Angles', 'Incomplete Connections'];
+        const totals = new Map(ORDER.map(name => [name, 0]));
+        for (const violation of this.violations) {
+            const name = groupOf(violation);
+            totals.set(name, (totals.get(name) || 0) + 1);
+        }
 
         // Cap the rendered rows so a pathological board (thousands of
         // violations) can't bloat the DOM and stall the UI. Prioritize first:
         // the engine emits shorts last, after potentially hundreds of ratlines.
         const MAX_ROWS = 200;
         const shown = [...this.violations]
-            .sort((a, b) => ORDER.indexOf(groupOf(a)) - ORDER.indexOf(groupOf(b)))
+            .sort((a, b) => PRIORITY.indexOf(groupOf(a)) - PRIORITY.indexOf(groupOf(b)))
             .slice(0, MAX_ROWS);
 
         /** @type {Map<string, DrcViolation[]>} */
@@ -387,9 +432,7 @@ export class DrcPresentation {
             if (!groups.has(g)) groups.set(g, []);
             /** @type {DrcViolation[]} */ (groups.get(g)).push(v);
         }
-        const names = [...ORDER.filter(n => groups.has(n)), ...[...groups.keys()].filter(n => !ORDER.includes(n))];
-
-        for (const name of names) {
+        for (const name of ORDER) {
             const collapsed = this.collapsedGroups.has(name);
             const heading = this.dom.createElement('li');
             heading.className = 'drc-group-heading' + (collapsed ? ' drc-group-collapsed' : '');
@@ -402,7 +445,7 @@ export class DrcPresentation {
             chevron.textContent = '▸';
             const label = this.dom.createElement('span');
             label.className = 'drc-group-label';
-            label.textContent = `${name} (${groups.get(name)?.length || 0})`;
+            label.textContent = `${name} (${totals.get(name) || 0})`;
             heading.appendChild(chevron);
             heading.appendChild(label);
 
@@ -430,9 +473,59 @@ export class DrcPresentation {
 
             if (collapsed) continue;
 
+            if (name === 'Clearance') {
+                const row = this.dom.createElement('li');
+                row.className = 'drc-group-options';
+                const control = this.dom.createElement('label');
+                control.className = 'drc-exclusion-control';
+                const checkbox = this.dom.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.id = 'pcbExcludeSameFootprintPadClearance';
+                checkbox.title = 'Skip only clearance within each footprint; different-net copper contact still reports a short.';
+                checkbox.checked = !!this.capabilities.sameFootprintPadClearanceExcluded?.();
+                const text = this.dom.createElement('span');
+                text.textContent = 'Exclude clearance between pads in the same footprint';
+                const notice = this.dom.createElement('div');
+                notice.className = 'drc-exclusion-notice';
+                notice.id = 'pcbDrcExclusionNotice';
+                notice.textContent = 'Same-footprint pad clearance excluded';
+                notice.hidden = !checkbox.checked;
+                control.appendChild(checkbox);
+                control.appendChild(text);
+                row.appendChild(control);
+                row.appendChild(notice);
+                this.listen(checkbox, 'change', () => {
+                    this.capabilities.setSameFootprintPadClearanceExcluded(checkbox.checked);
+                    this.updateExclusionNotice();
+                }, undefined, this.rowListeners);
+                list.appendChild(row);
+            }
+
+            if (name === 'Angles') {
+                const row = this.dom.createElement('li');
+                row.className = 'drc-group-options';
+                const control = this.dom.createElement('label');
+                control.className = 'drc-exclusion-control';
+                const checkbox = this.dom.createElement('input');
+                checkbox.type = 'checkbox';
+                checkbox.id = 'pcbDrcCheckAngles';
+                checkbox.checked = this.capabilities.checkAnglesEnabled?.() !== false;
+                const text = this.dom.createElement('span');
+                text.textContent = 'Check Angles';
+                control.appendChild(checkbox);
+                control.appendChild(text);
+                row.appendChild(control);
+                this.listen(checkbox, 'change', () => {
+                    const focused = this.dom.activeElement === checkbox;
+                    this.capabilities.setCheckAnglesEnabled(checkbox.checked);
+                    if (focused) this.dom.getElementById('pcbDrcCheckAngles')?.focus({ preventScroll: true });
+                }, undefined, this.rowListeners);
+                list.appendChild(row);
+            }
+
             for (const v of groups.get(name) || []) {
                 const li = this.dom.createElement('li');
-                li.className = `drc-item drc-item-${v.severity === 'error' ? 'error' : 'warn'}`;
+                li.className = 'drc-item';
                 li.dataset.drcId = v.id;
                 li.tabIndex = v.id === this.selectedId ? 0 : -1;
                 if (v.id === this.selectedId) li.classList.add('drc-item-active');
@@ -460,6 +553,7 @@ export class DrcPresentation {
             more.textContent = `…and ${this.violations.length - MAX_ROWS} more`;
             list.appendChild(more);
         }
+        if (focusedControl) this.dom.getElementById(focusedControl)?.focus({ preventScroll: true });
     }
 
     togglePanel() {
@@ -613,7 +707,7 @@ export class DrcPresentation {
     ensureConnector() {
         if (this.disposed || this.suspended) return null;
         if (this.connectorSvg) return this.connectorSvg;
-        const container = this.capabilities.getViewport()?.svg?.parentElement?.parentElement; // .main-container
+        const container = this.capabilities.getViewport()?.container?.parentElement; // .main-container
         if (!container) return null;
         const NS = 'http://www.w3.org/2000/svg';
         const svg = this.dom.createElementNS(NS, 'svg');
@@ -660,12 +754,12 @@ export class DrcPresentation {
         const container = svg.parentElement;
         if (!container) return;
         const containerRect = container.getBoundingClientRect();
-        const vpSvg = viewport.svg;
         const sp = viewport.worldToScreen({ x: v.x, y: v.y });
-        const svgRect = vpSvg.getBoundingClientRect();
+        const canvasRect = viewport.container.getBoundingClientRect();
         // Marker position in container-local coordinates.
-        const ex = (svgRect.left - containerRect.left) + sp.x;
-        const ey = (svgRect.top - containerRect.top) + sp.y;        // Start point: right edge of the selected row so the leader meets the
+        const ex = (canvasRect.left - containerRect.left) + sp.x;
+        const ey = (canvasRect.top - containerRect.top) + sp.y;
+        // Start point: right edge of the selected row so the leader meets the
         // marker from the right side of the list. Clamp vertically to the
         // scrollable body so it never spills over the header/footer when the
         // row is scrolled out of view.

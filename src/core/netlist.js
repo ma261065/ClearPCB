@@ -214,7 +214,7 @@ export function extractNetlist(schematicApp) {
 export function extractComponents(schematicApp) {
     if (!schematicApp?.components) return [];
 
-    /** @type {Array<{id: string, reference: string, value: string, footprint: string, footprintShapes:ComponentDefinition['footprintShapes'], footprintBBox:ComponentDefinition['footprintBBox'], source:string, model3dObj:string|null, model3dUrl:string|null, pins: Array<{number: string, name: string}>}>} */
+    /** @type {Array<{id: string, reference: string, value: string, footprint: string, footprintShapes:ComponentDefinition['footprintShapes'], footprintBBox:ComponentDefinition['footprintBBox'], footprintOrigin:ComponentDefinition['footprintOrigin'], source:string, model3dObj:string|null, model3dUrl:string|null, pins: Array<{number: string, name: string}>}>} */
     const result = [];
     for (const comp of schematicApp.components) {
         // Skip net labels and other non-physical components
@@ -235,6 +235,7 @@ export function extractComponents(schematicApp) {
             footprint,
             footprintShapes: comp.definition.footprintShapes || null,
             footprintBBox: comp.definition.footprintBBox || null,
+            footprintOrigin: comp.definition.footprintOrigin || null,
             source: comp.definition._source || comp.symbol?._source || 'Built-in',
             model3dObj: comp.definition.model3dObj || null,
             model3dUrl: comp.definition.model3dUrl || null,

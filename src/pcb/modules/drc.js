@@ -21,6 +21,7 @@
  *      Each bonded component reports one detected contact for its marker.
  *   5. Minimum sizes — track edge width, Via diameter and Via drill below
  *      the corresponding routing design rules.
+ *   6. Track angles — authored edges slightly off horizontal, vertical or 45°.
  *
  * Distances are edge-to-edge in millimetres. Pads use posed physical outlines;
  * copper-removal artwork is subtracted per layer before clearance and shorts.
@@ -32,7 +33,7 @@
  */
 
 import { resolveCopperPads } from './copper-model.js';
-import { resolveTrackSegments } from '../../shared/pcb/board-geometry.js';
+import { resolveTrackSegments, trackDisplayAngle } from '../../shared/pcb/board-geometry.js';
 import { collectCopperArtwork } from './copper-artwork.js';
 import { getComputedFill } from './computed-fill-cache.js';
 import { subtractCopperArtwork } from './copper-removal.js';
@@ -50,7 +51,7 @@ import { PCB_MIN_VIA_ANNULAR_RING } from '../../core/PcbDesignSettings.js';
 /** @typedef {{dist:number,x:number,y:number}} DistanceResult */
 /** @typedef {Record<string, any>} CopperFeature */
 /** @typedef {{pads:CopperFeature[],segments:CopperFeature[],vias:CopperFeature[],areas:CopperFeature[],circles:CopperFeature[],arcs:CopperFeature[]}} CopperCollection */
-/** @typedef {{clearance?: number, minAnnularRing?: number, trackWidth?: number, viaDiameter?: number, viaDrill?: number, excludeSameFootprintPadClearance?: boolean, ratlines?: import('./drc-state.js').Ratline[]}} DrcRules */
+/** @typedef {{clearance?: number, minAnnularRing?: number, trackWidth?: number, viaDiameter?: number, viaDrill?: number, excludeSameFootprintPadClearance?: boolean, checkAngles?: boolean, ratlines?: import('./drc-state.js').Ratline[]}} DrcRules */
 /** @typedef {{type?: string, r?: number, a?: Point, b?: Point, net?: string, pair?: unknown}|any} DrcMarker */
 /** @typedef {{id:string,rule:string,severity:string,message:string,x:number,y:number,marker:DrcMarker}} DrcViolation */
 /** @typedef {{ok: boolean, violations: DrcViolation[], counts: {errors: number, warnings: number}}} DrcResult */
@@ -182,6 +183,10 @@ export function collectCopper(app) {
         const keyId = `trk:${track.id || `?${trackIndex}`}`;
         for (const [index, segment] of resolveTrackSegments(track).entries()) {
             const { edgeId, start: a, end: b, width } = segment;
+            const edge = track.edges.get(edgeId);
+            const edgeStart = edge && track.nodes.get(edge.from);
+            const edgeEnd = edge && track.nodes.get(edge.to);
+            if (!edgeStart || !edgeEnd) throw new Error(`Missing endpoints for track edge ${edgeId}`);
             const layer = normLayer(segment.layer);
             segments.push({
                 kind: 'track',
@@ -189,8 +194,9 @@ export function collectCopper(app) {
                 keyId,
                 trackId: track.id || track,
                 edgeId,
-                label: track.net ? `Track ${track.net}` : 'Track',
+                label: `${track.net ? `Track ${track.net}` : 'Track'} (${layer === 'bottom' ? 'Bottom' : 'Top'})`,
                 ax: a.x, ay: a.y, bx: b.x, by: b.y,
+                edgeAx: edgeStart.x, edgeAy: edgeStart.y, edgeBx: edgeEnd.x, edgeBy: edgeEnd.y,
                 hw: width / 2,
                 layer,
                 net: track.net || '',
@@ -415,6 +421,9 @@ export function runDrcInputs({ copper, boardShapes, fills, rules = {}, fillPendi
         && typeof rules.excludeSameFootprintPadClearance !== 'boolean') {
         throw new Error('DRC same-footprint pad clearance exclusion must be a boolean.');
     }
+    if (rules.checkAngles !== undefined && typeof rules.checkAngles !== 'boolean') {
+        throw new Error('DRC checkAngles must be a boolean.');
+    }
     const ruleClearance = rules.clearance;
     const ruleMinRing = rules.minAnnularRing;
     const clearance = typeof ruleClearance === 'number' && Number.isFinite(ruleClearance) && ruleClearance > 0 ? ruleClearance : 0.1;
@@ -501,6 +510,37 @@ export function runDrcInputs({ copper, boardShapes, fills, rules = {}, fillPendi
         if (distance.dist < clearance - EPS) {
             addClearance(distance.dist, distance.x, distance.y, first.label, second.label, first, second);
         }
+    }
+
+    /* ---- Nearly aligned authored track edges ---- */
+
+    /** @type {Map<string, CopperFeature[]>} */
+    const trackEdges = new Map();
+    for (const segment of rules.checkAngles === false ? [] : segments) {
+        if (segment.edgeId == null || segment.edgeAx === undefined) continue;
+        const key = `track-angle|${segment.keyId}:${segment.edgeId}`;
+        if (!trackEdges.has(key)) trackEdges.set(key, []);
+        /** @type {CopperFeature[]} */ (trackEdges.get(key)).push(segment);
+    }
+    for (const [key, edge] of trackEdges) {
+        const first = edge[0];
+        const dx = first.edgeBx - first.edgeAx;
+        const dy = first.edgeBy - first.edgeAy;
+        if (dx === 0 && dy === 0) continue;
+        const angle = ((Math.atan2(-dy, dx) * 180 / Math.PI) % 180 + 180) % 180;
+        const nearest = Math.round(angle / 45) * 45;
+        const deviation = Math.abs(angle - nearest);
+        if (deviation < 0.05 - 1e-9 || deviation > 3 + 1e-9) continue;
+        const alignment = nearest % 180 === 0 ? 'horizontal'
+            : nearest === 90 ? 'vertical' : nearest === 45 ? '45°' : '-45°';
+        const displayAngle = trackDisplayAngle(
+            { x: first.edgeAx, y: first.edgeAy }, { x: first.edgeBx, y: first.edgeBy });
+        const point = featureAnchor(edge[Math.floor(edge.length / 2)]);
+        violations.push(makeViolation(
+            'track-angle', 'warning',
+            `${first.label}: ${displayAngle}° (${(deviation + 1e-9).toFixed(1)}° from ${alignment})`,
+            point.x, point.y, { type: 'angle', x: point.x, y: point.y }, key,
+        ));
     }
 
     /* ---- Minimum authored track/Via sizes ---- */

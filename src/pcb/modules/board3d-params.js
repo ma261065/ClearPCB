@@ -10,6 +10,21 @@ import { getBoard2DLayerStyles, setBoard2DLayerStyles } from './board2d.js';
 
 /** Finished board thickness in millimetres (standard 1.6 mm). */
 export const BOARD_THICKNESS = 1.6;
+export const RENDER_SAMPLES_MIN = 1;
+export const RENDER_SAMPLES_MAX = 256;
+export const RENDER_SAMPLES_DEFAULT = 200;
+export const RENDER_RESOLUTIONS = [512, 1024, 2048];
+export const RENDER_RESOLUTION_DEFAULT = 1024;
+export const RENDER_TILE_SIZE = 256;
+export const RENDER_GPU_TIMEOUT_MS = 60_000;
+export const RENDER_PROGRESS_TIMEOUT_MS = 180_000;
+export const RENDER_BACKGROUNDS = Object.freeze({
+    dark: { label: 'Dark', background: '#393a35', floor: '#363732', roughness: 0.69, specularIntensity: 0.35 },
+    light: { label: 'Light', background: '#999a96', floor: '#5f605c', roughness: 0.64, specularIntensity: 1 },
+});
+export const RENDER_BACKGROUND_DEFAULT = 'dark';
+export const RENDER_REFLECTIVITY_DEFAULT = 50;
+export const RENDER_FLOOR_ROUGHNESS_DEFAULT = Math.round(RENDER_BACKGROUNDS[RENDER_BACKGROUND_DEFAULT].roughness * 100);
 export const FILLED_CIRCLE_SEGMENTS = 48;
 
 /** Default body height (mm) for fallback component boxes with no STEP model. */

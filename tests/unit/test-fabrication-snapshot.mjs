@@ -236,8 +236,10 @@ const csvNames = [];
 const csvWrites = new Map();
 const unicodeValue = '10k\u03a9 / 10\u00b5F / 10\u03bcF';
 const csvApp = {
-    project: ownedProject,
-    placements: new Map([['U1', { reference: 'U1', value: unicodeValue, footprint: 'Package' }]]),
+    project: { ...ownedProject, resolvePcbLayout: () => ({ placements: csvApp.placements }) },
+    placements: new Map([['U1', { reference: 'U1', value: unicodeValue, footprint: 'Package', x: 0, y: 0,
+        geometry: { assembly: { origin: { x: 0, y: 0 } } },
+        padOffsets: [{ number: '1', dx: 0, dy: 0 }] }]]),
     setStatus() {},
 };
 window.showSaveFilePicker = async ({ suggestedName }) => {
@@ -418,6 +420,7 @@ try {
             }]]);
         } else if (run === exportPickAndPlace) {
             app.placements = new Map([['bad', { reference: 'U1', mirror: true }]]);
+            app.project = { ...ownedProject, resolvePcbLayout: () => ({ placements: app.placements }) };
         } else if (run === exportDSN) {
             app.getRoutingParams = () => ({ trackWidth: 0, clearance: 0.2, viaDiameter: 0.6 });
         } else {

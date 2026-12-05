@@ -64,6 +64,16 @@ for (const clearance of [0.025, 0.3, 0.5]) {
 
 {
     const app = board();
+    app.tracks = [track('a', 'A', [[0, 0], [10, 0]]),
+        track('b', 'B', [[0, 0.4], [10, 0.4]])];
+    for (const wire of app.tracks) wire.layer = 'bottom-copper';
+    const [violation] = byRule(check(app), 'clearance');
+    assert.match(violation.message, /Track A \(Bottom\) and Track B \(Bottom\)/,
+        'Clearance identifies the layer of each track');
+}
+
+{
+    const app = board();
     app.tracks = [
         track('a', 'A', [[0, 0], [10, 0], [30, 0]]),
         track('b', 'B', [[10, 0], [10, 5], [20, 5], [20, 0.4], [30, 0.4]]),

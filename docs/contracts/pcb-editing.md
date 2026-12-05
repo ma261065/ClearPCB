@@ -322,6 +322,18 @@ selecting the component. Deselecting the track restores normal pin priority.
 Moving a track node away from its original position drops its old pad bond,
 including nodes moved indirectly by a via or standalone pad. Undo restores both
 the original position and bond; redo detaches it again.
+When a dragged track node straightens a continuation at any angle, compatible
+H/V/45-degree alignments and grid-line snaps remain available along that line.
+Alignment intersections within the pull distance take priority over the grid,
+and aligned segments are highlighted. If the continuation does not pass through
+a nearby grid intersection, it can snap to one grid line without bending.
+Hidden grids and Shift retain their usual snap overrides.
+If the same track node is dragged away from component-pin snaps three
+times within 15 seconds, component-pin snapping is disabled for the rest of
+that drag. Grid, track and H/V/45-degree snaps remain available, and pin
+snapping resumes on release or cancellation. The status bar shows
+“Tip: Pin snapping temporarily disabled after multiple pull-aways” while
+snapping is disabled.
 Shift+Click still cycles the complete overlap list, including opposite-side
 components and objects beneath pins.
 

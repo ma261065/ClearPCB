@@ -36,6 +36,7 @@ import { resolveObjFromModelUrl } from '../../components/model3d-source.js';
 import { getComponentLibrary } from '../../components/index.js';
 import { boardDimensions } from '../../shared/pcb/board-outline.js';
 import { Board2D } from './board2d.js';
+import { BoardRender } from './board-render.js';
 import { loadClipper, isClipperReady } from './copper-fill-geom.js';
 import { VIEWER_BACKGROUND, paintViewerBackground } from './viewer-background.js';
 import { areDragOverlaysDeferred, clearBoardViewPanel, getBoardViewPanel, isBoardViewRefreshSuspended, isFillRefreshPending, isFillRefreshScheduled, isFillRefreshSuspended, setBoardViewPanel, setLastBoard2DSide } from './refresh-state.js';
@@ -74,7 +75,7 @@ export function board2DDataFromApp(app) {
  * PCB editor. The panel can be popped out into a separate window and docked
  * back again, carrying its live WebGL view with it.
  * @param {PcbEditor} app
- * @param {{view?: '3d'|'top'|'bottom'}} [opts] Initial view; defaults to 3D.
+ * @param {{view?: '3d'|'top'|'bottom'|'render'}} [opts] Initial view; defaults to 3D.
  */
 export async function openBoard3DViewer(app, opts = {}) {
     const initialView = opts.view || '3d';
@@ -273,6 +274,46 @@ export async function openBoard3DViewer(app, opts = {}) {
     // straight to a 2D canvas. Created lazily the first time a 2D view shows.
     /** @type {import('./board2d.js').Board2D|null} */
     let board2d = null;
+    /** @type {BoardRender|null} */
+    let renderView = null;
+    const ensureRenderView = () => {
+        if (!scene) return;
+        if (!renderView) {
+            try {
+                renderView = new BoardRender(dom.canvasRender, ({ state, mode, message, samples, progress }) => {
+                    const busy = mode === 'render';
+                    dom.renderProgressText.textContent = message;
+                    dom.renderProgress.style.setProperty('--render-progress', `${progress * 100}%`);
+                    dom.host.dataset.renderMode = mode;
+                    dom.btnRender.textContent = state === 'finishing' ? 'Finishing…' : busy ? 'Stop' : 'Render';
+                    dom.btnRender.title = state === 'finishing' ? 'Finishing the image before it can be saved'
+                        : busy ? 'Stop sampling and finish the current image' : 'Render a new path-traced board photo';
+                    dom.btnRender.disabled = state === 'finishing';
+                    dom.renderSamples.disabled = busy;
+                    dom.renderResolution.disabled = busy;
+                    dom.renderSupersampling.disabled = busy;
+                    dom.renderBackground.disabled = busy;
+                    dom.renderReflectivity.disabled = busy;
+                    dom.renderFloorRoughness.disabled = busy;
+                    dom.btnRenderAdjust.disabled = mode !== 'view';
+                    dom.btnFit.disabled = panel.view === 'render' && mode !== 'adjust';
+                    dom.btnRenderSave.disabled = samples < 1 || state !== 'complete';
+                });
+                renderView.setSource(scene);
+            } catch (error) {
+                console.error('Cannot initialize board render:', error);
+                dom.renderProgressText.textContent = `Render unavailable: ${error instanceof Error ? error.message : String(error)}`;
+                dom.btnRender.disabled = true;
+                dom.renderSamples.disabled = true;
+                dom.renderResolution.disabled = true;
+                dom.renderSupersampling.disabled = true;
+                dom.renderBackground.disabled = true;
+                dom.renderReflectivity.disabled = true;
+                dom.renderFloorRoughness.disabled = true;
+            }
+        }
+        renderView?.setActive(true);
+    };
     const boardData = () => board2DDataFromApp(app);
     const ensureBoard2D = () => {
         if (!board2d) board2d = new Board2D(dom.canvas2d);
@@ -313,7 +354,7 @@ export async function openBoard3DViewer(app, opts = {}) {
     const popTitle = () =>
         (panel.view === 'top' || panel.view === 'bottom')
             ? 'ClearPCB — 2D View'
-            : 'ClearPCB — 3D View';
+            : panel.view === 'render' ? 'ClearPCB — Photo View' : 'ClearPCB — 3D View';
 
     // ── View mode (3D ⇄ flat 2D top/bottom) ─────────────────────────────
     // One shared sliding panel hosts both views; `panel.view` decides which
@@ -324,11 +365,16 @@ export async function openBoard3DViewer(app, opts = {}) {
         on3DSettled: ({ dirty }) => { if (dirty) syncScheduler.schedulePending(); },
     });
     let viewRevision = 0;
-    const applyView = (/** @type {'3d'|'top'|'bottom'} */ view) => {
+    const applyView = (/** @type {'3d'|'top'|'bottom'|'render'} */ view) => {
         const revision = ++viewRevision;
         /** @type {Promise<void>|undefined} */
         let loading;
         panel.view = view;
+        host.classList.toggle('cpcb3d-moderender', view === 'render');
+        if (view !== 'render') {
+            renderView?.setActive(false);
+            dom.btnFit.disabled = false;
+        }
         if (view === 'top' || view === 'bottom') {
             host.classList.add('cpcb3d-mode2d');
             dom.btn2dTop?.classList.toggle('active', view === 'top');
@@ -356,6 +402,7 @@ export async function openBoard3DViewer(app, opts = {}) {
             host.classList.remove('cpcb3d-mode2d');
             const alreadyStarted = build3DStarted;
             ensure3D();
+            if (view === 'render') ensureRenderView();
             if (alreadyStarted && !panel.hidden && !panel.closed && !isBoardViewRefreshSuspended(app)) viewSync.flush('3d');
             scene?.resize();
             scene?.requestRender();
@@ -386,6 +433,7 @@ export async function openBoard3DViewer(app, opts = {}) {
         scene = new ThreeScene(window, dom.canvas);
         applySceneLayerOpacity();
         panel.scene = scene;
+        scene.onGeometryChanged = () => { if (scene) renderView?.setSource(scene); };
 
     // ── Model fetching (KiCad WRL/STEP, cached per model) ────────────────
     const fetcher = getComponentLibrary()?.kicadFetcher;
@@ -452,7 +500,7 @@ export async function openBoard3DViewer(app, opts = {}) {
             const surfaces = buildBoardSurfaceInputs(app, frame, silkArtworkMesh);
             const result = await surfaceBuilder.build(surfaces, { takeOwnership: true });
             if (!result || panel.closed || !scene) return false;
-            if (panel.hidden || panel.view !== '3d'
+            if (panel.hidden || (panel.view !== '3d' && panel.view !== 'render')
                 || areDragOverlaysDeferred(app) || isFillRefreshSuspended(app) || isFillRefreshScheduled(app)
                 || isBoardViewRefreshSuspended(app) || (isFillRefreshPending(app) && app.copperFills?.length)) {
                 viewSync.invalidate();
@@ -613,7 +661,54 @@ export async function openBoard3DViewer(app, opts = {}) {
     dom.btnIso?.addEventListener('click', () => { applyView('3d'); scene?.setView([0.7, 0.9, 1.1]); });
     dom.btnFit?.addEventListener('click', () => {
         if (panel.view === 'top' || panel.view === 'bottom') board2d?.fit();
+        else if (panel.view === 'render') renderView?.fit();
         else scene?.frameAll();
+    });
+    dom.btnRender.addEventListener('click', () => {
+        if (renderView?.busy) renderView.stopRendering();
+        else renderView?.render();
+    });
+    dom.renderSamples.addEventListener('input', () => {
+        dom.renderSampleValue.value = dom.renderSamples.value;
+        renderView?.setTargetSamples(dom.renderSamples.valueAsNumber);
+    });
+    const updateRenderOutput = () => {
+        renderView?.setOutputOptions(Number(dom.renderResolution.value), dom.renderSupersampling.checked);
+    };
+    dom.renderResolution.addEventListener('change', updateRenderOutput);
+    dom.renderSupersampling.addEventListener('change', updateRenderOutput);
+    dom.renderBackground.addEventListener('change', () => {
+        renderView?.setBackground(dom.renderBackground.value);
+        if (renderView) {
+            dom.renderFloorRoughness.value = String(renderView.floorRoughness);
+            dom.renderFloorRoughnessValue.value = `${renderView.floorRoughness}%`;
+        }
+    });
+    dom.renderReflectivity.addEventListener('input', () => {
+        dom.renderReflectivityValue.value = `${dom.renderReflectivity.value}%`;
+        renderView?.setReflectivity(dom.renderReflectivity.valueAsNumber);
+    });
+    dom.renderFloorRoughness.addEventListener('input', () => {
+        dom.renderFloorRoughnessValue.value = `${dom.renderFloorRoughness.value}%`;
+        renderView?.setFloorRoughness(dom.renderFloorRoughness.valueAsNumber);
+    });
+    dom.btnRenderAdjust.addEventListener('click', () => { renderView?.preview(); });
+    dom.btnRenderSave.addEventListener('click', async () => {
+        try {
+            await savePcbBlob(() => new Promise((resolve, reject) => {
+                if (!renderView) { reject(new Error('The render view is not ready.')); return; }
+                renderView.captureBlob(blob => {
+                    if (blob) resolve(blob);
+                    else reject(new Error('PNG encoding failed.'));
+                });
+            }), `${projectBaseName(app, 'board')}-render.png`, {
+                description: 'PNG image', accept: { 'image/png': ['.png'] },
+                win: panel.mode === 'popped' ? panel.popWin : window,
+            });
+        } catch (error) {
+            console.error('Cannot save board render:', error);
+            setStatus(`Cannot save render: ${error instanceof Error ? error.message : String(error)}`);
+        }
     });
 
     // ── 2D Top/Bottom side buttons (only visible while a flat 2D view shows).
@@ -693,6 +788,7 @@ export async function openBoard3DViewer(app, opts = {}) {
     // without this the backing store keeps its old size and the image stretches.
     const onPopResize = () => {
         scene?.resize();
+        renderView?.resize();
         if (panel.view === 'top' || panel.view === 'bottom') board2d?.resize();
     };
     // Re-frame the active view to fit, deferred one frame in the host window so
@@ -704,6 +800,9 @@ export async function openBoard3DViewer(app, opts = {}) {
             if (panel.view === 'top' || panel.view === 'bottom') {
                 board2d?.resize();
                 board2d?.fit();
+            } else if (panel.view === 'render') {
+                renderView?.resize();
+                renderView?.fit();
             } else {
                 scene?.resize();
                 scene?.frameAll();
@@ -803,6 +902,7 @@ export async function openBoard3DViewer(app, opts = {}) {
         hideSpinner();
         dom.spinner2d.classList.remove('show');
         scene?.dispose();
+        renderView?.dispose();
         board2d?.dispose();
         if (panel.mode === 'popped' && panel.popWin && !panel.popWin.closed) {
             try { panel.popWin.close(); } catch { /* ignore */ }
@@ -819,13 +919,15 @@ export async function openBoard3DViewer(app, opts = {}) {
     // ── Hide / show ─────────────────────────────────────────────────────
     // The ✕ button hides the panel rather than disposing it, so re-opening is
     // instant (no rebuild / STEP re-fetch). The render loop is on-demand, so a
-    // hidden panel costs no CPU/GPU — it only holds its WebGL context + meshes
-    // in memory (modest for a single board). A hidden panel skips live sync;
+    // hidden panel costs no CPU/GPU after any Photo finishing completes. It
+    // holds its WebGL context + meshes in memory (modest for a single board).
+    // A hidden panel skips live sync;
     // show() runs one catch-up sync for edits made while it was hidden.
     const hidePanel = () => {
         if (panel.closed || panel.hidden) return;
         if (panel.mode === 'popped') dock();
         panel.hidden = true;
+        renderView?.setActive(false, true);
         app.refreshPcbRibbon?.();
         // Slide the overlay out to the right; the editor underneath is untouched.
         slideOut(() => {
@@ -835,6 +937,7 @@ export async function openBoard3DViewer(app, opts = {}) {
     const showPanel = () => {
         if (panel.closed || !panel.hidden) return;
         panel.hidden = false;
+        if (panel.view === 'render') renderView?.setActive(true);
         app.refreshPcbRibbon?.();
         slideIn(() => {
             scene?.resize();
@@ -849,11 +952,13 @@ export async function openBoard3DViewer(app, opts = {}) {
     dom.btnClose?.addEventListener('click', hidePanel);
 
     // Let the panel become visible before synchronous canvas/scene preparation.
-    host.classList.toggle('cpcb3d-mode2d', initialView !== '3d');
+    const initial2D = initialView === 'top' || initialView === 'bottom';
+    host.classList.toggle('cpcb3d-mode2d', initial2D);
+    host.classList.toggle('cpcb3d-moderender', initialView === 'render');
     host.style.backgroundColor = VIEWER_BACKGROUND.edge;
-    if (initialView !== '3d') paint2DBackground();
-    if (dom.hint && initialView !== '3d') dom.hint.textContent = 'Drag to pan · Wheel to zoom';
-    if (initialView === '3d') revealSpinner();
+    if (initial2D) paint2DBackground();
+    if (dom.hint && initial2D) dom.hint.textContent = 'Drag to pan · Wheel to zoom';
+    if (!initial2D) revealSpinner();
     else dom.spinner2d.classList.add('show');
     await new Promise(resolve => slideIn(() => resolve(undefined)));
     if (!panel.closed && !panel.hidden) {

@@ -178,6 +178,8 @@ export class Viewport {
         /** @type {(() => void)|null} */
         this.onPanStart = null;
         /** @type {(() => void)|null} */
+        this.onPanMove = null;
+        /** @type {(() => void)|null} */
         this.onPanEnd = null;
         /** @type {((interaction: string) => void)|null} */
         this.onInteractionStart = null;
@@ -688,6 +690,7 @@ export class Viewport {
                 if (refreshScene) this._ensureGridCoverage();
                 this._positionCrosshair();
                 if (refreshScene) this.onViewportCull?.();
+                this.onPanMove?.();
             });
         }
     }

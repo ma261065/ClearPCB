@@ -7,7 +7,9 @@ import * as THREE from '../../../assets/vendor/three.module.js';
 import { ArcballController } from '../../shared/3d/ArcballController.js';
 import { meshToGeometry, makeMaterial, makeComponentGroupMaterials } from '../../shared/3d/model-rendering.js';
 import { createViewerBackgroundTexture } from './viewer-background.js';
-import { BOARD_THICKNESS, LAYER_STYLE } from './board3d-params.js';
+import { BOARD_THICKNESS, LAYER_STYLE, RENDER_SAMPLES_MIN, RENDER_SAMPLES_MAX, RENDER_SAMPLES_DEFAULT,
+    RENDER_RESOLUTIONS, RENDER_RESOLUTION_DEFAULT, RENDER_BACKGROUNDS, RENDER_BACKGROUND_DEFAULT,
+    RENDER_REFLECTIVITY_DEFAULT, RENDER_FLOOR_ROUGHNESS_DEFAULT } from './board3d-params.js';
 import { makeDecalMaterial, makeBoardMaterial } from './board3d-layers.js';
 /** @typedef {import('../../shared/3d/model-rendering.js').ModelMesh} ModelMesh */
 /** @typedef {{groupVertCounts?: number[]}} GroupedGeometryUserData */
@@ -27,6 +29,7 @@ const CPCB3D_CSS = `
   .cpcb3d-bar button{background:#2c3138;color:#e6e6e6;border:1px solid #3a414a;
     border-radius:5px;padding:5px 10px;cursor:pointer;font-size:12px}
   .cpcb3d-bar button:hover{background:#3a414a}
+  .cpcb3d-bar button{flex-shrink:0;white-space:nowrap}
     .cpcb3d-bar button.cpcb3d-close{min-width:28px;padding:4px 8px;
         color:#ff7070;border-color:#8f4141;font-size:16px;line-height:1}
     .cpcb3d-bar button.cpcb3d-close:hover{background:#5a2525;border-color:#e05050;color:#fff}
@@ -44,6 +47,61 @@ const CPCB3D_CSS = `
   .cpcb3d-cv2d:active{cursor:grabbing}
   .cpcb3d-host.cpcb3d-mode2d .cpcb3d-cv{display:none}
   .cpcb3d-host.cpcb3d-mode2d .cpcb3d-cv2d{display:block}
+  .cpcb3d-render-canvas{display:none;position:absolute;inset:38px 0 0 0;
+    width:100%;height:calc(100% - 38px);cursor:grab}
+  .cpcb3d-render-canvas:active{cursor:grabbing}
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-cv{display:none}
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-canvas{display:block}
+  [data-act="render"],[data-act="renderadjust"],[data-act="rendersave"]{display:none}
+  .cpcb3d-host.cpcb3d-moderender [data-act="render"],
+  .cpcb3d-host.cpcb3d-moderender [data-act="renderadjust"],
+  .cpcb3d-host.cpcb3d-moderender [data-act="rendersave"]{display:inline-block}
+  .cpcb3d-render-samples,.cpcb3d-render-output,.cpcb3d-render-reflectivity,.cpcb3d-render-roughness{display:none;position:absolute;top:38px;left:0;right:0;
+    height:34px;box-sizing:border-box;padding:0 10px;align-items:center;gap:8px;
+    background:rgba(20,23,27,.85);border-bottom:1px solid #2c3138;z-index:2;
+    white-space:nowrap;font-size:12px}
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-samples,
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-output,
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-reflectivity,
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-roughness{display:flex}
+  .cpcb3d-render-samples input,.cpcb3d-render-reflectivity input,.cpcb3d-render-roughness input{flex:1;min-width:0;margin:0}
+  .cpcb3d-render-samples input:disabled,.cpcb3d-render-reflectivity input:disabled,.cpcb3d-render-roughness input:disabled{filter:grayscale(1);opacity:.45;cursor:default}
+  .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-samples,
+  .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-reflectivity,
+  .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-roughness{color:#828a94}
+  .cpcb3d-render-samples output,.cpcb3d-render-reflectivity output,.cpcb3d-render-roughness output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+  .cpcb3d-render-reflectivity{top:72px}
+  .cpcb3d-render-roughness{top:106px}
+  .cpcb3d-render-output{top:140px;overflow-x:auto;overflow-y:hidden}
+  .cpcb3d-render-output>*{flex-shrink:0}
+  .cpcb3d-render-output label{display:flex;align-items:center;gap:4px}
+  .cpcb3d-render-output select{min-width:0;background:#2c3138;color:#e6e6e6;
+    border:1px solid #3a414a;border-radius:4px;font:inherit}
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-canvas{top:174px;height:calc(100% - 174px)}
+  .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-canvas,
+  .cpcb3d-host[data-render-mode="view"] .cpcb3d-render-canvas{cursor:default;object-fit:contain}
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-spinner{top:174px}
+  .cpcb3d-host.cpcb3d-moderender [data-act="top"],
+  .cpcb3d-host.cpcb3d-moderender [data-act="iso"],
+  .cpcb3d-host.cpcb3d-moderender [data-act="parts"],
+  .cpcb3d-host.cpcb3d-moderender [data-act="3dsave"],
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-status,
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-hint{display:none}
+  .cpcb3d-bar button:disabled{opacity:.45;cursor:default}
+  .cpcb3d-render-progress{display:none;position:absolute;bottom:8px;left:10px;right:10px;
+    padding:6px 8px;background:linear-gradient(to right,
+      rgba(120,174,198,.22) var(--render-progress,0%),transparent var(--render-progress,0%)),
+      rgba(20,23,27,.85);border-radius:4px;
+    color:#e6e6e6;font-size:11px;pointer-events:none}
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-progress{display:block}
+  .cpcb3d-render-busy{display:none}
+  .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-busy{
+    display:inline-block;width:9px;height:9px;margin-right:6px;
+    border:2px solid #3a414a;border-top-color:#9ac2d8;border-radius:50%;
+    vertical-align:-2px;will-change:transform;animation:cpcb-spin .8s linear infinite}
+  @media (prefers-reduced-motion:reduce){
+    .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-busy{animation:none;will-change:auto}
+  }
   /* The Top/Bottom/Save side buttons are 2D-only; Parts/Top/Iso are 3D-only. */
   [data-act="2dtop"],[data-act="2dbottom"],[data-act="2dsave"]{display:none}
   .cpcb3d-host.cpcb3d-mode2d [data-act="parts"],
@@ -104,11 +162,17 @@ export function ensure3DStyles(doc) {
  * The same host can live in-page (split panel) or be adopted into a torn-off
  * pop-up window, so it is a self-contained element tree, not a whole document.
  * @param {Document} doc
- * @returns {{host:HTMLElement, canvas:HTMLCanvasElement, canvas2d:HTMLCanvasElement, status:HTMLElement,
+ * @returns {{host:HTMLElement, canvas:HTMLCanvasElement, canvas2d:HTMLCanvasElement, canvasRender:HTMLCanvasElement, status:HTMLElement,
  *   spinner3d:HTMLElement, spinner2d:HTMLElement, btnParts:HTMLElement,
- *   btnTop:HTMLElement, btnIso:HTMLElement, btnFit:HTMLElement,
+ *   btnTop:HTMLElement, btnIso:HTMLElement, btnFit:HTMLButtonElement,
  *   btn2dTop:HTMLElement, btn2dBottom:HTMLElement, btn2dSave:HTMLElement,
- *   btn3dSave:HTMLElement, btnPop:HTMLElement, btnClose:HTMLElement, hint:HTMLElement}}
+ *   btn3dSave:HTMLElement, btnRender:HTMLButtonElement, btnRenderAdjust:HTMLButtonElement,
+ *   btnRenderSave:HTMLButtonElement, renderProgress:HTMLElement, renderProgressText:HTMLElement,
+ *   renderSamples:HTMLInputElement, renderSampleValue:HTMLOutputElement,
+ *   renderResolution:HTMLSelectElement, renderSupersampling:HTMLInputElement, renderBackground:HTMLSelectElement,
+ *   renderReflectivity:HTMLInputElement, renderReflectivityValue:HTMLOutputElement,
+ *   renderFloorRoughness:HTMLInputElement, renderFloorRoughnessValue:HTMLOutputElement,
+ *   btnPop:HTMLElement, btnClose:HTMLElement, hint:HTMLElement}}
  */
 export function build3DHost(doc) {
     ensure3DStyles(doc);
@@ -116,6 +180,9 @@ export function build3DHost(doc) {
     host.className = 'cpcb3d-host';
     host.innerHTML = `
   <div class="cpcb3d-bar">
+    <button data-act="render" title="Render a path-traced board photo using the selected sample count">Render</button>
+    <button data-act="renderadjust" title="Return to the wireframe to adjust the viewing angle" disabled>Adjust</button>
+    <button data-act="rendersave" title="Save the finished image; Stop first to save a partial render" disabled>Save Image</button>
     <button data-act="parts" title="Show/hide component parts">Parts</button>
     <button data-act="top">Top</button>
     <button data-act="iso">Iso</button>
@@ -129,8 +196,42 @@ export function build3DHost(doc) {
     <span class="cpcb3d-status"></span>
     <button class="cpcb3d-close" data-act="close" title="Close view" aria-label="Close view">X</button>
   </div>
+  <label class="cpcb3d-render-samples">Samples
+    <input data-act="rendersamples" type="range" aria-label="Samples"
+      min="${RENDER_SAMPLES_MIN}" max="${RENDER_SAMPLES_MAX}" step="1" value="${RENDER_SAMPLES_DEFAULT}">
+    <output data-act="rendersamplevalue">${RENDER_SAMPLES_DEFAULT}</output>
+  </label>
+  <label class="cpcb3d-render-reflectivity" title="Reflection strength of the studio floor for the next render">
+    Floor reflectivity
+    <input data-act="renderreflectivity" type="range" aria-label="Floor reflectivity"
+      min="0" max="100" step="1" value="${RENDER_REFLECTIVITY_DEFAULT}">
+    <output data-act="renderreflectivityvalue">${RENDER_REFLECTIVITY_DEFAULT}%</output>
+  </label>
+  <label class="cpcb3d-render-roughness" title="Floor finish for the next render: lower gives sharper reflections, higher gives a matte finish">
+    Floor roughness
+    <input data-act="renderfloorroughness" type="range" aria-label="Floor roughness"
+      min="0" max="100" step="1" value="${RENDER_FLOOR_ROUGHNESS_DEFAULT}">
+    <output data-act="renderfloorroughnessvalue">${RENDER_FLOOR_ROUGHNESS_DEFAULT}%</output>
+  </label>
+  <div class="cpcb3d-render-output">
+    <label title="Longest output edge in pixels; keeps the preview's aspect ratio">Output
+      <select data-act="renderresolution" aria-label="Output resolution (long edge)">
+        ${RENDER_RESOLUTIONS.map(size => `<option value="${size}"${size === RENDER_RESOLUTION_DEFAULT ? ' selected' : ''}>${size} px</option>`).join('')}
+      </select>
+    </label>
+    <label title="Render at double width and height, then downsample the PNG (about 4x the work and image-buffer memory). Large outputs may exhaust GPU memory or reset the GPU.">
+      <input data-act="rendersupersampling" type="checkbox" aria-label="High Quality">High Quality
+    </label>
+    <label title="Studio background for the next render; changing this keeps the current image">Background
+      <select data-act="renderbackground" aria-label="Render background">
+        ${Object.entries(RENDER_BACKGROUNDS).map(([key, preset]) => `<option value="${key}"${key === RENDER_BACKGROUND_DEFAULT ? ' selected' : ''}>${preset.label}</option>`).join('')}
+      </select>
+    </label>
+  </div>
   <canvas class="cpcb3d-cv"></canvas>
   <canvas class="cpcb3d-cv2d"></canvas>
+  <canvas class="cpcb3d-render-canvas" aria-label="Photorealistic board render preview"></canvas>
+  <div class="cpcb3d-render-progress" role="status" aria-live="polite"><span class="cpcb3d-render-busy" aria-hidden="true"></span><span class="cpcb3d-render-progress-text"></span></div>
   <div class="cpcb3d-spinner cpcb3d-spinner3d"><div class="cpcb3d-ring"></div><div>Loading…</div></div>
   <div class="cpcb3d-spinner cpcb3d-spinner2d"><div class="cpcb3d-ring"></div><div>Loading…</div></div>
   <div class="cpcb3d-hint">Drag to orbit · Right-drag to pan · Wheel to zoom</div>`;
@@ -139,6 +240,21 @@ export function build3DHost(doc) {
         host,
         canvas: q('.cpcb3d-cv'),
         canvas2d: q('.cpcb3d-cv2d'),
+        canvasRender: q('.cpcb3d-render-canvas'),
+        btnRender: q('[data-act="render"]'),
+        btnRenderAdjust: q('[data-act="renderadjust"]'),
+        btnRenderSave: q('[data-act="rendersave"]'),
+        renderProgress: q('.cpcb3d-render-progress'),
+        renderProgressText: q('.cpcb3d-render-progress-text'),
+        renderSamples: q('[data-act="rendersamples"]'),
+        renderSampleValue: q('[data-act="rendersamplevalue"]'),
+        renderResolution: q('[data-act="renderresolution"]'),
+        renderSupersampling: q('[data-act="rendersupersampling"]'),
+        renderBackground: q('[data-act="renderbackground"]'),
+        renderReflectivity: q('[data-act="renderreflectivity"]'),
+        renderReflectivityValue: q('[data-act="renderreflectivityvalue"]'),
+        renderFloorRoughness: q('[data-act="renderfloorroughness"]'),
+        renderFloorRoughnessValue: q('[data-act="renderfloorroughnessvalue"]'),
         status: q('.cpcb3d-status'),
         spinner3d: q('.cpcb3d-spinner3d'),
         spinner2d: q('.cpcb3d-spinner2d'),
@@ -311,6 +427,8 @@ export class ThreeScene {
         /** @type {THREE.Group} */
         this.root = new THREE.Group();
         this.scene.add(this.root);
+        /** @type {(() => void)|null} */
+        this.onGeometryChanged = null;
 
         // Render only while interacting: the controller applies motion in
         // update(), so a render loop runs between its 'start' and 'end' events
@@ -560,6 +678,7 @@ export class ThreeScene {
         const m = new THREE.Mesh(geo, mat);
         /** @type {OwnedMaterialUserData} */ (m.userData).ownedMaterials = owned;
         this.root.add(m);
+        this.onGeometryChanged?.();
         this._clippingBounds = null;
         this.requestRender();
         return m;
@@ -576,6 +695,7 @@ export class ThreeScene {
         obj.geometry.dispose();
         const geo = meshToGeometry(mesh, groupByColor);
         obj.geometry = geo;
+        this.onGeometryChanged?.();
         this._clippingBounds = null;
         if (groupByColor) {
             const userData = /** @type {OwnedMaterialUserData} */ (obj.userData);
@@ -602,6 +722,7 @@ export class ThreeScene {
     removeMesh(obj) {
         if (!obj) return;
         this.root.remove(obj);
+        this.onGeometryChanged?.();
         this._clippingBounds = null;
         obj.geometry?.dispose();
         const userData = /** @type {OwnedMaterialUserData} */ (obj.userData);

@@ -15,9 +15,21 @@ All coordinates are in **10-mil units** (1 unit = 10 mils = 0.254 mm).
 To convert to mm: `value * 0.254` or equivalently `value / 3.937`.
 
 Coordinates are **absolute board positions** (e.g. ~3900–4100 range is typical),
-not relative to the footprint origin. ClearPCB converts them to footprint-local
-coordinates by centering on the pad bounding box when pads exist, and on the
-overall parsed-geometry bounding box for silk-only footprints.
+not relative to the footprint origin. For origin-aware EasyEDA/LCSC footprints,
+ClearPCB converts them to footprint-local coordinates by subtracting the original
+header origin, so placement X/Y and rotation use the same origin as EasyEDA.
+Pads, artwork and 3D model offsets share that frame. Footprints without a retained
+source origin keep the legacy pad-bounds-centred frame (or overall parsed bounds
+for silk-only footprints).
+The original footprint header `head.x`/`head.y` is retained separately as
+`footprintOrigin` in those same source units. Pick-and-place export transforms
+that origin into board coordinates. Its midpoint is the centre of the
+board-space bounding box of pad-centre positions, not the source `BBox` or
+copper-pad extents. Existing pad-centred placement coordinates are not migrated
+to the source-origin frame; routed layouts can fail pad-bond validation when
+using origin-aware footprints and require rebuilding.
+Legacy definitions that
+lost the header origin must be refreshed before pick-and-place export.
 
 ## Layer IDs (EasyEDA Standard)
 
@@ -280,13 +292,16 @@ snapshots preserve the complete hole geometry.
 Footprints whose stored shape strings lack plating or slot metadata cannot
 recover that information automatically; reimport them from the source library.
 
-### Centering
+### Placement Origin
 
 EasyEDA uses absolute board coordinates (~3900–4100 range). After parsing, the
 parser offsets pads, paste apertures and rendered graphics to footprint-local
-coordinates. It centers on the pad bounding box when pads exist so copper stays
-symmetric about the origin; for silk-only footprints it centers on the overall
-parsed-geometry bounding box.
+coordinates using the retained EasyEDA header origin as local `(0, 0)`. Rotation,
+mirroring, placement X/Y and pick-and-place Ref coordinates use this origin.
+The 3D model's body-centre offset is shifted into the same frame as the pads.
+Without a retained source origin, the parser keeps its legacy copper-pad bounds
+centre (or overall parsed bounds for silk-only footprints); such EasyEDA/LCSC
+footprints must be refreshed before pick-and-place export.
 
 ### Scaling Detection
 

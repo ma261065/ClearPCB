@@ -162,7 +162,7 @@ export class PcbDocument {
     loadContent(data, prepared = PcbDocument.prepare(data)) {
         const loaded = prepared.data || data;
         if (loaded?.design) new PcbDesignSettings().update({
-            ...this.designSettings.values, excludeSameFootprintPadClearance: false, ...clampDesignDimensions(loaded.design),
+            ...this.designSettings.values, excludeSameFootprintPadClearance: false, checkAngles: true, ...clampDesignDimensions(loaded.design),
         });
         this.clear();
         for (const track of prepared.tracks) this.tracks.push(track);
@@ -183,7 +183,7 @@ export class PcbDocument {
         this._loadedSection = !!loaded;
         this.settings = structuredClone(loaded?.settings);
         if (loaded?.design) this.designSettings.update({
-            excludeSameFootprintPadClearance: false, ...clampDesignDimensions(loaded.design),
+            excludeSameFootprintPadClearance: false, checkAngles: true, ...clampDesignDimensions(loaded.design),
         });
         this.placementState.load(loaded?.placements);
         const board = loaded?.board;

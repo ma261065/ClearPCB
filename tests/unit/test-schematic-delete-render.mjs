@@ -175,7 +175,7 @@ for (const nodeId of ['n0', 'n1']) for (const action of ['Delete', 'Backspace', 
     const dispose = bindKeyboardShortcuts(app);
     try {
         if (action === 'context') assert.equal(deleteSchematicShapeNode(app, line, nodeId), true);
-        else listeners.get('keydown')({ key: action, target: { tagName: 'DIV' }, preventDefault() {}, stopPropagation() {} });
+        else listeners.get('keydown')({ key: action, target: element(), preventDefault() {}, stopPropagation() {} });
         assert.deepEqual(app.shapes, []);
         expectDeletionNotification(app);
         assert.equal(app.history.undoStack.length, 1);
@@ -260,7 +260,7 @@ for (const key of ['Delete', 'Backspace']) {
         assert.equal(overlay.parentNode, app.viewport.contentLayer);
         const dispose = bindKeyboardShortcuts(app);
         try {
-            listeners.get('keydown')({ key, target: { tagName: 'DIV' }, preventDefault() {}, stopPropagation() {} });
+            listeners.get('keydown')({ key, target: element(), preventDefault() {}, stopPropagation() {} });
             assert.equal(overlay.parentNode, null, 'Delete removes the refined-edge SVG before another pointer event');
             assert.equal(getShapeSegmentSelectionElement(app), null);
             assert.equal(getShapeSegmentFocus(app), null);

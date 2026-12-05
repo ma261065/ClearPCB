@@ -9,6 +9,7 @@ import { CopperFill } from '../../src/shapes/copper-fill.js';
 import { CommandHistory } from '../../src/core/CommandHistory.js';
 import { MovePadCommand } from '../../src/core/pcb-pad-commands.js';
 import { runDRC, runDrcInputs } from '../../src/pcb/modules/drc.js';
+import { commitCheckAngles } from '../../src/pcb/modules/design-settings.js';
 import { captureDrcInputs } from '../../src/pcb/modules/drc-worker-inputs.js';
 import { createDrcWorker } from '../../src/pcb/modules/drc-worker-client.js';
 import { disposeDrcRefresh, invalidateDrcRefresh, runDrcNow } from '../../src/pcb/modules/drc-refresh.js';
@@ -193,7 +194,7 @@ const nativeCases = [];
     app.getRoutingParams = () => ({ clearance: 0.2, trackWidth: 0.200123456789,
         viaDiameter: 0.600123456789, viaDrill: 0.300123456789 });
     const rules = { ...app.getRoutingParams(), minAnnularRing: 0.05,
-        excludeSameFootprintPadClearance: false, ratlines: [] };
+        excludeSameFootprintPadClearance: false, checkAngles: true, ratlines: [] };
     const expected = runDRC(app, rules), inputs = captureDrcInputs(app, rules);
     assert.deepEqual(expected.violations.map(item => item.rule), ['track-width', 'via-diameter', 'via-drill']);
     assert.deepEqual(inputs.rules, rules, 'Worker retains all full-precision routing minimums');
@@ -234,6 +235,29 @@ const nativeCases = [];
         nativeCases.push({ inputs: captureDrcInputs(app, rules), expected: short });
         app.placements.get('U1').padOffsets[1].dx = 1.2;
     }
+}
+
+{
+    const { app, model } = fixture();
+    model.tracks.length = model.vias.length = model.pads.length = model.boardShapes.length = 0;
+    model.texts.clear();
+    app.placements.clear();
+    app.netlist = [];
+    const track = new Track({ id: 'angle-curve', points: [{ x: 0, y: 0 }, { x: 10, y: 0.2 }] });
+    track.setEdgeAttr([...track.edges.keys()][0], 'bulge', 0.5);
+    model.tracks.push(track, new Track({ id: 'nearly-exact', points: [
+        { x: 0, y: 20 }, { x: 10, y: 20.0026 },
+    ] }));
+    const expected = runDRC(app), inputs = captureDrcInputs(app);
+    assert.deepEqual(expected.violations.map(item => item.rule), ['track-angle']);
+    assert.equal(expected.violations[0].severity, 'warning');
+    assert.deepEqual(runDrcInputs(inputs), expected, 'Worker capture retains authored chord and marker');
+    nativeCases.push({ inputs, expected });
+    const disabled = { checkAngles: false };
+    const disabledInputs = captureDrcInputs(app, disabled), disabledResult = runDRC(app, disabled);
+    assert.deepEqual(disabledResult.violations, []);
+    assert.deepEqual(runDrcInputs(disabledInputs), disabledResult);
+    nativeCases.push({ inputs: disabledInputs, expected: disabledResult });
 }
 
 // A real module worker: reject storage/network/file/UI imports and accesses, not merely fake math.
@@ -378,6 +402,53 @@ try {
         assert.equal(drc.pending, false);
         assert.deepEqual(model.serialize(), saved);
         disposeDrcRefresh(app);
+    }
+    {
+        const { app, model, drc } = fixture();
+        model.tracks.length = model.vias.length = model.pads.length = model.boardShapes.length = 0;
+        model.texts.clear();
+        app.placements.clear();
+        app.netlist = [];
+        app.designSettings = model.designSettings;
+        app.markDirty = () => {};
+        model.tracks.push(new Track({ id: 'angle-toggle', points: [{ x: 0, y: 0 }, { x: 10, y: 0.2 }] }));
+        setDrcRatlines(app, [{ net: 'N', x1: 20, y1: 0, x2: 25, y2: 0 }]);
+        const previousStorage = globalThis.localStorage;
+        globalThis.localStorage = { setItem() {} };
+        try {
+            runDrcNow(app);
+            assert.deepEqual(drc.violations.map(item => item.rule), ['track-angle', 'unrouted']);
+            scheduleDrc(app); flush();
+            const worker = workers.at(-1), active = worker.jobs.at(-1);
+            commitCheckAngles(app, false);
+            assert.deepEqual(drc.violations.map(item => item.rule), ['unrouted']);
+            assert.equal(drc.pending, true, 'An already-running check remains pending');
+            assert.equal(frames.length, 0, 'Disabling does not schedule another check');
+            worker.finish(active); await tick();
+            assert.equal(drc.pending, false);
+            assert.deepEqual(drc.violations.map(item => item.rule), ['unrouted'],
+                'The existing worker result is adopted without disabled angle warnings');
+            assert.deepEqual(app.lastResult.counts, { errors: 1, warnings: 0 });
+            commitCheckAngles(app, true); flush();
+            worker.finish(); await tick();
+            assert.deepEqual(drc.violations.map(item => item.rule), ['track-angle', 'unrouted'],
+                'Re-enabling schedules a fresh check');
+            scheduleDrc(app); flush();
+            const stale = worker.jobs.at(-1), jobs = worker.jobs.length;
+            commitCheckAngles(app, false);
+            commitCheckAngles(app, true); flush();
+            worker.finish(stale); await tick();
+            assert.equal(drc.pending, true);
+            assert.deepEqual(drc.violations.map(item => item.rule), ['unrouted'],
+                'A stale result cannot repopulate warnings after a rapid off/on toggle');
+            assert.equal(worker.jobs.length, jobs + 1);
+            worker.finish(); await tick();
+            assert.deepEqual(drc.violations.map(item => item.rule), ['track-angle', 'unrouted']);
+        } finally {
+            if (previousStorage === undefined) delete globalThis.localStorage;
+            else globalThis.localStorage = previousStorage;
+            disposeDrcRefresh(app);
+        }
     }
     const refreshSetters = { _pictureCopperRefreshPending: setPictureCopperRefreshPending, _fillRefreshScheduled: setFillRefreshScheduled,
         _deferDragOverlays: setDragOverlaysDeferred, _suspendFillRefresh: setFillRefreshSuspended };

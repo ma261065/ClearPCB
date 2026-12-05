@@ -609,8 +609,9 @@ export default class PCBApp {
 
     /**
      * Flag PCB edits and notify the project; its UI host owns the shared title.
+     * @param {{refreshDrc?: boolean}} [options]
      */
-    markDirty() {
+    markDirty(options = {}) {
         this.cancelAutoRoute?.('Routing cancelled because the board changed.');
         this._isDirty = true;
         renderPanelPreview(this);
@@ -618,7 +619,7 @@ export default class PCBApp {
         // Keep the clearance overlay in sync after any committed edit (e.g. an
         // undo/redo that relocates a via leaves orphaned halos otherwise).
         this.refreshClearanceHalos?.();
-        scheduleDrc(this);
+        if (options.refreshDrc !== false) scheduleDrc(this);
     }
 
     /**
@@ -1271,6 +1272,17 @@ export default class PCBApp {
     currentBoardView() {
         const p = getBoardViewPanel(this);
         return p && !p.closed && !p.hidden ? p.view : null;
+    }
+
+    openRenderView() {
+        const panel = getBoardViewPanel(this);
+        if (panel && !panel.closed) {
+            if (!panel.hidden && panel.view === 'render') { panel.hide?.(); return; }
+            if (panel.hidden) panel.show?.();
+            panel.setView?.('render');
+            return;
+        }
+        openBoard3DViewer(this, { view: 'render' });
     }
 
     last2DSide() {
