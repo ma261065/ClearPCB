@@ -174,7 +174,7 @@ This simplification affects positioning only; rendering retains the full detail.
 A labelled Samples slider selects an integer from 1 to 256, defaulting to 200
 for a new panel, with a live numeric readout. Output selects 512, 1024 (default)
 or 2048 pixels on the longest edge, preserving the preview's aspect ratio and
-framing independently of panel size. Optional 2x AA (off by default) renders at
+framing independently of panel size. Optional High Quality (off by default) renders at
 twice the width and height, then high-quality downsampling produces a PNG at
 the selected output dimensions. This costs approximately four times the work.
 Background selects Light or Dark (default). Light uses a reflective grey studio
@@ -185,19 +185,27 @@ with isotropic granular colour, normal and roughness maps, tiled at a fixed
 The choice is locked during rendering and
 survives view switches/pop-out. Changing it in View only affects the next render,
 preserving the current image and PNG export; Adjust previews its background.
-Background reflectivity selects 0–100%, default 50%, with a live numeric readout.
-It controls the physical floor's reflection strength and polish: 0 is diffuse,
-100 produces softened reflections of scene geometry; even the most polished
-setting retains paper-like roughness instead of a watery mirror. Dark limits
+Floor reflectivity selects 0–100%, default 50%, with a live numeric readout.
+It controls the physical floor's reflection strength, independently of roughness:
+0 suppresses reflections, while 100 reflects scene geometry. Dark limits
 the floor's specular response so the sky fill does not wash charcoal into grey.
 This is an artistic
 control, not a literal percentage of reflected light. It is greyed out/locked
 during rendering, persists within the panel, and affects only the next render
 when changed in View. Object materials and lighting are unchanged.
+Floor roughness selects 0–100% with a live readout: lower values produce sharper
+reflections, higher values a matte floor. The default preserves the current studio
+finish (69% Dark, 64% Light) until customized; a custom value survives studio/view
+switches and pop-out. At 0%, all floor grain maps are disabled for a flat,
+mirror-smooth surface. Above zero, grain maps return and normal-map strength
+fades with roughness up to the preset's normal strength. The control is locked while busy,
+and changes only the next render when adjusted in View. Board finishes are unchanged.
 Unsupported GPU dimensions are reported rather than silently reduced.
-The experimental renderer also rejects settings above 4,194,304 internal pixels
-before allocating render buffers. In particular, square/landscape 2048 output
-with 2x AA exceeds this safety budget; use 2048 without AA or 1024 with AA.
+There is no fixed internal pixel-count cap. Output 2048
+with High Quality can therefore trace up to 4096 by 4096 pixels if the GPU's
+texture, renderbuffer and viewport dimension limits allow it. Chunking limits
+each draw, but full-image buffers still consume memory at the internal output
+size; large outputs may exhaust GPU memory or cause a driver reset.
 Ray-tracing and final denoising draws cover at most 256 by 256 pixels.
 Keep this conservative limit to reduce GPU timeout risk; larger 512-pixel tiles
 have caused failures, even though they reduce scheduling overhead.
@@ -207,6 +215,8 @@ across chunks, with tone mapping applied only when presenting the result.
 The rendering canvas does not allocate MSAA buffers: path-traced edge quality
 comes from sampling and supersampling, not raster MSAA.
 All quality controls are disabled during preparation, sampling and finishing.
+Samples, Floor reflectivity and Floor roughness occupy successive slider rows, with Output,
+High Quality and Background below them. No separate mode label is displayed.
 The samples slider is visibly greyscale/dimmed, including its numeric label. Changing
 them after a render affects the next render without discarding the current
 image or changing its exported dimensions. Settings survive view switches and
@@ -214,19 +224,26 @@ pop-out within that panel.
 Render lazily loads the local GPU path tracer and refines an image to the selected
 sample count. Only the lightweight positioning preview follows the panel size
 (capped at 1024 by 768); returning to positioning restores that smaller buffer.
-Stop interrupts preparation or sampling; a partial image with at least one
-sample can still be saved as PNG.
-Save becomes available once rendering/finishing stops; Stop first to save a
-partial render. Stop also interrupts denoising and keeps the unfiltered partial
-image. Saving reuses the finished result without running another denoise or
-path-tracing pass.
+Stop interrupts preparation or sampling. With at least one sample, it waits
+for queued GPU work and runs the final denoise before making the partial image
+available as PNG. Progress shows "Finishing up…" while this runs. Save and
+interaction remain locked until finishing completes. Saving reuses the
+processed result without running another denoise or path-tracing pass.
 Naturally completed images with at least four samples receive a small
 edge-preserving GPU denoise pass; PNG export uses the same processed image.
+The denoiser excludes non-finite input samples and reconstructs invalid centres
+from valid nearby pixels. A footprint with no valid samples remains unresolved.
 There are three modes: Adjust shows the interactive wireframe; Render draws the
 image with the camera locked; View shows the fixed completed or stopped image.
-The Render button becomes Stop throughout preparation, sampling and finishing.
-Stop immediately enters View without starting additional denoising. If stopped
-before the first sample, View explains that no image is available to save.
+The ribbon group is "Views", with "2D View", "3D View" and "📷 Photo View"
+entries, with the visible view's button highlighted; the photo panel action
+button is "Render".
+The Photo pop-out title is "ClearPCB — Photo View", including after switching
+back from another board view.
+The Render action button becomes Stop during preparation and sampling, then a disabled
+"Finishing…" button during denoising. Another Stop cannot interrupt finishing
+or start a second denoise. Stopping before the first sample enters View
+immediately and explains that no image is available to save.
 From View, Render starts a fresh render with the same camera, while Adjust
 discards the image and returns to the wireframe. Adjust and Fit are disabled
 during rendering; Fit is also disabled in View. Clicks, drags and wheel events
@@ -234,12 +251,44 @@ cannot change the camera or discard an image in Render or View, including any
 gesture or eased zoom already in flight when rendering starts.
 Resizing preserves render dimensions, framing and mode; the fixed image is
 scaled to fit its panel. A board edit invalidates the snapshot and returns to
-Adjust. Hiding or leaving the view stops active work and retains the partial
-image in View; returning does not discard an unchanged snapshot.
+Adjust. Closing/hiding Photo View stops sampling and hides the window without
+waiting for finishing. With at least one sample, queued GPU work and denoising
+finish in the background, including after closing a pop-out. Reopening during
+finishing shows its progress and keeps Save locked until the image is ready.
+Switching to 2D/3D cancels active work, including denoising, without starting
+additional GPU work. Returning does not discard an unchanged snapshot.
 Progress includes elapsed time as minutes:seconds, starting with preparation
 and including sampling and finishing. It updates every second even while
-waiting for GPU work, freezes on Stop/completion/error, and resets for each new
-render. Adjust clears the timer. Closing the panel clears its timer.
+waiting for GPU work, includes finishing after Stop, freezes on completion/error,
+and resets for each new
+render. Adjust clears the timer. Hiding retains the timer until background
+finishing completes; disposing the panel clears it immediately.
+The bottom Photo status strip also acts as a subtle progress bar, filling behind
+the readable status text in proportion to completed samples, including partial
+tile progress. Finishing retains the sampled fraction; a stopped partial image
+retains its partial fill. A fully sampled image fills the strip, while Adjust
+or an error clears it. The text remains a polite live status announcement.
+A small decorative spinner precedes the status text in Render mode, including
+preparation and finishing. It disappears in Adjust/View or after failure, and
+remains stationary when reduced motion is requested.
+The spinner is a persistent, separately composited transform animation; progress
+updates replace only the adjacent status text, not the spinner element.
+Each GPU wait is limited to 60 seconds, including Stop finishing and denoising.
+Sampling or shader compilation that makes no progress for three minutes also
+fails visibly, even if GPU fences keep completing. Fractional tile progress
+resets that sampling deadline; total render time is not limited.
+Failures stop the elapsed timer, unlock Adjust controls and disable saving,
+with a visible error suggesting reload, lower resolution or disabling High Quality.
+Cancellation removes pending GPU waits without reporting a timeout afterward.
+WebGL error flags and context state are checked during render preparation/setup,
+before GPU waits and after they complete, and when presenting or exporting a
+finished image. Denoising also checks its bound framebuffer for completeness.
+Detected errors report the operation, sample count, internal render dimensions
+when available, and WebGL error names. They invalidate the image, cancel pending
+work and release denoising targets; they are not retried into a potentially
+corrupted accumulation. Error-flag draining is bounded to avoid a faulty driver
+blocking the UI. These checks do not detect pixel artifacts or invalid shader
+calculations that produce no WebGL error.
 Render snapshots expand RGB vertex colours to RGBA with alpha 1 before scene
 merging. Existing RGBA alpha is preserved, and no colour-space conversion is
 performed. This keeps authored board/component colours compatible with the
@@ -255,28 +304,51 @@ for ray tracing must never alter the interactive 3D or fabrication geometry.
 The path tracer's coordinate-scaled ray-origin offset must not step across
 these layers after transparent solder-mask hits; full copper coverage must
 remain visible beneath the mask across the board.
+The offset also has a 10 nm minimum to prevent self-shadowing on the floor
+near the coordinate origin without crossing micron-spaced layers.
+Triangle intersection edge tolerance must not accept hits behind the ray origin:
+doing so re-hits the surface near zero coordinates and produces a square shading
+artifact on small blank boards. Board and nearby floor shading must remain unchanged when the
+board, camera and studio are translated together.
 The render uses the selected studio floor with soft contact shadows, three area
-softboxes, a focused highlight light and a local procedural HDR environment. The floor is hidden while
+softboxes plus a weaker right-edge window, a focused highlight light and a local
+procedural HDR environment. The floor is hidden while
 positioning and moves behind the board for underside renders; studio geometry
-must not affect Fit framing or camera bounds. Softboxes are repositioned outside
-the floor's mirrored camera frame for each render, with distance-compensated
-intensity. A dominant front-side key and much weaker fill/rim lights provide
-front-to-back falloff and avoid competing, similarly strong cast shadows.
+must not affect Fit framing or camera bounds. The broad, slightly warm rear-left
+window key stays outside both the direct and floor-reflected camera frames.
+Its finite area produces spatial falloff and bright gradients
+on metal. A slightly cooler right-edge window adds softer spill at less than half
+the left window's source intensity, with a narrower source. Both windows remain
+off-camera, including on a mirror-smooth floor. All four area lights move
+horizontally outside both frames while retaining their height and distance-compensated
+intensity. Window intensity also compensates for the shallower illumination angle
+after sideways movement. Windows move outward along their own side, retaining
+the rear-left key and rear-right fill directions. A broad, low front fill reveals the front substrate edge and connector
+faces without competing with the main windows. Weaker cool fill/rim lights preserve
+contact-shadow contrast without competing, similarly strong cast shadows.
+The spotlight's reduced intensity and wider source keep it a diffuse accent rather
+than the dominant source of board illumination.
+Neutral ACES exposure preserves highlight colour and avoids washing out
+the mask and metal finishes.
 A soft-edged spotlight targets the camera-relative front-right of the viewed
 board face. Its direction mirrors the viewing direction about the board normal,
 producing a localized specular highlight in the mask's clear coat, not merely
 brighter diffuse illumination. Source radius and clear-coat roughness broaden
 the visible sheen; widening the beam alone mainly changes the illuminated
 footprint. It has no visible rectangular emitter.
-The HDR softboxes match those positions instead of introducing
-separate visible rectangles. The floor retains the board reflection, not bright
-lightbox images. Render-only physical materials
+The HDR environment supplies smooth hemispherical fill and a subtle warm
+directional gradient, not duplicates of the physical light panels. The copper
+fill is retained without duplicating the window's energy. The floor retains
+board reflections and directional illumination, not rectangular lightbox images.
+Render-only physical materials
 distinguish satin solder mask with a subtle rough clear coat, exposed metal,
 substrate, ink and component surfaces, with subtle procedural normal/roughness
 textures at millimetre scale. Solder mask has its own correlated grain in colour,
 normal and roughness maps, rather than relying solely on fine normal noise.
-Its satin finish supports a broad localized highlight without changing
-metal/component textures.
+Render-only neutral albedo darkening gives the green mask a darker, deeper tone while
+preserving authored hue, mask opacity and editor/fabrication colours.
+Its restrained, rough clear coat supports a broad localized highlight without
+washing out the green mask or changing metal/component textures.
 Under-mask track detail comes from the existing copper geometry and the selected
 mask opacity, not a rasterized copper-detail bake. Neither wireframe loading nor
 render preparation rasterizes copper triangles into additional textures. An
@@ -286,7 +358,7 @@ For translucent mask, the editor's one-pass visibility is converted to
 per-crossing opacity so incoming and outgoing light together preserve the
 intended copper visibility, rather than attenuating it twice. A smooth sky fill
 lights flat copper without reintroducing rectangular softbox images on the
-floor. The front-side key retains the directional lighting gradient.
+floor. The window key retains a directional lighting gradient.
 These textures are owned and disposed by the render view.
 Dark plastic bodies have a separate, very fine moulded grain without changing
 metal or light-coloured component finishes. Plastic and mask grain use 12 mm
@@ -299,7 +371,16 @@ thin board edge. Render-copy geometry groups restrict this edge finish to outer 
 unplated cutouts/bores, not the flat board faces or solder-mask openings.
 Component finishes are approximated from imported face colours; existing model
 detail is preserved, not replaced with invented connector geometry or markings.
-The prototype requires WebGL2/float-rendering
+Rendering uses a separate physical camera with a board-scale aperture,
+focused toward the camera-facing third of the viewed PCB face. This protects
+foreground detail while softening distant background and rear component detail.
+The aperture is 1.8% of the board-bounds diagonal, reduced from the overly shallow
+3% setting but still three times the initial photographic setting.
+The positioning camera remains pinhole;
+framing, camera controls and the source viewer are untouched. Aperture units are
+converted explicitly because the tracer assumes metres but PCB geometry uses
+millimetres. Camera setup is lazy, retaining the lightweight wireframe path.
+Photo View requires WebGL2/float-rendering
 support, and reports initialization/render failures rather than silently
 substituting a normal 3D image. Missing component models retain the existing
 box fallback. Rendering does not upload the board to a service.

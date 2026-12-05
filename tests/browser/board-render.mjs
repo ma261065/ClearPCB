@@ -31,13 +31,29 @@ export const scenarios = [{
         const adjust = host.locator('[data-act="renderadjust"]');
         const save = host.locator('[data-act="rendersave"]');
         const progress = host.locator('.cpcb3d-render-progress');
+        const spinner = progress.locator('.cpcb3d-render-busy');
+        const spinnerAnimation = () => spinner.evaluate(element => getComputedStyle(element).animationName);
         const samples = host.getByRole('slider', { name: 'Samples', exact: true });
         const sampleValue = host.locator('[data-act="rendersamplevalue"]');
         const resolution = host.getByRole('combobox', { name: 'Output resolution (long edge)', exact: true });
-        const supersampling = host.getByRole('checkbox', { name: '2x supersampling', exact: true });
+        const supersampling = host.getByRole('checkbox', { name: 'High Quality', exact: true });
         const background = host.getByRole('combobox', { name: 'Render background', exact: true });
-        const reflectivity = host.getByRole('slider', { name: 'Background reflectivity', exact: true });
+        const reflectivity = host.getByRole('slider', { name: 'Floor reflectivity', exact: true });
         const reflectivityValue = host.locator('[data-act="renderreflectivityvalue"]');
+        const roughness = host.getByRole('slider', { name: 'Floor roughness', exact: true });
+        const roughnessValue = host.locator('[data-act="renderfloorroughnessvalue"]');
+        const controlLayout = await host.evaluate(element => {
+            const rows = ['.cpcb3d-render-samples', '.cpcb3d-render-reflectivity', '.cpcb3d-render-roughness', '.cpcb3d-render-output']
+                .map(selector => element.querySelector(selector).getBoundingClientRect());
+            return { stacked: rows.slice(1).every((row, i) => rows[i].bottom <= row.top),
+                order: element.querySelector('.cpcb3d-render-roughness').nextElementSibling.className,
+                modeText: element.querySelector('.cpcb3d-render-mode'),
+                qualityText: element.querySelector('[data-act="rendersupersampling"]').parentElement.textContent.trim() };
+        });
+        assert.ok(controlLayout.stacked && controlLayout.order === 'cpcb3d-render-output',
+            'All sliders are stacked above the other quality controls in both visual and tab order');
+        assert.equal(controlLayout.modeText, null, 'The redundant mode text is removed');
+        assert.equal(controlLayout.qualityText, 'High Quality');
         assert.equal(await samples.getAttribute('min'), '1');
         assert.equal(await samples.getAttribute('max'), '256');
         assert.equal(await samples.inputValue(), '200');
@@ -47,6 +63,8 @@ export const scenarios = [{
         assert.equal(await background.inputValue(), 'dark');
         assert.equal(await reflectivity.inputValue(), '50');
         assert.equal(await reflectivityValue.textContent(), '50%');
+        assert.equal(await roughness.inputValue(), '69');
+        assert.equal(await roughnessValue.textContent(), '69%');
         // A small panel must not reduce the selected PNG resolution.
         await host.locator('.cpcb3d-render-canvas').evaluate(canvas => {
             canvas.style.width = '128px';
@@ -56,16 +74,20 @@ export const scenarios = [{
         assert.equal(await host.locator('.cpcb3d-cv').isVisible(), false);
         assert.equal(await save.isDisabled(), true);
         assert.equal(await host.getAttribute('data-render-mode'), 'adjust');
+        assert.equal(await spinnerAnimation(), 'none', 'Positioning has no busy spinner');
         assert.equal(await adjust.isDisabled(), true);
+        assert.equal(await progress.evaluate(element => element.style.getPropertyValue('--render-progress')), '0%',
+            'Positioning begins with an empty status-strip progress fill');
         await resolution.selectOption('512');
         await supersampling.check();
         await background.selectOption('light');
+        assert.equal(await roughness.inputValue(), '64', 'Untouched roughness follows the studio preset');
         await reflectivity.focus();
         await reflectivity.press('End');
         assert.equal(await reflectivityValue.textContent(), '100%', 'Reflectivity has a live percentage readout');
         const lockedDuringPreparation = await page.evaluate(() => {
             document.querySelector('[data-act="render"]').click();
-            const locked = ['rendersamples', 'renderresolution', 'rendersupersampling', 'renderbackground', 'renderreflectivity']
+            const locked = ['rendersamples', 'renderresolution', 'rendersupersampling', 'renderbackground', 'renderreflectivity', 'renderfloorroughness']
                 .every(action => document.querySelector(`[data-act="${action}"]`).disabled);
             document.querySelector('[data-act="render"]').click();
             return locked;
@@ -81,6 +103,7 @@ export const scenarios = [{
         assert.equal(await supersampling.isDisabled(), false);
         assert.equal(await background.isDisabled(), false);
         assert.equal(await reflectivity.isDisabled(), false);
+        assert.equal(await roughness.isDisabled(), false);
         const before = await page.evaluate(async () => {
             const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
             return getBoardViewPanel(window.bootstrap.pcbApp).scene.root.children
@@ -94,6 +117,8 @@ export const scenarios = [{
         assert.equal(await supersampling.isDisabled(), true);
         assert.equal(await background.isDisabled(), true, 'Studio selection is locked during rendering too');
         assert.equal(await reflectivity.isDisabled(), true);
+        assert.equal(await roughness.isDisabled(), true);
+        assert.equal(await roughness.evaluate(input => getComputedStyle(input).filter), 'grayscale(1)');
         assert.equal(await reflectivity.evaluate(input => getComputedStyle(input).filter), 'grayscale(1)');
         await waitForPage(page, () => {
             const count = document.querySelector('.cpcb3d-render-progress').textContent.match(/· (\d+)\//);
@@ -101,8 +126,36 @@ export const scenarios = [{
         },
             null, { timeout: 120000 });
         assert.equal(await save.isDisabled(), true, 'Saving cannot overlap queued GPU work');
+        const statusFill = await progress.evaluate(element => {
+            const count = element.textContent.match(/· (\d+)\/(\d+)/);
+            return { percent: parseFloat(element.style.getPropertyValue('--render-progress')),
+                completed: Number(count[1]) / Number(count[2]) * 100, step: 100 / Number(count[2]),
+                background: getComputedStyle(element).backgroundImage };
+        });
+        assert.ok(statusFill.percent >= statusFill.completed && statusFill.percent < statusFill.completed + statusFill.step,
+            'The status-strip fill tracks actual sample progress, including partial tiles');
+        assert.match(statusFill.background, /linear-gradient/, 'The fill is painted behind the readable status text');
         assert.equal(await render.textContent(), 'Stop');
         assert.equal(await host.getAttribute('data-render-mode'), 'render');
+        assert.equal(await spinnerAnimation(), 'cpcb-spin', 'The status spinner animates before the rendering text');
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        assert.equal(await spinnerAnimation(), 'none', 'Reduced motion keeps the busy indicator stationary');
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        await spinner.evaluate(element => {
+            element.__busyAnimation = element.getAnimations()[0];
+            element.__busyTime = element.__busyAnimation.currentTime;
+            element.__statusBefore = element.parentElement.textContent;
+        });
+        await page.waitForTimeout(1100);
+        const continuous = await spinner.evaluate(element => ({
+            sameAnimation: element.getAnimations()[0] === element.__busyAnimation,
+            advancing: element.__busyAnimation.currentTime > element.__busyTime,
+            statusUpdated: element.parentElement.textContent !== element.__statusBefore,
+            compositorHint: getComputedStyle(element).willChange,
+        }));
+        assert.ok(continuous.statusUpdated && continuous.sameAnimation && continuous.advancing,
+            'Sample/timer status updates preserve the spinner node and advancing animation');
+        assert.equal(continuous.compositorHint, 'transform', 'The spinner has its own compositing hint');
         assert.equal(await adjust.isDisabled(), true);
         const canvas = host.locator('.cpcb3d-render-canvas');
         const gesture = async () => {
@@ -124,20 +177,38 @@ export const scenarios = [{
         await canvas.evaluate(canvas => { canvas.style.width = '128px'; });
         // Avoid an animation-frame stability wait while the software GPU is busy.
         await render.evaluate(button => button.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
-        const cancelRect = await render.boundingBox();
-        await page.mouse.click(cancelRect.x + cancelRect.width / 2, cancelRect.y + cancelRect.height / 2);
+        const finishingFeedback = await render.evaluate(button => {
+            button.click();
+            const host = button.closest('.cpcb3d-host');
+            return button.disabled && button.textContent === 'Finishing…'
+                && host.dataset.renderMode === 'render'
+                && host.querySelector('.cpcb3d-render-progress').textContent.startsWith('Finishing up…')
+                && getComputedStyle(host.querySelector('.cpcb3d-render-busy')).animationName === 'cpcb-spin'
+                && host.querySelector('[data-act="rendersave"]').disabled;
+        });
+        assert.ok(finishingFeedback, 'Stop shows finishing feedback and keeps Save and interaction locked until denoising completes');
         await waitForPage(page, () => document.querySelector('.cpcb3d-render-progress').textContent.startsWith('Render stopped'));
         assert.match(await progress.textContent(), /Render stopped/);
         assert.equal(await host.getAttribute('data-render-mode'), 'view');
+        assert.equal(await spinnerAnimation(), 'none', 'Finishing stops the spinner when the image enters View mode');
         assert.equal(await render.textContent(), 'Render');
         await gesture();
         const stoppedProgress = await progress.textContent();
+        const stoppedFill = await progress.evaluate(element => element.style.getPropertyValue('--render-progress'));
         await page.waitForTimeout(1100);
         assert.equal(await progress.textContent(), stoppedProgress, 'Stopped image and elapsed time remain fixed after gestures');
+        assert.equal(await progress.evaluate(element => element.style.getPropertyValue('--render-progress')), stoppedFill,
+            'Stopping preserves the sampled fraction instead of filling a partial image to 100%');
         assert.equal(await save.isDisabled(), false);
+        assert.equal(await roughness.isDisabled(), false);
         assert.deepEqual(await host.locator('.cpcb3d-render-canvas').evaluate(canvas =>
-            [canvas.width, canvas.height]), [1024, 1024], '2x AA doubles both rendering dimensions');
+            [canvas.width, canvas.height]), [1024, 1024], 'High Quality doubles both rendering dimensions');
+        assert.match(await progress.textContent(), /High Quality/, 'Status uses the same name as the quality checkbox');
         const previousOutput = await progress.textContent();
+        await roughness.focus();
+        await roughness.press('Home');
+        for (let i = 0; i < 20; i++) await roughness.press('ArrowRight');
+        assert.equal(await roughnessValue.textContent(), '20%');
         await background.selectOption('dark');
         await reflectivity.focus();
         await reflectivity.press('Home');
@@ -159,7 +230,7 @@ export const scenarios = [{
                         const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
                         let greenPixels = 0;
                         for (let i = 0; i < pixels.length; i += 4) {
-                            if (pixels[i + 1] > pixels[i] * 1.2 && pixels[i + 1] > pixels[i + 2] * 1.1) greenPixels++;
+                            if (pixels[i + 1] > pixels[i] * 1.1 && pixels[i + 1] > pixels[i + 2] * 1.1) greenPixels++;
                         }
                         window.__renderSaved = { type: blob.type, size: blob.size,
                             width: bitmap.width, height: bitmap.height, greenPixels };
@@ -181,6 +252,8 @@ export const scenarios = [{
             `The solder mask remains outside the substrate regardless of face winding: ${JSON.stringify({ image, previousOutput, shaderErrors })}`);
         await adjust.click();
         assert.equal(await host.getAttribute('data-render-mode'), 'adjust');
+        assert.equal(await progress.evaluate(element => element.style.getPropertyValue('--render-progress')), '0%',
+            'Adjust clears the progress fill along with the image');
         assert.equal(await save.isDisabled(), true, 'Only Adjust discards the saved image and unlocks the camera');
         const rect = await canvas.boundingBox();
         await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -220,6 +293,8 @@ export const scenarios = [{
             await waitForPage(page, () => document.querySelector('.cpcb3d-render-progress').textContent.startsWith('Render complete'),
                 null, { timeout: 120000 });
             assert.match(await progress.textContent(), new RegExp(`${target}/${target} sample`));
+            assert.equal(await progress.evaluate(element => element.style.getPropertyValue('--render-progress')), '100%',
+                'A fully sampled image fills the status strip');
             assert.equal(await render.textContent(), 'Render', 'Sampling stops at the selected target');
             assert.equal(await host.getAttribute('data-render-mode'), 'view');
             assert.equal(await adjust.isDisabled(), false);
@@ -274,14 +349,10 @@ export const scenarios = [{
                 view.snapshot();
                 view.preview();
                 const sizes = [];
-                let safetyError = '';
                 for (const resolution of [512, 1024, 2048]) {
                     for (const supersampling of [false, true]) {
                         view.setOutputOptions(resolution, supersampling);
-                        if (resolution === 2048 && supersampling) {
-                            try { view.getRenderSize(); }
-                            catch (error) { safetyError = error.message; }
-                        } else sizes.push(view.getRenderSize());
+                        sizes.push(view.getRenderSize());
                     }
                 }
                 canvas.style.width = '90px';
@@ -290,11 +361,28 @@ export const scenarios = [{
                 const portrait = view.getRenderSize();
                 canvas.style.width = '160px';
                 canvas.style.height = '160px';
-                const budgetBoundary = view.getRenderSize();
-                view.setOutputOptions(1025, true);
-                let overBudget = '';
-                try { view.getRenderSize(); }
-                catch (error) { overBudget = error.message; }
+                view.setOutputOptions(2048, true);
+                const squareHighQuality = view.getRenderSize();
+                const hardwareErrors = [];
+                const gpuContext = view.renderer.getContext();
+                const originalParameter = gpuContext.getParameter;
+                try {
+                    for (const [kind, texture, buffer, viewport] of [
+                        ['texture', 2048, 8192, [8192, 8192]],
+                        ['renderbuffer', 8192, 2048, [8192, 8192]],
+                        ['viewport-width', 8192, 8192, [2048, 8192]],
+                        ['viewport-height', 8192, 8192, [8192, 2048]],
+                    ]) {
+                        gpuContext.getParameter = parameter => parameter === gpuContext.MAX_TEXTURE_SIZE ? texture
+                            : parameter === gpuContext.MAX_RENDERBUFFER_SIZE ? buffer
+                            : parameter === gpuContext.MAX_VIEWPORT_DIMS ? viewport
+                            : originalParameter.call(gpuContext, parameter);
+                        let message = '';
+                        try { view.getRenderSize(); }
+                        catch (error) { message = error.message; }
+                        hardwareErrors.push({ kind, message });
+                    }
+                } finally { gpuContext.getParameter = originalParameter; }
 
                 const { WebGLPathTracer } = await import('/assets/vendor/pathtracer.module.js');
                 view.renderer.setSize(16, 16, false);
@@ -385,8 +473,8 @@ export const scenarios = [{
                 bitmap.close();
                 return { floorBelow, floorAbove, distance, afterFit, physical, sourceUntextured,
                     hiddenInPreview: !view.studio.visible, edgeRatio, artworkHidden, fullDetailRetained,
-                    oldEdgesDisposed: disposed === edges.length, sizes, safetyError, portrait, downsample,
-                    budgetBoundary, overBudget,
+                    oldEdgesDisposed: disposed === edges.length, sizes, portrait, downsample,
+                    squareHighQuality, hardwareErrors,
                     allocatedTargets, depthFree, releasedTargets, tiles, waitPending, waitCancelled, polls,
                     msaa: view.renderer.getContext().getContextAttributes().antialias };
             } finally { view.dispose(); dense.geometry.dispose(); canvas.remove(); }
@@ -399,15 +487,16 @@ export const scenarios = [{
         assert.ok(studio.edgeRatio < 0.05, 'Coplanar tessellation is reduced by over 95% in the edge preview');
         assert.ok(studio.artworkHidden && studio.fullDetailRetained, 'Artwork is omitted only from positioning, not the render snapshot');
         assert.ok(studio.oldEdgesDisposed, 'Rebuilding the preview frees its previous edge buffers');
-        assert.deepEqual(studio.sizes, [512, 1024, 2048].flatMap(width => [1, 2].filter(factor => width !== 2048 || factor !== 2).map(factor => ({
+        assert.deepEqual(studio.sizes, [512, 1024, 2048].flatMap(width => [1, 2].map(factor => ({
             width, height: width * 9 / 16, renderWidth: width * factor, renderHeight: width * 9 / 16 * factor,
-        }))), 'Every output preset preserves landscape framing with and without 2x AA');
+        }))), 'Every output preset preserves landscape framing with and without High Quality');
         assert.deepEqual(studio.portrait, { width: 576, height: 1024, renderWidth: 1152, renderHeight: 2048 },
             'Portrait framing is preserved too');
-        assert.match(studio.safetyError, /GPU safety limit/, 'Oversized supersampling is rejected before allocating buffers');
-        assert.deepEqual(studio.budgetBoundary, { width: 1024, height: 1024, renderWidth: 2048, renderHeight: 2048 },
-            'Exactly 4,194,304 internal pixels is accepted');
-        assert.match(studio.overBudget, /GPU safety limit/, 'Even a small excess over the pixel budget is rejected');
+        assert.deepEqual(studio.squareHighQuality, { width: 2048, height: 2048, renderWidth: 4096, renderHeight: 4096 },
+            '2048 High Quality is allowed without allocating or rendering its full-size buffers in the test');
+        for (const error of studio.hardwareErrors) {
+            assert.match(error.message, /GPU's 2048-pixel limit/, `${error.kind} still limits output dimensions`);
+        }
         assert.ok(studio.allocatedTargets <= 4 && studio.depthFree,
             `Unused blend/depth buffers are not allocated: ${JSON.stringify({ allocated: studio.allocatedTargets, depthFree: studio.depthFree })}`);
         assert.ok(studio.releasedTargets, 'Disposing also releases the low-resolution tracer targets');
@@ -430,14 +519,129 @@ export const scenarios = [{
         assert.equal(await supersampling.isVisible(), false);
         assert.equal(await background.isVisible(), false);
         assert.equal(await reflectivity.isVisible(), false);
+        assert.equal(await roughness.isVisible(), false);
         await page.locator('#pcbRenderView').click();
         assert.equal(await background.inputValue(), 'dark', 'The next-render studio choice survives view switches');
         assert.equal(await reflectivity.inputValue(), '0', 'The next-render reflectivity survives view switches');
+        assert.equal(await roughness.inputValue(), '20', 'Custom roughness survives studio and view switches');
         await page.evaluate(async () => {
             const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
             getBoardViewPanel(window.bootstrap.pcbApp).close();
         });
         assert.deepEqual(shaderErrors, [], 'The renderer has no Three.js deprecations, shader warnings or WebGL errors');
+    },
+}, {
+    name: 'board-render-photo-highlight-and-close-finishing',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.evaluate(async () => {
+            const { BoardRender } = await import('/src/pcb/modules/board-render.js');
+            const original = BoardRender.prototype.setActive;
+            BoardRender.prototype.setActive = function (...args) {
+                window.__photoView = this;
+                BoardRender.prototype.setActive = original;
+                return original.apply(this, args);
+            };
+        });
+        const photo = page.locator('#pcbRenderView');
+        assert.equal(await photo.getAttribute('title'), 'Toggle Photo View');
+        await photo.click();
+        await waitForPage(page, () => window.__photoView && !document.querySelector('.cpcb3d-spinner3d').classList.contains('show'));
+        const host = page.locator('.cpcb3d-host');
+        const progress = host.locator('.cpcb3d-render-progress');
+        const save = host.locator('[data-act="rendersave"]');
+        assert.equal(await photo.evaluate(button => button.classList.contains('active')), true);
+        const photoColour = await photo.evaluate(button => getComputedStyle(button).backgroundColor);
+        await page.locator('#pcb3dView').click();
+        assert.equal(await photo.evaluate(button => button.classList.contains('active')), false);
+        await waitForPage(page, colour => getComputedStyle(document.querySelector('#pcb3dView')).backgroundColor === colour, photoColour);
+        assert.equal(await page.locator('#pcb3dView').evaluate(button => getComputedStyle(button).backgroundColor), photoColour,
+            'Photo View uses the same selected highlight as 3D View');
+        await photo.click();
+        const beginBlockedRender = async () => {
+            await page.evaluate(async () => {
+                const view = window.__photoView;
+                view.canvas.style.cssText = 'width:16px;height:16px';
+                view.setOutputOptions(16, false);
+                view.setTargetSamples(256);
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const gl = view.renderer.getContext();
+                const original = gl.clientWaitSync;
+                window.__releasePhotoGpu = () => { gl.clientWaitSync = original; };
+                gl.clientWaitSync = (...args) => view.samples >= 1 ? gl.TIMEOUT_EXPIRED : original.call(gl, ...args);
+                await view.render();
+            });
+            await waitForPage(page, () => window.__photoView.samples >= 1);
+        };
+        await beginBlockedRender();
+        const hidden = await page.evaluate(async () => {
+            const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
+            document.querySelector('[data-act="close"]').click();
+            const view = window.__photoView;
+            return { hidden: getBoardViewPanel(window.bootstrap.pcbApp).hidden, state: view.state,
+                active: view.active, samples: view.samples };
+        });
+        assert.ok(hidden.hidden && !hidden.active && hidden.state === 'finishing',
+            'Closing hides the panel and starts Stop finishing without waiting for the GPU');
+        await host.waitFor({ state: 'hidden' });
+        assert.equal(await photo.evaluate(button => button.classList.contains('active')), false);
+        assert.equal(await page.evaluate(() => window.__photoView.state), 'finishing',
+            'The window is hidden while finishing remains blocked');
+        await photo.evaluate(button => button.click());
+        assert.equal(await photo.evaluate(button => button.classList.contains('active')), true);
+        assert.equal(await host.locator('[data-act="render"]').textContent(), 'Finishing…');
+        assert.equal(await save.isDisabled(), true);
+        await host.locator('[data-act="close"]').evaluate(button => button.click());
+        await page.evaluate(() => window.__releasePhotoGpu());
+        await waitForPage(page, () => ['complete', 'error'].includes(window.__photoView.state));
+        assert.equal(await page.evaluate(() => window.__photoView.state), 'complete',
+            await page.evaluate(() => window.__photoView.message));
+        assert.equal(await page.evaluate(() => window.__photoView.denoisedReady), true);
+        assert.equal(await page.evaluate(() => window.__photoView.samples), hidden.samples,
+            'Background finishing never resumes sampling');
+        assert.equal(await page.evaluate(() => window.__photoView.elapsedTimer), 0);
+        await photo.click();
+        assert.equal(await save.isDisabled(), false, 'Reopening preserves the finished partial image');
+        assert.match(await progress.textContent(), /Render stopped/);
+
+        const popupPromise = page.waitForEvent('popup');
+        await host.locator('[data-act="pop"]').click();
+        const popup = await popupPromise;
+        assert.equal(await popup.title(), 'ClearPCB — Photo View');
+        await page.locator('#pcb3dView').click();
+        assert.equal(await popup.title(), 'ClearPCB — 3D View');
+        await photo.click();
+        assert.equal(await popup.title(), 'ClearPCB — Photo View', 'Changing back updates an existing pop-out title');
+        await beginBlockedRender();
+        await page.evaluate(() => { void window.__photoView.stopRendering(); });
+        await popup.close();
+        await waitForPage(page, async () => {
+            const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
+            return getBoardViewPanel(window.bootstrap.pcbApp).hidden;
+        });
+        assert.equal(await page.evaluate(() => window.__photoView.state), 'finishing',
+            'Closing a pop-out preserves a denoise already in progress');
+        await page.evaluate(() => window.__releasePhotoGpu());
+        await waitForPage(page, () => ['complete', 'error'].includes(window.__photoView.state));
+        assert.equal(await page.evaluate(() => window.__photoView.state), 'complete',
+            await page.evaluate(() => window.__photoView.message));
+        assert.equal(await page.evaluate(() => window.__photoView.denoisedReady), true,
+            'GPU polling survives the closed pop-out window');
+        await photo.click();
+        const stoppedBeforeSamples = await page.evaluate(async () => {
+            const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
+            const view = window.__photoView;
+            view.preview();
+            void view.render();
+            getBoardViewPanel(window.bootstrap.pcbApp).hide();
+            return { state: view.state, samples: view.samples, timer: view.elapsedTimer };
+        });
+        assert.deepEqual(stoppedBeforeSamples, { state: 'complete', samples: 0, timer: 0 },
+            'Closing during preparation stops immediately without starting denoising');
+        await page.evaluate(async () => {
+            const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
+            getBoardViewPanel(window.bootstrap.pcbApp).close();
+        });
     },
 }, {
     name: 'board-render-locking-and-elapsed-time-during-gpu-wait',
@@ -466,7 +670,11 @@ export const scenarios = [{
             const originalWait = gl.clientWaitSync;
             let release;
             const waiting = new Promise(resolve => { release = resolve; });
-            gl.clientWaitSync = () => { release(); return gl.TIMEOUT_EXPIRED; };
+            gl.clientWaitSync = (...args) => {
+                if (view.samples < 1) return originalWait.call(gl, ...args);
+                release();
+                return gl.TIMEOUT_EXPIRED;
+            };
             const pose = () => [...view.camera.position.toArray(), ...view.camera.quaternion.toArray(),
                 ...view.controls.target.toArray()];
             try {
@@ -487,8 +695,13 @@ export const scenarios = [{
                 view.fit();
                 view.resize();
                 const renderPose = pose();
-                view.stopRendering();
+                const stopping = view.stopRendering();
+                const finishingFeedback = latest.message.startsWith('Finishing up…') && view.mode === 'render'
+                    && !view.controls.enabled && view.elapsedTimer !== 0;
+                gl.clientWaitSync = originalWait;
+                await stopping;
                 const stopped = { mode: view.mode, timer: view.elapsedTimer, elapsed: view.elapsedMs };
+                const denoised = view.denoisedReady && view.samples === initialSamples;
                 view.fit();
                 view.resize();
                 view.setActive(false);
@@ -502,9 +715,11 @@ export const scenarios = [{
                 view.report('finishing', 'Finishing image');
                 const finishingLocked = !view.controls.enabled;
                 view.stopRendering();
+                const finishingIgnored = view.mode === 'render';
+                view.setActive(false);
                 return { zoomPending, cameraLocked, lockedPose, renderPose, viewPose, elapsedWhileWaiting,
                     timerMessage, noExtraWork, stopped, frozenElapsed, adjusted, finishingLocked,
-                    finishingStopped: view.mode === 'view' };
+                    finishingFeedback, denoised, finishingIgnored, finishingStoppedOnHide: view.mode === 'view' };
             } finally {
                 gl.clientWaitSync = originalWait;
                 view.dispose();
@@ -522,11 +737,319 @@ export const scenarios = [{
         assert.equal(result.stopped.mode, 'view');
         assert.equal(result.stopped.timer, 0, 'Stop clears the periodic timer');
         assert.equal(result.frozenElapsed, result.stopped.elapsed, 'Stopped time remains frozen');
+        assert.ok(result.finishingFeedback && result.denoised,
+            'Stop denoises even a single-sample image after the queued GPU work completes, without sampling again');
         assert.equal(result.adjusted.mode, 'adjust');
         assert.equal(result.adjusted.enabled, true);
         assert.equal(result.adjusted.elapsed, 0);
         assert.doesNotMatch(result.adjusted.message, /Elapsed/);
-        assert.ok(result.finishingLocked && result.finishingStopped, 'Finishing is locked and can be stopped into View too');
+        assert.ok(result.finishingLocked && result.finishingIgnored && result.finishingStoppedOnHide,
+            'Finishing ignores another Stop, but leaving the view still cancels active work');
+    },
+}, {
+    name: 'board-render-gpu-timeout-and-no-progress-errors',
+    async run(page, url) {
+        await page.goto(url);
+        const result = await page.evaluate(async () => {
+            const THREE = await import('/assets/vendor/three.module.js');
+            const { BoardRender } = await import('/src/pcb/modules/board-render.js');
+            const { RENDER_GPU_TIMEOUT_MS, RENDER_PROGRESS_TIMEOUT_MS } = await import('/src/pcb/modules/board3d-params.js');
+            const canvas = document.createElement('canvas');
+            canvas.style.cssText = 'position:fixed;left:0;top:0;width:16px;height:16px';
+            document.body.appendChild(canvas);
+            const view = new BoardRender(canvas, () => {});
+            const geometry = new THREE.PlaneGeometry(2, 2);
+            const material = new THREE.MeshStandardMaterial();
+            const root = new THREE.Group();
+            root.add(new THREE.Mesh(geometry, material));
+            const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
+            camera.position.set(0, 4, 6);
+            camera.lookAt(0, 0, 0);
+            view.setSource({ root, camera, controls: { target: new THREE.Vector3() } });
+            view.setActive(true);
+            view.setOutputOptions(16, false);
+            view.setTargetSamples(128);
+            const gl = view.renderer.getContext();
+            const originalWait = gl.clientWaitSync;
+            const originalNow = performance.now;
+            let offset = 0;
+            performance.now = () => originalNow.call(performance) + offset;
+            // Isolate scheduling and error handling from expensive ray tracing.
+            view.tracer = { samples: 0, isCompiling: false, tiles: { set() {} },
+                setScene() {}, reset() {}, renderSample() {}, dispose() {} };
+            view.present = () => {};
+            try {
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                let polls = 0;
+                gl.clientWaitSync = () => ++polls < 3 ? gl.TIMEOUT_EXPIRED : gl.CONDITION_SATISFIED;
+                const delayed = await view.waitForGpu(view.version) && !view.cancelGpuWait && polls === 3;
+                gl.clientWaitSync = () => gl.TIMEOUT_EXPIRED;
+                const pending = view.waitForGpu(view.version);
+                await new Promise(resolve => setTimeout(resolve, 20));
+                view.stop();
+                const cancelled = !await pending && !view.cancelGpuWait;
+                offset += RENDER_GPU_TIMEOUT_MS;
+                await new Promise(resolve => setTimeout(resolve, 20));
+                const cancellationQuiet = view.state === 'preview';
+                const failures = [];
+                for (const kind of ['sampling', 'stop', 'compilation', 'poll-error']) {
+                    offset = 0;
+                    view.preview();
+                    view.tracer.samples = 0;
+                    view.tracer.isCompiling = kind === 'compilation';
+                    view.tracer.renderSample = () => {
+                        if (kind !== 'compilation') view.tracer.samples = 14;
+                    };
+                    let release;
+                    const waiting = new Promise(resolve => { release = resolve; });
+                    let resolveFailure;
+                    const failed = new Promise(resolve => { resolveFailure = resolve; });
+                    view.onProgress = progress => {
+                        if (progress.state === 'error') resolveFailure(progress);
+                    };
+                    let holding = kind === 'stop';
+                    gl.clientWaitSync = () => {
+                        release();
+                        if (holding) return gl.TIMEOUT_EXPIRED;
+                        if (kind === 'poll-error') throw new Error('Simulated GPU monitor failure');
+                        offset += kind === 'compilation' ? RENDER_PROGRESS_TIMEOUT_MS : RENDER_GPU_TIMEOUT_MS;
+                        return kind === 'compilation' ? gl.CONDITION_SATISFIED : gl.TIMEOUT_EXPIRED;
+                    };
+                    await view.render();
+                    let finishingFeedback = false;
+                    if (kind === 'stop') {
+                        await waiting;
+                        const finishing = view.stopRendering();
+                        finishingFeedback = view.state === 'finishing' && view.message.startsWith('Finishing up…');
+                        holding = false;
+                        await finishing;
+                    }
+                    const progress = await failed;
+                    failures.push({ kind, message: progress.message, mode: progress.mode,
+                        unlocked: view.controls.enabled, timer: view.elapsedTimer,
+                        waitCleared: view.cancelGpuWait === null, samples: view.samples, finishingFeedback });
+                }
+                return { delayed, cancelled, cancellationQuiet, failures };
+            } finally {
+                gl.clientWaitSync = originalWait;
+                performance.now = originalNow;
+                view.dispose();
+                geometry.dispose();
+                material.dispose();
+                canvas.remove();
+            }
+        });
+        assert.ok(result.delayed, 'A GPU fence may time out several polls before completing normally');
+        assert.ok(result.cancelled && result.cancellationQuiet, 'Cancellation clears the wait without a later timeout error');
+        for (const failure of result.failures) {
+            assert.equal(failure.mode, 'adjust', failure.kind);
+            assert.ok(failure.unlocked && failure.waitCleared, failure.kind);
+            assert.equal(failure.timer, 0, 'Failure stops the elapsed timer');
+            assert.equal(failure.samples, 0, 'An unfinished failed image cannot be exported');
+            assert.match(failure.message, /^Render failed:/);
+            if (failure.kind === 'poll-error') assert.match(failure.message, /Simulated GPU monitor failure/);
+            else {
+                assert.match(failure.message, /lower output resolution.*High Quality/);
+                assert.match(failure.message, failure.kind === 'compilation'
+                    ? /Shader compilation made no progress for 180 seconds/
+                    : /GPU work did not complete within 60 seconds.*14\/128/);
+            }
+            if (failure.kind === 'stop') assert.ok(failure.finishingFeedback);
+        }
+    },
+}, {
+    name: 'board-render-gpu-error-flags-and-framebuffer-failures',
+    async run(page, url) {
+        await page.goto(url);
+        const result = await page.evaluate(async () => {
+            const THREE = await import('/assets/vendor/three.module.js');
+            const { BoardRender } = await import('/src/pcb/modules/board-render.js');
+            const canvas = document.createElement('canvas');
+            canvas.style.cssText = 'position:fixed;left:0;top:0;width:16px;height:16px';
+            document.body.appendChild(canvas);
+            const view = new BoardRender(canvas, () => {});
+            const geometry = new THREE.PlaneGeometry(2, 2);
+            const material = new THREE.MeshStandardMaterial();
+            const root = new THREE.Group();
+            root.add(new THREE.Mesh(geometry, material));
+            const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 100);
+            camera.position.set(0, 4, 6);
+            camera.lookAt(0, 0, 0);
+            view.setSource({ root, camera, controls: { target: new THREE.Vector3() } });
+            view.setActive(true);
+            view.setOutputOptions(16, false);
+            const gl = view.renderer.getContext();
+            const originalGetError = gl.getError;
+            const originalWait = gl.clientWaitSync;
+            const originalLost = gl.isContextLost;
+            const originalFramebuffer = gl.checkFramebufferStatus;
+            const target = new THREE.WebGLRenderTarget(16, 16);
+            let kind;
+            let flags = [];
+            let sampled = 0;
+            view.tracer = {
+                samples: 0, isCompiling: false, tiles: { set() {} }, target,
+                setScene() { if (kind === 'setup') flags.push(gl.OUT_OF_MEMORY); },
+                reset() { this.samples = 0; },
+                renderSample() {
+                    sampled++;
+                    this.samples = 1;
+                    if (kind === 'sampling') flags.push(gl.INVALID_OPERATION, gl.INVALID_VALUE);
+                },
+                dispose() { target.dispose(); },
+            };
+            view.present = () => {};
+            view.denoiseMaterial = { uniforms: { map: { value: null }, kSigma: { value: 0 } } };
+            view.denoiseQuad = {
+                render() {
+                    if (kind === 'denoising' && view.renderer.getRenderTarget()) flags.push(gl.INVALID_FRAMEBUFFER_OPERATION);
+                },
+                dispose() {},
+            };
+            const failures = [];
+            try {
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                gl.getError = () => flags.length ? flags.shift() : originalGetError.call(gl);
+                gl.isContextLost = () => kind === 'context-loss' && sampled > 0;
+                gl.checkFramebufferStatus = target => kind === 'framebuffer'
+                    ? gl.FRAMEBUFFER_INCOMPLETE_ATTACHMENT : originalFramebuffer.call(gl, target);
+                gl.clientWaitSync = () => {
+                    if (kind === 'completion') flags.push(gl.OUT_OF_MEMORY);
+                    return gl.CONDITION_SATISFIED;
+                };
+                for (kind of ['setup', 'sampling', 'completion', 'context-loss', 'denoising', 'framebuffer']) {
+                    flags = [];
+                    sampled = 0;
+                    view.preview();
+                    let resolveFailure;
+                    const failed = new Promise(resolve => { resolveFailure = resolve; });
+                    view.onProgress = progress => {
+                        if (progress.state === 'error') resolveFailure(progress);
+                    };
+                    if (kind === 'denoising' || kind === 'framebuffer') {
+                        view.renderSize = { width: 16, height: 16, renderWidth: 16, renderHeight: 16 };
+                        view.samples = 1;
+                        view.report('rendering', 'Test partial render');
+                        await view.stopRendering();
+                    } else await view.render();
+                    const progress = await failed;
+                    failures.push({ kind, message: progress.message, samples: view.samples, mode: progress.mode,
+                        timer: view.elapsedTimer, waitCleared: view.cancelGpuWait === null,
+                        denoised: view.denoisedReady, targetReleased: view.denoisedTarget === null,
+                        framebufferReset: view.renderer.getRenderTarget() === null, sampled });
+                }
+                kind = '';
+                let calls = 0;
+                gl.getError = () => { calls++; return 0x9999; };
+                let persistentMessage;
+                try { view.checkGpuErrors('Persistent driver error'); }
+                catch (error) { persistentMessage = error.message; }
+                return { failures, calls, persistentMessage };
+            } finally {
+                gl.getError = originalGetError;
+                gl.clientWaitSync = originalWait;
+                gl.isContextLost = originalLost;
+                gl.checkFramebufferStatus = originalFramebuffer;
+                view.denoiseMaterial = null;
+                view.dispose();
+                geometry.dispose();
+                material.dispose();
+                canvas.remove();
+            }
+        });
+        const messages = {
+            setup: /Render setup.*OUT_OF_MEMORY/,
+            sampling: /Sampling and presentation.*INVALID_OPERATION, INVALID_VALUE/,
+            completion: /Sampling and presentation completion.*OUT_OF_MEMORY/,
+            'context-loss': /Sampling and presentation.*CONTEXT_LOST_WEBGL/,
+            denoising: /Denoising tile \(0, 0\).*INVALID_FRAMEBUFFER_OPERATION/,
+            framebuffer: /Denoise target setup.*Incomplete framebuffer/,
+        };
+        for (const failure of result.failures) {
+            assert.match(failure.message, messages[failure.kind]);
+            assert.match(failure.message, /16 x 16 px.*lower output resolution.*High Quality/);
+            assert.equal(failure.mode, 'adjust');
+            assert.equal(failure.samples, 0, 'GPU errors invalidate the partial image instead of allowing export');
+            assert.equal(failure.timer, 0);
+            assert.ok(failure.waitCleared && failure.targetReleased && failure.framebufferReset && !failure.denoised,
+                'GPU failure releases pending waits and denoising targets, including while Stop is finishing');
+            assert.ok(failure.sampled <= 1, 'A failed sample is not retried into a possibly corrupted accumulation');
+        }
+        assert.equal(result.calls, 16, 'Persistent driver flags cannot cause an infinite loop');
+        assert.match(result.persistentMessage, /Unknown error \(0x9999\).*Error flags did not clear/);
+    },
+}, {
+    name: 'board-render-denoiser-invalid-pixel-isolation',
+    async run(page, url) {
+        await page.goto(url);
+        const result = await page.evaluate(async () => {
+            const THREE = await import('/assets/vendor/three.module.js');
+            const { DenoiseMaterial, FullScreenQuad } = await import('/assets/vendor/pathtracer.module.js');
+            const width = 80, height = 24;
+            const data = new Float32Array(width * height * 4);
+            for (let i = 0; i < data.length; i += 4) data.set([0.4, 0.5, 0.6, 1], i);
+            const index = (x, y) => (y * width + x) * 4;
+            data[index(8, 12)] = NaN;
+            data[index(24, 12) + 1] = Infinity;
+            data[index(40, 12) + 3] = NaN;
+            for (let y = 9; y <= 15; y++) for (let x = 53; x <= 59; x++) {
+                data[index(x, y)] = NaN;
+            }
+            for (let y = 11; y <= 13; y++) for (let x = 71; x <= 73; x++) {
+                data.set([0.01, 0.01, 0.01, 1], index(x, y));
+            }
+            const texture = new THREE.DataTexture(data, width, height, THREE.RGBAFormat, THREE.FloatType);
+            texture.magFilter = texture.minFilter = THREE.NearestFilter;
+            texture.needsUpdate = true;
+            const renderer = new THREE.WebGLRenderer();
+            const target = new THREE.WebGLRenderTarget(width, height, {
+                type: THREE.FloatType, depthBuffer: false, stencilBuffer: false,
+                minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter,
+            });
+            const material = new DenoiseMaterial({ map: texture, sigma: 2, kSigma: 1.5, threshold: 0.04 });
+            const quad = new FullScreenQuad(material);
+            try {
+                target.scissorTest = true;
+                renderer.setRenderTarget(target);
+                for (let x = 0; x < width; x += 24) {
+                    target.scissor.set(x, 0, Math.min(24, width - x), height);
+                    renderer.setRenderTarget(target);
+                    quad.render(renderer);
+                }
+                const output = new Float32Array(data.length);
+                renderer.readRenderTargetPixels(target, 0, 0, width, height, output);
+                const corruptRegions = [];
+                for (const center of [8, 24, 40]) {
+                    let invalid = 0, maxError = 0;
+                    for (let y = 9; y <= 15; y++) for (let x = center - 3; x <= center + 3; x++) {
+                        for (let channel = 0; channel < 4; channel++) {
+                            const value = output[index(x, y) + channel];
+                            if (!Number.isFinite(value)) invalid++;
+                            else maxError = Math.max(maxError, Math.abs(value - [0.4, 0.5, 0.6, 1][channel]));
+                        }
+                    }
+                    corruptRegions.push({ invalid, maxError });
+                }
+                const gl = renderer.getContext();
+                return { corruptRegions, dark: Array.from(output.slice(index(72, 12), index(72, 12) + 4)),
+                    unresolved: !Number.isFinite(output[index(56, 12)]), gpuError: gl.getError() };
+            } finally {
+                renderer.setRenderTarget(null);
+                quad.dispose();
+                material.dispose();
+                texture.dispose();
+                target.dispose();
+                renderer.dispose();
+            }
+        });
+        for (const region of result.corruptRegions) {
+            assert.equal(region.invalid, 0, `Non-finite samples must not contaminate the filter: ${JSON.stringify(result)}`);
+            assert.ok(region.maxError < 0.01, `An isolated invalid pixel is reconstructed from its neighbors: ${JSON.stringify(result)}`);
+        }
+        assert.ok(result.dark.slice(0, 3).every(value => value < 0.02),
+            `The denoiser must retain valid dark details: ${JSON.stringify(result.dark)}`);
+        assert.ok(result.unresolved, 'A neighborhood with no valid samples must not be silently invented');
+        assert.equal(result.gpuError, 0, 'Tiled denoising must not produce WebGL errors');
     },
 }, {
     name: 'board-render-vertex-colours-through-progress-and-export',
@@ -649,6 +1172,7 @@ export const scenarios = [{
                 for (const [x, y, z, aspect, roll] of [
                     [18, 24, 30, 1, 0], [0, 45, 0.01, 3, 0], [18, -24, 30, 1, 0],
                     [40, 4, 25, 0.5, 0], [18, 24, 30, 3, Math.PI / 2], [180, 240, 300, 1, 0],
+                    [-40, -4, -25, 0.5, 0], [18, 24, 30, 0.5, Math.PI / 4],
                 ]) {
                     view.camera.position.set(x, y, z);
                     view.camera.lookAt(0, 0, 0);
@@ -657,6 +1181,12 @@ export const scenarios = [{
                     view.camera.updateProjectionMatrix();
                     view.positionStudio();
                     const center = view.bounds.getCenter(new THREE.Vector3());
+                    const forward = view.camera.position.clone().sub(center).setY(0).normalize();
+                    const right = new THREE.Vector3(forward.z, 0, -forward.x);
+                    const windowDirections = [0, 3].every(index => {
+                        const offset = view.softboxes[index].position.clone().sub(center);
+                        return offset.dot(forward) < 0 && offset.dot(right) * (index === 0 ? -1 : 1) > 0;
+                    });
                     const before = view.softboxes.map(light => ({ position: light.position.clone(), intensity: light.intensity }));
                     view.positionStudio();
                     const stable = view.softboxes.every((light, i) => light.position.equals(before[i].position)
@@ -676,12 +1206,24 @@ export const scenarios = [{
                             p => p.y + p.z * tanY, p => -p.y + p.z * tanY,
                         ].some(outside => corners.every(point => outside(point) > 0));
                     });
+                    const directHidden = view.softboxes.every(light => {
+                        light.updateMatrixWorld(true);
+                        const corners = [];
+                        for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+                            corners.push(light.localToWorld(new THREE.Vector3(dx * light.width / 2, dy * light.height / 2, 0))
+                                .applyMatrix4(view.camera.matrixWorldInverse));
+                        }
+                        return [
+                            p => p.x + p.z * tanX, p => -p.x + p.z * tanX,
+                            p => p.y + p.z * tanY, p => -p.y + p.z * tanY,
+                        ].some(outside => corners.every(point => outside(point) > 0));
+                    });
                     const environment = createStudioEnvironment(view.softboxes, center);
                     let visibleEnvironment = 0, brightEnvironment = 0;
                     try {
                         const data = environment.image.data;
                         for (let py = 0; py < 256; py++) for (let px = 0; px < 512; px++) {
-                            if (data[(py * 512 + px) * 4] <= 0.8) continue;
+                            if (data[(py * 512 + px) * 4] <= 1) continue;
                             brightEnvironment++;
                             const latitude = (py / 255 - 0.5) * Math.PI;
                             const longitude = (px / 512 - 0.5) * Math.PI * 2;
@@ -694,7 +1236,8 @@ export const scenarios = [{
                     } finally {
                         environment.dispose();
                     }
-                    results.push({ pose: [x, y, z, aspect, roll], hidden, stable, visibleEnvironment, brightEnvironment });
+                    results.push({ pose: [x, y, z, aspect, roll], hidden, directHidden, windowDirections,
+                        stable, visibleEnvironment, brightEnvironment });
                 }
                 return results;
             } finally {
@@ -705,11 +1248,123 @@ export const scenarios = [{
             }
         });
         for (const result of results) {
-            assert.ok(result.hidden, `Whole area lights stay outside the floor's reflected frame: ${JSON.stringify(result)}`);
+            assert.ok(result.hidden, `All four emitters stay outside the floor's reflected frame, including at zero roughness: ${JSON.stringify(result)}`);
+            assert.ok(result.directHidden, `All four emitters stay outside the direct camera frame: ${JSON.stringify(result)}`);
+            assert.ok(result.windowDirections, 'Window lights retain the rear-left key and rear-right fill directions');
             assert.ok(result.stable, 'Repeated renders do not accumulate light movement or intensity');
             assert.equal(result.visibleEnvironment, 0, `HDR softbox images stay out of floor reflections: ${JSON.stringify(result)}`);
-            assert.ok(result.brightEnvironment > 0, 'Metal finishes still receive localized HDR highlights');
+            assert.equal(result.brightEnvironment, 0, 'Smooth studio fill does not duplicate the physical light emitters');
         }
+    },
+}, {
+    name: 'board-render-small-blank-board-has-no-coordinate-square',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.evaluate(async () => {
+            const { PcbDocument } = await import('/src/core/PcbDocument.js');
+            const { rectangleBoardOutline } = await import('/src/shared/pcb/board-outline.js');
+            const model = new PcbDocument();
+            model.setBoardOutline(rectangleBoardOutline(20, 14));
+            const project = window.bootstrap.project;
+            const data = project.serialize();
+            data.pcb = model.serializeSection();
+            await project.load(data);
+        });
+        await page.locator('#pcb3dView').click();
+        await waitForPage(page, () => !document.querySelector('.cpcb3d-spinner3d').classList.contains('show'));
+        const images = await page.evaluate(async () => {
+            const THREE = await import('/assets/vendor/three.module.js');
+            const { BoardRender } = await import('/src/pcb/modules/board-render.js');
+            const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
+            const source = getBoardViewPanel(window.bootstrap.pcbApp).scene;
+            const images = [];
+            for (const offset of [0, 100]) {
+                const canvas = document.createElement('canvas');
+                canvas.style.cssText = 'position:fixed;left:-1000px;width:256px;height:256px';
+                document.body.appendChild(canvas);
+                const root = source.root.clone(true);
+                root.position.x += offset;
+                const camera = source.camera.clone();
+                camera.position.x += offset;
+                const target = source.controls.target.clone().add(new THREE.Vector3(offset, 0, 0));
+                camera.position.sub(target).multiplyScalar(1.7).add(target);
+                camera.updateMatrixWorld();
+                const fixture = Object.assign(Object.create(source), {
+                    root, camera, controls: { target },
+                });
+                const view = new BoardRender(canvas, () => {});
+                try {
+                    view.setSource(fixture);
+                    view.setActive(true);
+                    view.setOutputOptions(256, false);
+                    view.setTargetSamples(96);
+                    await new Promise((resolve, reject) => {
+                        let seeded = false;
+                        view.onProgress = progress => {
+                            if (progress.state === 'rendering' && !seeded) {
+                                view.tracer.stableNoise = true;
+                                view.tracer.reset();
+                                seeded = true;
+                            }
+                            if (progress.state === 'complete') resolve();
+                            if (progress.state === 'error') reject(new Error(progress.message));
+                        };
+                        void view.render();
+                    });
+                    const blob = await new Promise(resolve => view.captureBlob(resolve));
+                    const bitmap = await createImageBitmap(blob);
+                    const output = new OffscreenCanvas(256, 256);
+                    const context = output.getContext('2d');
+                    context.drawImage(bitmap, 0, 0);
+                    bitmap.close();
+                    const probes = [];
+                    for (const x of [4, 8, 12, 16]) for (const z of [-4, -8, -12]) {
+                        const point = new THREE.Vector3(x + offset, 1.61, z).project(view.camera);
+                        const px = Math.round((point.x + 1) * 128), py = Math.round((1 - point.y) * 128);
+                        const pixels = context.getImageData(px - 2, py - 2, 5, 5).data;
+                        let brightness = 0;
+                        for (let i = 0; i < pixels.length; i += 4) {
+                            brightness += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 75;
+                        }
+                        probes.push({ x, z, brightness });
+                    }
+                    const floorProbes = [];
+                    for (const x of [-1, -2, -4, -8, -12]) for (const z of [1, 2, 4]) {
+                        const point = new THREE.Vector3(x + offset, view.floor.position.y + 0.001, z).project(view.camera);
+                        const px = Math.round((point.x + 1) * 128), py = Math.round((1 - point.y) * 128);
+                        if (px < 2 || px > 253 || py < 2 || py > 253) continue;
+                        const pixels = context.getImageData(px - 2, py - 2, 5, 5).data;
+                        let brightness = 0;
+                        for (let i = 0; i < pixels.length; i += 4) {
+                            brightness += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 75;
+                        }
+                        floorProbes.push({ x, z, px, py, brightness });
+                    }
+                    images.push({ probes, floorProbes });
+                } finally {
+                    view.dispose();
+                    canvas.remove();
+                }
+            }
+            getBoardViewPanel(window.bootstrap.pcbApp).close();
+            return images;
+        });
+        const differences = images[0].probes.map((probe, i) => ({ ...probe,
+            difference: probe.brightness - images[1].probes[i].brightness }));
+        const floorDifferences = images[0].floorProbes.map((probe, i) => ({ ...probe,
+            difference: probe.brightness - images[1].floorProbes[i].brightness }));
+        const inside = differences.filter(probe => probe.x < 9 && Math.abs(probe.z) < 9);
+        const outside = differences.filter(probe => probe.x > 9 || Math.abs(probe.z) > 9);
+        const mean = probes => probes.reduce((total, probe) => total + probe.difference, 0) / probes.length;
+        assert.ok(Math.abs(mean(inside) - mean(outside)) < 5,
+            `Moving an unchanged blank board must not create a shading square around the coordinate origin: ${JSON.stringify(differences)}`);
+        assert.ok(differences.every(probe => Math.abs(probe.difference) < 8),
+            `Board illumination remains coordinate-invariant, within sampling noise: ${JSON.stringify(differences)}`);
+        const nearOrigin = floorDifferences.filter(probe => probe.x >= -4 && probe.z <= 4);
+        const awayFromOrigin = floorDifferences.filter(probe => probe.x <= -8);
+        console.log(`Floor brightness differences: near ${mean(nearOrigin).toFixed(2)}, away ${mean(awayFromOrigin).toFixed(2)}`);
+        assert.ok(nearOrigin.length === 9 && awayFromOrigin.length === 6 && Math.abs(mean(nearOrigin) - mean(awayFromOrigin)) < 3,
+            `The floor next to the board origin must not darken when translated: ${JSON.stringify(floorDifferences)}`);
     },
 }, {
     name: 'board-render-light-and-charcoal-studios',
@@ -735,6 +1390,10 @@ export const scenarios = [{
                 mesh.renderOrder = order;
                 root.add(mesh);
             }
+            const frontGeometry = new THREE.PlaneGeometry(20, 2.4);
+            frontGeometry.translate(0, 0.4, 7);
+            geometries.push(frontGeometry);
+            root.add(new THREE.Mesh(frontGeometry, boardMaterial));
             const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
             camera.position.set(18, 24, 30);
             camera.lookAt(0, 0, 0);
@@ -742,18 +1401,25 @@ export const scenarios = [{
             view.setSource({ root, camera, controls: { target: new THREE.Vector3() }, boardMaterial, maskCoatMaterial });
             view.setActive(true);
             view.setOutputOptions(64, false);
-            view.setTargetSamples(32);
+            view.setTargetSamples(64);
             const images = [];
+            const frontIntensity = view.softboxIntensities[1];
+            const rightIntensity = view.softboxIntensities[3];
             let preserved;
             try {
-                for (const background of ['dark', 'light']) {
-                    if (background === 'light') {
+                for (const [background, lighting] of [
+                    ['dark', 'no-right'], ['dark', 'no-front'], ['dark', 'both'],
+                    ['light', 'no-right'], ['light', 'no-front'], ['light', 'both'],
+                ]) {
+                    if (background === 'light' && lighting === 'no-right') {
                         const message = view.message, size = view.renderSize, color = view.floor.material.color.getHex();
                         const samples = view.samples;
                         view.setBackground(background);
                         preserved = view.state === 'complete' && view.message === message && view.renderSize === size
                             && view.samples === samples && view.floor.material.color.getHex() === color;
                     }
+                    view.softboxIntensities[1] = lighting === 'no-front' ? 0 : frontIntensity;
+                    view.softboxIntensities[3] = lighting === 'no-right' ? 0 : rightIntensity;
                     await new Promise((resolve, reject) => {
                         view.onProgress = progress => {
                             if (progress.state === 'error') reject(new Error(progress.message));
@@ -782,8 +1448,25 @@ export const scenarios = [{
                         floor.push((pixels[i] + pixels[i + 1] + pixels[i + 2]) / 3);
                     }
                     floor.sort((a, b) => a - b);
-                    images.push({ background, median: floor[Math.floor(floor.length / 2)],
-                        highlight: floor[Math.floor(floor.length * 0.95)] });
+                    const cornerMean = startX => {
+                        let brightness = 0;
+                        for (let y = 0; y < 16; y++) for (let x = startX; x < startX + 16; x++) {
+                            const i = (y * 64 + x) * 4;
+                            brightness += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / (3 * 256);
+                        }
+                        return brightness;
+                    };
+                    const edge = new THREE.Vector3(0, 0.4, 7).project(view.camera);
+                    const edgeX = Math.round((edge.x + 1) * 32);
+                    const edgeY = Math.round((1 - edge.y) * 32);
+                    let frontEdge = 0;
+                    for (let x = edgeX - 2; x <= edgeX + 2; x++) {
+                        const i = (edgeY * 64 + x) * 4;
+                        frontEdge += (pixels[i] + pixels[i + 1] + pixels[i + 2]) / 15;
+                    }
+                    images.push({ background, lighting, median: floor[Math.floor(floor.length / 2)],
+                        highlight: floor[Math.floor(floor.length * 0.95)],
+                        windowSide: cornerMean(0), oppositeSide: cornerMean(48), frontEdge });
                 }
                 return { images, preserved };
             } finally {
@@ -794,13 +1477,158 @@ export const scenarios = [{
                 canvas.remove();
             }
         });
-        const [dark, light] = result.images;
+        const [darkNoRight, darkNoFront, dark, lightNoRight, lightNoFront, light] = result.images;
         console.log(`Studio background brightness: ${JSON.stringify(result.images)}`);
         assert.ok(result.preserved, 'Choosing the next studio does not change the completed image or its export');
         assert.ok(dark.median >= 25 && dark.median <= 90, 'Charcoal remains dark but not near-black');
         assert.ok(light.median > dark.median * 1.3, 'Light visibly differs from charcoal in the exported PNG');
         assert.ok(light.highlight > light.median && light.highlight < 180,
             'The light floor retains directional lighting gradients without near-white softbox glare');
+        for (const [image, noRight, noFront] of [[dark, darkNoRight, darkNoFront], [light, lightNoRight, lightNoFront]]) {
+            assert.ok(image.windowSide > image.oppositeSide * 1.05,
+                `The left window remains stronger than the right spill: ${JSON.stringify(image)}`);
+            const rightGain = image.oppositeSide - noRight.oppositeSide;
+            const leftGain = image.windowSide - noRight.windowSide;
+            const minimumRightGain = image.background === 'dark' ? noRight.oppositeSide * 0.1 : 5;
+            assert.ok(rightGain > minimumRightGain && rightGain > leftGain * 1.5,
+                `The added window visibly spills in from the right edge, not evenly across the floor: ${JSON.stringify({ image, noRight })}`);
+            assert.ok(image.frontEdge > noFront.frontEdge * 1.15,
+                `The low fill visibly lifts the front board edge out of shadow: ${JSON.stringify({ image, noFront })}`);
+        }
+    },
+}, {
+    name: 'board-render-depth-of-field-softens-distant-detail',
+    async run(page, url) {
+        await page.goto(url);
+        const result = await page.evaluate(async () => {
+            const THREE = await import('/assets/vendor/three.module.js');
+            const { BoardRender } = await import('/src/pcb/modules/board-render.js');
+            const size = 256;
+            const canvas = document.createElement('canvas');
+            canvas.style.cssText = `position:fixed;left:-1000px;width:${size}px;height:${size}px`;
+            document.body.appendChild(canvas);
+            const view = new BoardRender(canvas, () => {});
+            const geometry = new THREE.PlaneGeometry(24, 24);
+            geometry.rotateX(-Math.PI / 2);
+            geometry.translate(0, 1.6, 0);
+            const material = new THREE.MeshStandardMaterial();
+            const root = new THREE.Group();
+            root.add(new THREE.Mesh(geometry, material));
+            const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
+            camera.position.set(0, 20, 24);
+            camera.lookAt(0, 1.6, 0);
+            view.setSource({ root, camera, controls: { target: new THREE.Vector3(0, 1.6, 0) } });
+            view.setActive(true);
+            view.setOutputOptions(size, false);
+            view.setTargetSamples(64);
+            const checker = new THREE.DataTexture(new Uint8Array([
+                255, 255, 255, 255, 0, 0, 0, 255,
+                0, 0, 0, 255, 255, 255, 255, 255,
+            ]), 2, 2, THREE.RGBAFormat);
+            checker.wrapS = checker.wrapT = THREE.RepeatWrapping;
+            checker.magFilter = checker.minFilter = THREE.NearestFilter;
+            checker.needsUpdate = true;
+            // A high-resolution edge prevents texture interpolation itself
+            // from masking the lens's foreground blur.
+            const nearPixels = new Uint8Array(64 * 64 * 4);
+            for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+                const i = (y * 64 + x) * 4;
+                const value = (x < 32) === (y < 32) ? 255 : 0;
+                nearPixels.set([value, value, value, 255], i);
+            }
+            const nearChecker = new THREE.DataTexture(nearPixels, 64, 64, THREE.RGBAFormat);
+            nearChecker.magFilter = nearChecker.minFilter = THREE.NearestFilter;
+            nearChecker.needsUpdate = true;
+            const detailGeometry = new THREE.PlaneGeometry(6, 6);
+            detailGeometry.rotateX(-Math.PI / 2);
+            detailGeometry.translate(0, 1.61, 9);
+            const detailMaterial = new THREE.MeshStandardMaterial({ color: 0, emissive: 0xffffff,
+                emissiveMap: nearChecker, roughness: 1 });
+            view.studio.add(new THREE.Mesh(detailGeometry, detailMaterial));
+            const positionStudio = view.positionStudio.bind(view);
+            view.positionStudio = () => {
+                positionStudio();
+                checker.repeat.set(view.floor.scale.x / 4, view.floor.scale.x / 4);
+                view.floorMaterial.map = null;
+                view.floorMaterial.normalMap = null;
+                view.floorMaterial.roughnessMap = null;
+                view.floorMaterial.color.set(0);
+                view.floorMaterial.emissive.set(0xffffff);
+                view.floorMaterial.emissiveMap = checker;
+                view.floorMaterial.needsUpdate = true;
+            };
+            const images = [];
+            try {
+                for (const setting of ['initial', 'previous', 'corrected']) {
+                    const complete = new Promise((resolve, reject) => {
+                        view.onProgress = progress => {
+                            if (progress.state === 'error') reject(new Error(progress.message));
+                            if (progress.state === 'complete') resolve();
+                        };
+                    });
+                    await view.render();
+                    if (setting !== 'corrected') {
+                        view.tracer.camera.bokehSize = view.bounds.getSize(new THREE.Vector3()).length()
+                            * (setting === 'initial' ? 0.006 : 0.03) * 1000;
+                        view.tracer.camera.focusDistance = new THREE.Vector3(0, 1.6, 0)
+                            .sub(view.camera.position).dot(view.camera.getWorldDirection(new THREE.Vector3()));
+                    }
+                    view.tracer.updateCamera();
+                    await complete;
+                    const blob = await new Promise(resolve => view.captureBlob(resolve));
+                    const bitmap = await createImageBitmap(blob);
+                    const output = new OffscreenCanvas(size, size);
+                    const context = output.getContext('2d');
+                    context.drawImage(bitmap, 0, 0);
+                    const pixels = context.getImageData(0, 0, size, size).data;
+                    bitmap.close();
+                    const deviation = (minX, maxX, minY, maxY) => {
+                        const values = [];
+                        for (let y = minY; y < maxY; y++) for (let x = minX; x < maxX; x++) {
+                            values.push(pixels[(y * size + x) * 4]);
+                        }
+                        const mean = values.reduce((sum, value) => sum + value, 0) / values.length;
+                        return Math.sqrt(values.reduce((sum, value) => sum + (value - mean) ** 2, 0) / values.length);
+                    };
+                    // Spatial detail excludes the broad lighting gradient,
+                    // which depth of field should not flatten.
+                    const spatialDetail = (minX, maxX, minY, maxY) => {
+                        let squaredDetail = 0, count = 0;
+                        for (let y = minY; y < maxY; y++) for (let x = minX; x < maxX; x++) {
+                            const i = (y * size + x) * 4;
+                            const detail = pixels[i] - (pixels[i - 4] + pixels[i + 4]
+                                + pixels[i - size * 4] + pixels[i + size * 4]) / 4;
+                            squaredDetail += detail * detail;
+                            count++;
+                        }
+                        return Math.sqrt(squaredDetail / count);
+                    };
+                    const foreground = new THREE.Vector3(0, 1.61, 9).project(view.camera);
+                    const x = Math.round((foreground.x + 1) * size / 2);
+                    const y = Math.round((1 - foreground.y) * size / 2);
+                    images.push({ far: spatialDetail(16, size - 16, 1, 48),
+                        foreground: deviation(x - 14, x + 14, y - 8, y + 8) });
+                }
+                return images;
+            } finally {
+                view.dispose();
+                geometry.dispose();
+                material.dispose();
+                detailGeometry.dispose();
+                detailMaterial.dispose();
+                checker.dispose();
+                nearChecker.dispose();
+                canvas.remove();
+            }
+        });
+        console.log(`Depth-of-field detail contrast: ${JSON.stringify(result)}`);
+        const [initial, previous, corrected] = result;
+        assert.ok(corrected.far < initial.far * 0.9,
+            'The corrected lens retains visibly softer distant floor detail than the initial photographic setting');
+        assert.ok(corrected.foreground > previous.foreground * 1.02,
+            'Foreground detail is visibly sharper than the wide-aperture, centre-focused setting');
+        assert.ok(corrected.foreground > initial.foreground * 0.9 && corrected.foreground > 40,
+            'Foreground detail remains legible while background depth of field is retained');
     },
 }, {
     name: 'board-render-floor-reflectivity-shows-scene-geometry',
@@ -831,17 +1659,52 @@ export const scenarios = [{
             view.setReflectivity(0);
             view.setTargetSamples(32);
             const images = [];
-            let preserved;
+            let preserved = true;
+            const applyBackground = view.applyBackground;
+            let mirrorPatch;
+            let mirrorDifference;
+            const stripeGeometry = new THREE.PlaneGeometry(0.5, 8);
+            stripeGeometry.translate(0, 4, 0);
+            const stripeMaterial = new THREE.MeshStandardMaterial({ color: 0x111111 });
+            let striped = false;
             try {
-                for (const reflectivity of [0, 100]) {
-                    if (reflectivity === 100) {
+                for (const [reflectivity, roughness, flatReference = false] of [
+                    [0, 20], [100, 20], [100, 100], [100, 0], [100, 0, true],
+                ]) {
+                    view.applyBackground = function (...args) {
+                        applyBackground.apply(this, args);
+                        if (flatReference) {
+                            this.floorMaterial.map = null;
+                            this.floorMaterial.normalMap = null;
+                            this.floorMaterial.roughnessMap = null;
+                            this.floorMaterial.normalScale.set(0, 0);
+                            this.floorMaterial.needsUpdate = true;
+                        }
+                    };
+                    if (images.length) {
                         const message = view.message, size = view.renderSize, samples = view.samples;
-                        const ior = view.floorMaterial.ior, roughness = view.floorMaterial.roughness;
+                        const ior = view.floorMaterial.ior, previousRoughness = view.floorMaterial.roughness;
                         view.setReflectivity(reflectivity);
-                        preserved = view.state === 'complete' && view.message === message && view.renderSize === size
+                        view.setFloorRoughness(roughness);
+                        preserved = preserved && view.state === 'complete' && view.message === message && view.renderSize === size
                             && view.samples === samples && view.floorMaterial.ior === ior
-                            && view.floorMaterial.roughness === roughness;
+                            && view.floorMaterial.roughness === previousRoughness;
                     }
+                    view.setReflectivity(reflectivity);
+                    view.setFloorRoughness(roughness);
+                    const size = roughness === 0 ? 128 : 64;
+                    if (roughness === 0 && !striped) {
+                        root.clear();
+                        for (let i = 0; i < 20; i++) {
+                            const stripe = new THREE.Mesh(stripeGeometry, i % 2 ? material : stripeMaterial);
+                            stripe.position.x = -4.75 + i * 0.5;
+                            root.add(stripe);
+                        }
+                        view.setSource({ root, camera, controls: { target: new THREE.Vector3(0, 2, 0) } });
+                        striped = true;
+                    }
+                    view.setOutputOptions(size, false);
+                    view.setTargetSamples(roughness === 0 ? 64 : 32);
                     await new Promise((resolve, reject) => {
                         view.onProgress = progress => {
                             if (progress.state === 'error') reject(new Error(progress.message));
@@ -851,33 +1714,57 @@ export const scenarios = [{
                     });
                     const blob = await new Promise(resolve => view.captureBlob(resolve));
                     const bitmap = await createImageBitmap(blob);
-                    const output = new OffscreenCanvas(64, 64);
+                    const output = new OffscreenCanvas(size, size);
                     const context = output.getContext('2d');
                     context.drawImage(bitmap, 0, 0);
                     bitmap.close();
                     const point = new THREE.Vector3(0, view.floor.position.y * 2 - 4, 0).project(view.camera);
-                    const pixels = context.getImageData(Math.round((point.x + 1) * 32) - 2,
-                        Math.round((1 - point.y) * 32) - 2, 5, 5).data;
+                    const half = size / 2;
+                    const pixels = context.getImageData(Math.round((point.x + 1) * half) - 2,
+                        Math.round((1 - point.y) * half) - 2, 5, 5).data;
                     const rgb = [0, 0, 0];
                     for (let i = 0; i < pixels.length; i += 4) {
                         for (let channel = 0; channel < 3; channel++) rgb[channel] += pixels[i + channel] / 25;
                     }
-                    images.push({ reflectivity, rgb, greenExcess: rgb[1] - (rgb[0] + rgb[2]) / 2 });
+                    if (roughness === 0) {
+                        const patch = [];
+                        const left = new THREE.Vector3(-5, view.floor.position.y * 2 - 4, 0).project(view.camera);
+                        const right = new THREE.Vector3(5, view.floor.position.y * 2 - 4, 0).project(view.camera);
+                        const startX = Math.max(0, Math.floor((left.x + 1) * half) - 4);
+                        const endX = Math.min(size, Math.ceil((right.x + 1) * half) + 4);
+                        const startY = Math.max(0, Math.round((1 - point.y) * half) - 5);
+                        const endY = Math.min(size, startY + 10);
+                        const region = context.getImageData(startX, startY, endX - startX, endY - startY).data;
+                        for (let i = 0; i < region.length; i += 4) patch.push(region[i + 1] - (region[i] + region[i + 2]) / 2);
+                        if (flatReference) {
+                            mirrorDifference = patch.reduce((total, value, i) => total + Math.abs(value - mirrorPatch[i]), 0) / patch.length;
+                        } else mirrorPatch = patch;
+                    }
+                    images.push({ reflectivity, roughness, flatReference, materialRoughness: view.floorMaterial.roughness,
+                        normalStrength: view.floorMaterial.normalScale.x,
+                        rgb, greenExcess: rgb[1] - (rgb[0] + rgb[2]) / 2 });
                 }
-                return { images, preserved };
+                return { images, preserved, mirrorDifference };
             } finally {
                 view.dispose();
                 geometry.dispose();
                 material.dispose();
+                stripeGeometry.dispose();
+                stripeMaterial.dispose();
                 canvas.remove();
             }
         });
-        const [matte, reflective] = result.images;
-        console.log(`Floor reflection pixels: ${JSON.stringify(result.images)}`);
-        assert.ok(result.preserved, 'Reflectivity changes in View preserve the existing image and floor until rendering again');
+        const [matte, reflective, rough] = result.images;
+        console.log(`Floor reflection pixels: ${JSON.stringify(result.images)}; mirror difference: ${result.mirrorDifference}`);
+        assert.ok(result.preserved, 'Floor control changes in View preserve the existing image and floor until rendering again');
+        assert.equal(matte.materialRoughness, reflective.materialRoughness, 'Reflectivity no longer changes floor roughness');
         assert.ok(reflective.greenExcess > matte.greenExcess + 15,
             'Reflectivity increases the actual green board reflection, not just white softbox highlights');
         assert.ok(reflective.rgb[1] > reflective.rgb[0] * 1.25 && reflective.rgb[1] > reflective.rgb[2] * 1.25);
+        assert.ok(reflective.greenExcess > rough.greenExcess + 15,
+            'Lower roughness produces a visibly stronger localized board reflection at unchanged reflectivity');
+        assert.ok(result.mirrorDifference < 5,
+            `Zero roughness matches a texture-free flat mirror around the reflection edges, not a rippled surface: ${result.mirrorDifference}`);
     },
 }, {
     name: 'board-render-dense-copper-keeps-wireframe-responsive',
@@ -1026,7 +1913,12 @@ export const scenarios = [{
                         const left = sample(x - 2, z), right = sample(x + 2, z);
                         return { track: sample(x, z), gap: left.map((value, i) => (value + right[i]) / 2) };
                     });
-                    images.push({ side, tracks, front: sample(0, 9)[1], back: sample(0, -9)[1] });
+                    const renderCamera = view.tracer.camera;
+                    images.push({ side, tracks, windowSide: sample(-9, -9)[1], oppositeSide: sample(9, 9)[1],
+                        aperture: renderCamera.bokehSize * 0.001,
+                        sameFraming: renderCamera !== view.camera
+                            && renderCamera.matrixWorld.equals(view.camera.matrixWorld)
+                            && renderCamera.projectionMatrix.equals(view.camera.projectionMatrix) });
                 }
                 const sourceUnchanged = geometries.every((geometry, i) =>
                     Array.from(geometry.getAttribute('uv').array).every((value, j) => value === originalUVs[i][j]));
@@ -1042,12 +1934,15 @@ export const scenarios = [{
         console.log(`Masked copper and key lighting: ${JSON.stringify(result)}`);
         assert.ok(result.sourceUnchanged, 'Original geometry and UVs remain unchanged');
         for (const image of result.images) {
+            assert.ok(image.aperture > 0.2 && image.aperture < 0.8,
+                'Depth-of-field aperture must be scaled to PCB millimetres, not a thousand times too small or large');
+            assert.ok(image.sameFraming, 'The physical camera preserves framing without replacing the positioning camera');
             const contrast = image.tracks.reduce((sum, point) => sum + Math.hypot(
                 ...point.track.map((value, i) => value - point.gap[i])), 0) / image.tracks.length;
             assert.ok(contrast > 8,
                 `Actual copper visibly contrasts with adjacent mask on side ${image.side}: ${JSON.stringify(image)}`);
-            assert.ok(image.front > image.back * 1.1,
-                `A front key produces a visible light falloff on side ${image.side}: ${JSON.stringify(image)}`);
+            assert.ok(image.windowSide > image.oppositeSide * 1.1,
+                `The rear-left window key produces a visible light falloff on side ${image.side}: ${JSON.stringify(image)}`);
         }
     },
 }, {

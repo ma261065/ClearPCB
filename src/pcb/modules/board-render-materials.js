@@ -87,8 +87,8 @@ export function createSurfaceTextures() {
         const index = y * size + x, offset = index * 4;
         const surface = grain(x, y, 4);
         floorHeights[index] = 0.8 * surface + 0.35 * grain(x, y, 8) + 0.08 * heights[index];
-        floorColorData.fill(Math.round(239 + 16 * surface), offset, offset + 3);
-        floorRoughnessData.fill(Math.round(220 + 35 * surface), offset, offset + 3);
+        floorColorData.fill(Math.round(234 + 18 * surface + 3 * heights[index]), offset, offset + 3);
+        floorRoughnessData.fill(Math.round(202 + 45 * surface + 8 * heights[index]), offset, offset + 3);
         floorColorData[offset + 3] = floorRoughnessData[offset + 3] = 255;
     }
     fillNormals(floorHeights, floorNormalData);
@@ -193,11 +193,11 @@ export function makeRenderMaterial(original, surface, faceColor, textures) {
         material.map = textures.maskColor;
         material.normalMap = textures.maskNormal;
         material.normalScale.set(0.35, 0.35);
-        material.color.multiplyScalar(0.8);
+        material.color.multiplyScalar(0.5);
         material.roughness = 0.72;
         material.roughnessMap = textures.maskRoughness;
-        material.clearcoat = 0.35;
-        material.clearcoatRoughness = 0.36;
+        material.clearcoat = 0.16;
+        material.clearcoatRoughness = 0.42;
         material.clearcoatRoughnessMap = textures.maskRoughness;
         material.clearcoatNormalMap = textures.maskNormal;
         material.clearcoatNormalScale.set(0.22, 0.22);
@@ -247,19 +247,10 @@ export function makeRenderMaterial(original, surface, faceColor, textures) {
 export function createStudioEnvironment(lights, center) {
     const width = 512, height = 256;
     const data = new Float32Array(width * height * 4);
-    const boxes = lights.map(light => {
-        light.updateMatrixWorld(true);
-        const position = light.getWorldPosition(new THREE.Vector3()).sub(center);
-        const right = new THREE.Vector3().setFromMatrixColumn(light.matrixWorld, 0);
-        const up = new THREE.Vector3().setFromMatrixColumn(light.matrixWorld, 1);
-        const normal = new THREE.Vector3().setFromMatrixColumn(light.matrixWorld, 2);
-        return { position, right, up, normal, distance: normal.dot(position),
-            halfWidth: light.width / 2, halfHeight: light.height / 2,
-            intensity: light.intensity, color: light.color };
-    });
-    const side = boxes.length && boxes[0].position.y < 0 ? -1 : 1;
+    const key = lights.length ? lights[0].getWorldPosition(new THREE.Vector3()).sub(center).normalize()
+        : new THREE.Vector3(0, 1, 0);
+    const side = key.y < 0 ? -1 : 1;
     const direction = new THREE.Vector3();
-    const hit = new THREE.Vector3();
     for (let y = 0; y < height; y++) {
         const latitude = (y / (height - 1) - 0.5) * Math.PI;
         for (let x = 0; x < width; x++) {
@@ -269,23 +260,12 @@ export function createStudioEnvironment(lights, center) {
             // A broad sky fill lights flat copper even when the rectangular
             // emitters are deliberately outside the floor's reflected view.
             const ambient = 0.10 + 0.65 * Math.max(0, direction.y * side);
-            data[offset] = ambient;
-            data[offset + 1] = ambient * 0.98;
-            data[offset + 2] = ambient * 0.94;
-            // Match the repositioned emitters, rather than adding unrelated
-            // bright rectangles that can reappear in the floor reflection.
-            for (const box of boxes) {
-                const facing = box.normal.dot(direction);
-                if (facing <= 0) continue;
-                hit.copy(direction).multiplyScalar(box.distance / facing).sub(box.position);
-                const edge = Math.max(Math.abs(hit.dot(box.right)) / box.halfWidth,
-                    Math.abs(hit.dot(box.up)) / box.halfHeight);
-                if (edge >= 1) continue;
-                const light = box.intensity * Math.pow(1 - Math.pow(edge, 8), 2);
-                data[offset] += light * box.color.r;
-                data[offset + 1] += light * box.color.g;
-                data[offset + 2] += light * box.color.b;
-            }
+            // Physical lights supply the emitters. The environment supplies
+            // only a smooth warm gradient, not another set of bright panels.
+            const warm = 0.1 * Math.pow(Math.max(0, direction.dot(key)), 8) * Math.max(0, direction.y * side);
+            data[offset] = ambient + warm;
+            data[offset + 1] = ambient * 0.98 + warm * 0.94;
+            data[offset + 2] = ambient * 0.94 + warm * 0.85;
             data[offset + 3] = 1;
         }
     }

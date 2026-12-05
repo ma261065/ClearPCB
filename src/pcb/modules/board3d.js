@@ -280,19 +280,21 @@ export async function openBoard3DViewer(app, opts = {}) {
         if (!scene) return;
         if (!renderView) {
             try {
-                renderView = new BoardRender(dom.canvasRender, ({ state, mode, message, samples }) => {
+                renderView = new BoardRender(dom.canvasRender, ({ state, mode, message, samples, progress }) => {
                     const busy = mode === 'render';
-                    dom.renderProgress.textContent = message;
+                    dom.renderProgressText.textContent = message;
+                    dom.renderProgress.style.setProperty('--render-progress', `${progress * 100}%`);
                     dom.host.dataset.renderMode = mode;
-                    dom.renderMode.textContent = `${mode[0].toUpperCase()}${mode.slice(1)} mode`;
-                    dom.btnRender.textContent = busy ? 'Stop' : 'Render';
-                    dom.btnRender.title = busy ? 'Stop rendering and keep the current image' : 'Render a new path-traced image';
-                    dom.btnRender.disabled = false;
+                    dom.btnRender.textContent = state === 'finishing' ? 'Finishing…' : busy ? 'Stop' : 'Render';
+                    dom.btnRender.title = state === 'finishing' ? 'Finishing the image before it can be saved'
+                        : busy ? 'Stop sampling and finish the current image' : 'Render a new path-traced board photo';
+                    dom.btnRender.disabled = state === 'finishing';
                     dom.renderSamples.disabled = busy;
                     dom.renderResolution.disabled = busy;
                     dom.renderSupersampling.disabled = busy;
                     dom.renderBackground.disabled = busy;
                     dom.renderReflectivity.disabled = busy;
+                    dom.renderFloorRoughness.disabled = busy;
                     dom.btnRenderAdjust.disabled = mode !== 'view';
                     dom.btnFit.disabled = panel.view === 'render' && mode !== 'adjust';
                     dom.btnRenderSave.disabled = samples < 1 || state !== 'complete';
@@ -300,13 +302,14 @@ export async function openBoard3DViewer(app, opts = {}) {
                 renderView.setSource(scene);
             } catch (error) {
                 console.error('Cannot initialize board render:', error);
-                dom.renderProgress.textContent = `Render unavailable: ${error instanceof Error ? error.message : String(error)}`;
+                dom.renderProgressText.textContent = `Render unavailable: ${error instanceof Error ? error.message : String(error)}`;
                 dom.btnRender.disabled = true;
                 dom.renderSamples.disabled = true;
                 dom.renderResolution.disabled = true;
                 dom.renderSupersampling.disabled = true;
                 dom.renderBackground.disabled = true;
                 dom.renderReflectivity.disabled = true;
+                dom.renderFloorRoughness.disabled = true;
             }
         }
         renderView?.setActive(true);
@@ -351,7 +354,7 @@ export async function openBoard3DViewer(app, opts = {}) {
     const popTitle = () =>
         (panel.view === 'top' || panel.view === 'bottom')
             ? 'ClearPCB — 2D View'
-            : panel.view === 'render' ? 'ClearPCB — Render (Prototype)' : 'ClearPCB — 3D View';
+            : panel.view === 'render' ? 'ClearPCB — Photo View' : 'ClearPCB — 3D View';
 
     // ── View mode (3D ⇄ flat 2D top/bottom) ─────────────────────────────
     // One shared sliding panel hosts both views; `panel.view` decides which
@@ -674,10 +677,20 @@ export async function openBoard3DViewer(app, opts = {}) {
     };
     dom.renderResolution.addEventListener('change', updateRenderOutput);
     dom.renderSupersampling.addEventListener('change', updateRenderOutput);
-    dom.renderBackground.addEventListener('change', () => { renderView?.setBackground(dom.renderBackground.value); });
+    dom.renderBackground.addEventListener('change', () => {
+        renderView?.setBackground(dom.renderBackground.value);
+        if (renderView) {
+            dom.renderFloorRoughness.value = String(renderView.floorRoughness);
+            dom.renderFloorRoughnessValue.value = `${renderView.floorRoughness}%`;
+        }
+    });
     dom.renderReflectivity.addEventListener('input', () => {
         dom.renderReflectivityValue.value = `${dom.renderReflectivity.value}%`;
         renderView?.setReflectivity(dom.renderReflectivity.valueAsNumber);
+    });
+    dom.renderFloorRoughness.addEventListener('input', () => {
+        dom.renderFloorRoughnessValue.value = `${dom.renderFloorRoughness.value}%`;
+        renderView?.setFloorRoughness(dom.renderFloorRoughness.valueAsNumber);
     });
     dom.btnRenderAdjust.addEventListener('click', () => { renderView?.preview(); });
     dom.btnRenderSave.addEventListener('click', async () => {
@@ -906,14 +919,15 @@ export async function openBoard3DViewer(app, opts = {}) {
     // ── Hide / show ─────────────────────────────────────────────────────
     // The ✕ button hides the panel rather than disposing it, so re-opening is
     // instant (no rebuild / STEP re-fetch). The render loop is on-demand, so a
-    // hidden panel costs no CPU/GPU — it only holds its WebGL context + meshes
-    // in memory (modest for a single board). A hidden panel skips live sync;
+    // hidden panel costs no CPU/GPU after any Photo finishing completes. It
+    // holds its WebGL context + meshes in memory (modest for a single board).
+    // A hidden panel skips live sync;
     // show() runs one catch-up sync for edits made while it was hidden.
     const hidePanel = () => {
         if (panel.closed || panel.hidden) return;
         if (panel.mode === 'popped') dock();
         panel.hidden = true;
-        renderView?.setActive(false);
+        renderView?.setActive(false, true);
         app.refreshPcbRibbon?.();
         // Slide the overlay out to the right; the editor underneath is untouched.
         slideOut(() => {

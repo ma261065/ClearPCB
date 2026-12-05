@@ -92,6 +92,27 @@ const patches = {
             "const iridescenceThicknessRange = getField( m, 'iridescenceThicknessRange', [ 100, 400 ] );\n\t\t\tfloatArray[ index ++ ] = iridescenceThicknessRange[ 0 ];\n\t\t\tfloatArray[ index ++ ] = iridescenceThicknessRange[ 1 ];",
             "floatArray[ index ++ ] = getField( m, 'iridescenceThicknessMinimum', 100 );\n\t\t\tfloatArray[ index ++ ] = getField( m, 'iridescenceThicknessMaximum', 400 );");
     },
+    'materials/fullscreen/DenoiseMaterial.js'(source) {
+        source = replaceOnce(source,
+            '\t\t\t\t\tcentrPx.rgb *= centrPx.a;',
+            '\t\t\t\t\tbool centerValid = ! any( isnan( centrPx ) ) && ! any( isinf( centrPx ) );\n' +
+            '\t\t\t\t\tcentrPx.rgb *= centrPx.a;\n' +
+            '\t\t\t\t\tcenterValid = centerValid && ! any( isnan( centrPx ) ) && ! any( isinf( centrPx ) );');
+        source = replaceOnce(source,
+            '\t\t\t\t\t\t\twalkPx.rgb *= walkPx.a;',
+            '\t\t\t\t\t\t\tif ( any( isnan( walkPx ) ) || any( isinf( walkPx ) ) ) continue;\n' +
+            '\t\t\t\t\t\t\twalkPx.rgb *= walkPx.a;\n' +
+            '\t\t\t\t\t\t\tif ( any( isnan( walkPx ) ) || any( isinf( walkPx ) ) ) continue;');
+        source = replaceOnce(source,
+            '\t\t\t\t\t\t\tvec4 dC = walkPx - centrPx;\n\t\t\t\t\t\t\tfloat deltaFactor = exp( - dot( dC.rgba, dC.rgba ) * invThresholdSqx2 ) * invThresholdSqrt2PI * blurFactor;',
+            '\t\t\t\t\t\t\tfloat deltaFactor = invThresholdSqrt2PI * blurFactor;\n' +
+            '\t\t\t\t\t\t\tif ( centerValid ) {\n' +
+            '\t\t\t\t\t\t\t\tvec4 dC = walkPx - centrPx;\n' +
+            '\t\t\t\t\t\t\t\tdeltaFactor *= exp( - dot( dC.rgba, dC.rgba ) * invThresholdSqx2 );\n' +
+            '\t\t\t\t\t\t\t}');
+        return replaceOnce(source, '\t\t\t\t\treturn aBuff / zBuff;',
+            '\t\t\t\t\treturn zBuff > 0.0 ? aBuff / zBuff : centrPx;');
+    },
     'shader/structs/surface_record_struct.glsl.js'(source) {
         const fields = source.match(/struct SurfaceRecord \{([\s\S]*?)\};/)?.[1];
         if (!fields) throw new Error('Upstream SurfaceRecord declaration changed.');
@@ -115,6 +136,12 @@ const patches = {
         source = replaceOnce(source, '#define RAY_OFFSET 1e-4', '#define RAY_OFFSET 1e-6');
         return replaceOnce(source, 'SurfaceRecord surf;', 'SurfaceRecord surf = initSurfaceRecord();');
     },
+    'shader/common/util_functions.glsl.js'(source) {
+        // Near the origin the scaled step can be too small to clear the
+        // surface. Ten nanometres is still well below PCB layer spacing.
+        return replaceOnce(source, 'return point + offset * ( maxPoint + 1.0 ) * RAY_OFFSET;',
+            'return point + offset * max( ( maxPoint + 1.0 ) * RAY_OFFSET, 1e-5 );');
+    },
     'shader/bsdf/bsdf_functions.glsl.js'(source) {
         source = replaceOnce(source, 'vec3 wi;', 'vec3 wi = vec3( 0.0, 0.0, 1.0 );');
         source = replaceOnce(source, 'vec3 clearcoatWi;', 'vec3 clearcoatWi = vec3( 0.0, 0.0, 1.0 );');
@@ -127,7 +154,7 @@ const patches = {
 const applied = new Set();
 const traced = await build({
     stdin: {
-        contents: "export { WebGLPathTracer, DenoiseMaterial } from 'three-gpu-pathtracer';\nexport { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';",
+        contents: "export { WebGLPathTracer, DenoiseMaterial, PhysicalCamera } from 'three-gpu-pathtracer';\nexport { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';",
         resolveDir: workspace, sourcefile: 'pathtracer-entry.js',
     },
     bundle: true, platform: 'browser', format: 'esm', minify: true, write: false, legalComments: 'inline',
@@ -141,10 +168,20 @@ const traced = await build({
                 applied.add(key);
                 return { contents: patches[key](await readFile(path, 'utf8')), loader: 'js' };
             });
+            build.onLoad({ filter: /three-mesh-bvh[\\/]src[\\/]webgl[\\/]glsl[\\/]bvh_ray_functions\.glsl\.js$/ }, async ({ path }) => {
+                applied.add('bvh-forward-hits');
+                // Keep barycentric edge tolerance, but do not re-hit a surface
+                // behind a micron-offset ray origin on small boards.
+                return { contents: replaceOnce(await readFile(path, 'utf8'),
+                    'return all( greaterThanEqual( uvt, vec4( 0.0 ) ) );',
+                    'return dist >= 0.0 && all( greaterThanEqual( uvt, vec4( 0.0 ) ) );'), loader: 'js' };
+            });
         },
     }],
 });
-if (applied.size !== Object.keys(patches).length) throw new Error('Not all compatibility patches were applied.');
+if (applied.size !== Object.keys(patches).length + 1 || !applied.has('bvh-forward-hits')) {
+    throw new Error('Not all compatibility patches were applied.');
+}
 const source = traced.outputFiles[0].text.replace(/^[ \t]+/gm, indent => indent.replaceAll('\t', '    '));
 const oldThree = await import(pathToFileURL(join(vendor, 'three.module.js')));
 const symbols = new Set(Object.keys(oldThree).filter(name => name !== 'Clock' && name !== 'Source'));

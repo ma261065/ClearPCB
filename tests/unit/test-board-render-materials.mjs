@@ -13,6 +13,19 @@ assert.equal(mask.normalMap, textures.maskNormal);
 assert.deepEqual(original.color.toArray(), [1, 1, 1], 'Material conversion never tints the editing material');
 assert.equal(original.normalMap, null, 'Microtexture is confined to the render snapshot');
 
+const greenOriginal = new THREE.MeshStandardMaterial({ color: 0x16752b, transparent: true, opacity: 0.6 });
+const greenMask = makeRenderMaterial(greenOriginal, 'mask', white, textures);
+assert.ok(greenMask.color.g < greenOriginal.color.g * 0.53,
+    'The photographic green mask is distinctly darker than its authored albedo');
+assert.ok(Math.abs(greenMask.color.r / greenMask.color.g - greenOriginal.color.r / greenOriginal.color.g) < 1e-12
+    && Math.abs(greenMask.color.b / greenMask.color.g - greenOriginal.color.b / greenOriginal.color.g) < 1e-12,
+    'Darkening preserves the authored mask hue');
+assert.equal(greenOriginal.color.getHex(), 0x16752b, 'The editor mask colour is unchanged');
+assert.ok(Math.abs((1 - greenMask.opacity) ** 2 - (1 - greenOriginal.opacity)) < 1e-12,
+    'The darker finish preserves copper visibility rather than increasing mask opacity');
+greenMask.dispose();
+greenOriginal.dispose();
+
 const samples = [
     [[35, 38, 43], false, 'moulded plastic'],
     [[180, 188, 198], true, 'tin/silver leads'],
@@ -148,8 +161,13 @@ for (let index = 0; index < radiance.length; index += 4) {
     if (radiance[index] > 2) bright++;
     if (radiance[index] < 0.2) dark++;
 }
-assert.ok(bright > 0 && bright < radiance.length / 4 * 0.2, 'HDR softboxes are localized, not a uniform white dome');
+assert.equal(bright, 0, 'The environment supplies smooth fill, not duplicate bright light panels');
 assert.ok(dark > radiance.length / 4 * 0.5, 'The environment retains a dark hemisphere for reflection contrast');
+studioLight.intensity *= 100;
+const brighterLightEnvironment = createStudioEnvironment([studioLight], new THREE.Vector3());
+assert.deepEqual(brighterLightEnvironment.image.data, radiance,
+    'Increasing physical light power must not introduce a second bright emitter in the environment');
+brighterLightEnvironment.dispose();
 for (let index = 0; index < 512 * 128; index++) {
     assert.ok(radiance[index * 4] < 0.11, 'Environment softboxes are not duplicated on the opposite side of the board');
 }
@@ -158,4 +176,4 @@ studioLight.dispose();
 mask.dispose();
 original.dispose();
 for (const texture of Object.values(textures)) texture.dispose();
-console.log('PASS: isolated PCB finishes, component colour inference, face UVs and procedural HDR softboxes');
+console.log('PASS: isolated PCB finishes, component colour inference, face UVs and smooth studio fill');

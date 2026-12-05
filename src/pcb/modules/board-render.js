@@ -1,14 +1,15 @@
 import * as THREE from '../../../assets/vendor/three.module.js';
 import { ArcballController } from '../../shared/3d/ArcballController.js';
 import { BOARD_THICKNESS, RENDER_SAMPLES_MIN, RENDER_SAMPLES_MAX, RENDER_SAMPLES_DEFAULT,
-    RENDER_RESOLUTIONS, RENDER_RESOLUTION_DEFAULT, RENDER_TILE_SIZE, RENDER_MAX_PIXELS,
+    RENDER_RESOLUTIONS, RENDER_RESOLUTION_DEFAULT, RENDER_TILE_SIZE,
+    RENDER_GPU_TIMEOUT_MS, RENDER_PROGRESS_TIMEOUT_MS,
     RENDER_BACKGROUNDS, RENDER_BACKGROUND_DEFAULT, RENDER_REFLECTIVITY_DEFAULT } from './board3d-params.js';
 import { createSurfaceTextures, groupBoardEdges, addSurfaceUVs, addVertexColorAlpha, makeRenderMaterial, createStudioEnvironment } from './board-render-materials.js';
 
 /** @typedef {import('./board3d-scene.js').ThreeScene} ThreeScene */
 /** @typedef {'preview'|'preparing'|'rendering'|'finishing'|'complete'|'error'} RenderState */
 /** @typedef {'adjust'|'render'|'view'} RenderMode */
-/** @typedef {{state: RenderState, mode: RenderMode, message: string, samples: number, elapsedMs: number}} RenderProgress */
+/** @typedef {{state: RenderState, mode: RenderMode, message: string, samples: number, progress: number, elapsedMs: number}} RenderProgress */
 /**
  * @typedef {import('../../../assets/vendor/pathtracer.module.js').DenoiseMaterial & {uniforms: {
  * sigma: {value: number}, kSigma: {value: number}, threshold: {value: number},
@@ -49,17 +50,19 @@ export class BoardRender {
         this.floorMaterial = new THREE.MeshPhysicalMaterial({ metalness: 0,
             map: this.textures.floorColor, normalMap: this.textures.floorNormal,
             roughnessMap: this.textures.floorRoughness });
-        this.floorMaterial.normalScale.set(0.2, 0.2);
         this.floor = new FloorMesh(new THREE.PlaneGeometry(1, 1), this.floorMaterial);
         /** @type {keyof typeof RENDER_BACKGROUNDS} */
         this.background = RENDER_BACKGROUND_DEFAULT;
         this.reflectivity = RENDER_REFLECTIVITY_DEFAULT;
+        /** @type {number|null} */
+        this.floorRoughnessOverride = null;
         this.applyBackground(this.background);
         this.studio.add(this.floor);
         this.softboxes = [
-            new THREE.RectAreaLight(0xfff5e8, 6, 1, 1),
-            new THREE.RectAreaLight(0xdce8ff, 0.6, 1, 1),
-            new THREE.RectAreaLight(0xffffff, 0.8, 1, 1),
+            new THREE.RectAreaLight(0xfff9f2, 9, 1, 1),
+            new THREE.RectAreaLight(0xe9f1ff, 3, 1, 1),
+            new THREE.RectAreaLight(0xffffff, 1, 1, 1),
+            new THREE.RectAreaLight(0xe6efff, 4, 1, 1),
         ];
         this.softboxIntensities = this.softboxes.map(light => light.intensity);
         this.studio.add(...this.softboxes);
@@ -122,7 +125,7 @@ export class BoardRender {
         this.resizeObserver.observe(canvas);
         canvas.addEventListener('webglcontextlost', this.onContextLost = (/** @type {Event} */ event) => {
             event.preventDefault();
-            this.fail(new Error('GPU/WebGL context lost; the GPU may have reset. Reload the page and use a lower output resolution or turn off 2x AA.'));
+            this.fail(new Error('GPU/WebGL context lost; the GPU may have reset. Reload the page and use a lower output resolution or turn off High Quality.'));
         });
     }
 
@@ -150,13 +153,18 @@ export class BoardRender {
         const seconds = Math.floor(this.elapsedMs / 1000);
         const elapsed = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
         const message = this.startedAt !== null ? `${this.message} · Elapsed ${elapsed}` : this.message;
-        this.onProgress({ state: this.state, mode: this.mode, message, samples: this.samples, elapsedMs: this.elapsedMs });
+        const progress = this.state === 'preview' || this.state === 'error' ? 0
+            : Math.min(1, Math.max(0, this.samples / this.targetSamples));
+        this.onProgress({ state: this.state, mode: this.mode, message, samples: this.samples, progress, elapsedMs: this.elapsedMs });
     }
 
-    startTimer() {
-        this.startedAt = performance.now();
-        this.elapsedMs = 0;
-        this.timerWindow = this.hostWindow;
+    /** @param {boolean} [reset] */
+    startTimer(reset = true) {
+        if (reset || this.startedAt === null) {
+            this.startedAt = performance.now();
+            this.elapsedMs = 0;
+        }
+        this.timerWindow = window;
         this.elapsedTimer = this.timerWindow.setInterval(() => this.publishProgress(), 1000);
     }
 
@@ -187,31 +195,73 @@ export class BoardRender {
 
     get hostWindow() { return this.canvas.ownerDocument.defaultView || window; }
 
-    /** @param {number} version @returns {Promise<boolean>} */
-    waitForGpu(version) {
+    /** @param {string} phase @param {boolean} [checkFramebuffer] */
+    checkGpuErrors(phase, checkFramebuffer = false) {
         const gl = this.renderer.getContext();
-        const win = this.hostWindow;
+        const names = new Map([
+            [gl.INVALID_ENUM, 'INVALID_ENUM'],
+            [gl.INVALID_VALUE, 'INVALID_VALUE'],
+            [gl.INVALID_OPERATION, 'INVALID_OPERATION'],
+            [gl.INVALID_FRAMEBUFFER_OPERATION, 'INVALID_FRAMEBUFFER_OPERATION'],
+            [gl.OUT_OF_MEMORY, 'OUT_OF_MEMORY'],
+            [gl.CONTEXT_LOST_WEBGL, 'CONTEXT_LOST_WEBGL'],
+        ]);
+        const errors = new Set();
+        if (gl.isContextLost()) errors.add('CONTEXT_LOST_WEBGL');
+        if (checkFramebuffer && !gl.isContextLost()) {
+            const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+            if (status !== gl.FRAMEBUFFER_COMPLETE) errors.add(`Incomplete framebuffer (0x${status.toString(16)})`);
+        }
+        // Drain flags, but never let a faulty driver trap the UI in a loop.
+        for (let count = 0; count < 16; count++) {
+            const error = gl.getError();
+            if (error === gl.NO_ERROR) break;
+            errors.add(names.get(error) || `Unknown error (0x${error.toString(16)})`);
+            if (count === 15) errors.add('Error flags did not clear');
+        }
+        if (errors.size) {
+            const size = this.renderSize;
+            const output = size ? ` · ${size.renderWidth} x ${size.renderHeight} px` : '';
+            throw new Error(`GPU error during ${phase} (${Math.floor(this.samples)}/${this.targetSamples} samples${output}): ${[...errors].join(', ')}. Reload the page and try a lower output resolution or turn off High Quality.`);
+        }
+    }
+
+    /** @param {number} version @param {string} [phase] @returns {Promise<boolean>} */
+    waitForGpu(version, phase = 'GPU work') {
+        const gl = this.renderer.getContext();
+        // Finishing must survive closing the pop-out that hosts the canvas.
+        const win = window;
         return new Promise((resolve, reject) => {
+            this.checkGpuErrors(phase);
             const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
             if (!sync) { reject(new Error('Cannot monitor GPU progress. Reload the page and try a lower output resolution.')); return; }
+            const startedAt = performance.now();
             let timer = 0;
             const cleanup = () => {
                 win.clearTimeout(timer);
                 gl.deleteSync(sync);
-                this.cancelGpuWait = null;
+                if (this.cancelGpuWait === cancel) this.cancelGpuWait = null;
             };
             const cancel = () => { cleanup(); resolve(false); };
             this.cancelGpuWait = cancel;
             const poll = () => {
-                if (version !== this.version || this.disposed || !this.active) { cancel(); return; }
-                const status = gl.clientWaitSync(sync, 0, 0);
-                if (status === gl.WAIT_FAILED) {
+                if (version !== this.version || this.disposed || (!this.active && this.state !== 'finishing')) { cancel(); return; }
+                try {
+                    const status = gl.clientWaitSync(sync, 0, 0);
+                    if (status === gl.WAIT_FAILED) {
+                        throw new Error('GPU progress check failed. Reload the page and try a lower output resolution.');
+                    }
+                    if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) {
+                        this.checkGpuErrors(`${phase} completion`);
+                        cleanup();
+                        resolve(true);
+                    } else if (performance.now() - startedAt >= RENDER_GPU_TIMEOUT_MS) {
+                        throw new Error(`GPU work did not complete within ${RENDER_GPU_TIMEOUT_MS / 1000} seconds (at ${Math.floor(this.samples)}/${this.targetSamples} samples). The GPU may have stalled. Reload the page and try a lower output resolution or turn off High Quality.`);
+                    } else timer = win.setTimeout(poll, 8);
+                } catch (error) {
                     cleanup();
-                    reject(new Error('GPU progress check failed. Reload the page and try a lower output resolution.'));
-                } else if (status === gl.ALREADY_SIGNALED || status === gl.CONDITION_SATISFIED) {
-                    cleanup();
-                    resolve(true);
-                } else timer = win.setTimeout(poll, 8);
+                    reject(error);
+                }
             };
             gl.flush();
             timer = win.setTimeout(poll, 0);
@@ -255,20 +305,38 @@ export class BoardRender {
     /** @param {number} reflectivity */
     setReflectivity(reflectivity) {
         if (!Number.isInteger(reflectivity) || reflectivity < 0 || reflectivity > 100) {
-            throw new RangeError('Background reflectivity must be an integer from 0 to 100.');
+            throw new RangeError('Floor reflectivity must be an integer from 0 to 100.');
         }
         this.reflectivity = reflectivity;
         if (this.mode === 'adjust') this.preview();
     }
 
-    /** @param {keyof typeof RENDER_BACKGROUNDS} background @param {number} [reflectivity] */
-    applyBackground(background, reflectivity = this.reflectivity) {
+    get floorRoughness() { return this.floorRoughnessOverride ?? Math.round(RENDER_BACKGROUNDS[this.background].roughness * 100); }
+
+    /** @param {number} roughness */
+    setFloorRoughness(roughness) {
+        if (!Number.isInteger(roughness) || roughness < 0 || roughness > 100) {
+            throw new RangeError('Floor roughness must be an integer from 0 to 100.');
+        }
+        this.floorRoughnessOverride = roughness;
+        if (this.mode === 'adjust') this.preview();
+    }
+
+    /** @param {keyof typeof RENDER_BACKGROUNDS} background @param {number} [reflectivity] @param {number} [roughness] */
+    applyBackground(background, reflectivity = this.reflectivity, roughness = this.floorRoughness) {
         const preset = RENDER_BACKGROUNDS[background];
         this.scene.background = new THREE.Color(preset.background);
         this.previewScene.background = this.scene.background;
         const amount = reflectivity / 100;
         this.floorMaterial.color.set(preset.floor);
-        this.floorMaterial.roughness = preset.roughness * (1 - amount) + 0.5 * amount;
+        this.floorMaterial.roughness = roughness / 100;
+        const textured = roughness > 0;
+        if ((this.floorMaterial.normalMap !== null) !== textured) this.floorMaterial.needsUpdate = true;
+        this.floorMaterial.map = textured ? this.textures.floorColor : null;
+        this.floorMaterial.normalMap = textured ? this.textures.floorNormal : null;
+        this.floorMaterial.roughnessMap = textured ? this.textures.floorRoughness : null;
+        const normalStrength = 0.2 * Math.min(1, roughness / (preset.roughness * 100));
+        this.floorMaterial.normalScale.set(normalStrength, normalStrength);
         this.floorMaterial.specularIntensity = preset.specularIntensity;
         this.floorMaterial.reflectivity = amount;
     }
@@ -280,15 +348,12 @@ export class BoardRender {
         const outputHeight = Math.max(1, Math.round(height * scale));
         const factor = this.supersampling ? 2 : 1;
         const renderWidth = outputWidth * factor, renderHeight = outputHeight * factor;
-        if (renderWidth * renderHeight > RENDER_MAX_PIXELS) {
-            throw new Error(`The requested ${renderWidth} x ${renderHeight} render exceeds the ${RENDER_MAX_PIXELS.toLocaleString()}-pixel GPU safety limit. Use 2048 without 2x AA, or 1024 with 2x AA.`);
-        }
         const gl = this.renderer.getContext();
         const viewport = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
         const limit = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
             viewport[0], viewport[1]);
         if (renderWidth > limit || renderHeight > limit) {
-            throw new Error(`The requested ${renderWidth} x ${renderHeight} render exceeds this GPU's ${limit}-pixel limit. Choose a lower output resolution or turn off 2x AA.`);
+            throw new Error(`The requested ${renderWidth} x ${renderHeight} render exceeds this GPU's ${limit}-pixel limit. Choose a lower output resolution or turn off High Quality.`);
         }
         return { width: outputWidth, height: outputHeight, renderWidth, renderHeight };
     }
@@ -302,9 +367,9 @@ export class BoardRender {
         this.preview('Board updated. Position the wireframe, then click Render.');
     }
 
-    /** @param {boolean} active */
-    setActive(active) {
-        if (!active && this.busy) this.stopRendering();
+    /** @param {boolean} active @param {boolean} [finishOnHide] */
+    setActive(active, finishOnHide = false) {
+        if (!active && this.busy) void this.stopRendering(finishOnHide);
         this.active = active;
         this.controls.enabled = active && this.mode === 'adjust';
         if (active) {
@@ -313,7 +378,7 @@ export class BoardRender {
         } else {
             this.interacting = false;
             this.controls.cancelInteraction();
-            this.stop();
+            if (!finishOnHide || this.state !== 'finishing') this.stop();
         }
     }
 
@@ -321,11 +386,16 @@ export class BoardRender {
         if (!this.active || this.disposed) return;
         this.controls.handleResize();
         if (this.mode === 'adjust') this.preview();
-        else if (this.mode === 'view') this.present();
+        else if (this.mode === 'view') {
+            try {
+                this.present();
+                this.checkGpuErrors('Image presentation');
+            } catch (error) { this.fail(error); }
+        }
     }
 
     /** @param {string} [message] */
-    preview(message = `Position the wireframe, then click Render. ${this.targetSamples} ${this.targetSamples === 1 ? 'sample' : 'samples'}; ${this.outputResolution} px long edge${this.supersampling ? '; 2x AA' : ''}.`) {
+    preview(message = `Position the wireframe, then click Render. ${this.targetSamples} ${this.targetSamples === 1 ? 'sample' : 'samples'}; ${this.outputResolution} px long edge${this.supersampling ? '; High Quality' : ''}.`) {
         this.stop();
         this.startedAt = null;
         this.elapsedMs = 0;
@@ -480,14 +550,15 @@ export class BoardRender {
         // produces a specular highlight at its front-right target.
         this.highlight.position.copy(target.position).addScaledVector(eye.setY(0), -distance);
         this.highlight.position.y += side * height;
-        this.highlight.intensity = this.highlight.position.distanceToSquared(target.position) * 0.69640284375;
-        Object.assign(this.highlight, { radius: span * 0.09 });
+        this.highlight.intensity = this.highlight.position.distanceToSquared(target.position) * 0.09;
+        Object.assign(this.highlight, { radius: span * 0.2 });
         this.camera.updateMatrixWorld();
         const reflection = new THREE.Matrix4().makeScale(1, -1, 1).setPosition(0, 2 * this.floor.position.y, 0);
-        const projection = this.camera.projectionMatrix.clone().multiply(this.camera.matrixWorldInverse).multiply(reflection);
-        const e = projection.elements;
+        const projection = this.camera.projectionMatrix.clone().multiply(this.camera.matrixWorldInverse);
+        const reflectedProjection = projection.clone().multiply(reflection);
         for (const [index, [x, y, z, width, height]] of [
-            [-0.55, 0.85, 0.85, 0.9, 0.65], [0.9, 1.1, -0.4, 1.0, 0.8], [0.2, 0.9, -1.2, 0.5, 0.9],
+            [-0.8, 0.6, -0.5, 0.65, 0.9], [0.15, 0.55, 1.2, 1.1, 0.65], [0.2, 0.9, -1.2, 0.5, 0.9],
+            [1, 0.7, -0.65, 0.55, 1],
         ].entries()) {
             const light = /** @type {THREE.RectAreaLight & {position: THREE.Vector3}} */ (this.softboxes[index]);
             light.position.copy(center).addScaledVector(right, x * span).addScaledVector(forward, z * span);
@@ -496,28 +567,41 @@ export class BoardRender {
             light.height = height * span;
             const distanceSq = light.position.distanceToSquared(center);
             const radius = Math.hypot(light.width, light.height) / 2 + span * 0.05;
+            const windowLight = index === 0 || index === 3;
             let shortest = Infinity;
             const shift = new THREE.Vector3();
-            // Move the entire emitter outside a side of the floor's mirrored
-            // frustum. Keep its height, and exclude its environment image too.
+            // Move horizontally so emitters clear both frames without changing
+            // their height or crossing through the floor.
             for (const axis of [0, 1]) for (const sign of [-1, 1]) {
-                const plane = new THREE.Plane();
-                plane.normal.set(e[3] + sign * e[axis], e[7] + sign * e[axis + 4], e[11] + sign * e[axis + 8]);
-                plane.constant = e[15] + sign * e[axis + 12];
-                plane.normalize();
-                const horizontal = Math.hypot(plane.normal.x, plane.normal.z);
-                if (horizontal < 1e-6) continue;
-                const separation = Math.max(plane.distanceToPoint(light.position),
-                    plane.normal.dot(light.position.clone().sub(center))) + radius;
-                const distance = Math.max(0, separation) / horizontal;
+                const planes = [projection, reflectedProjection].map(matrix => {
+                    const e = matrix.elements;
+                    const plane = new THREE.Plane();
+                    plane.normal.set(e[3] + sign * e[axis], e[7] + sign * e[axis + 4], e[11] + sign * e[axis + 8]);
+                    plane.constant = e[15] + sign * e[axis + 12];
+                    return plane.normalize();
+                });
+                const direction = windowLight ? right.clone().multiplyScalar(index === 0 ? 1 : -1)
+                    : planes[0].normal.clone().setY(0);
+                const length = direction.length();
+                if (length < 1e-6) continue;
+                direction.divideScalar(length);
+                const rate = planes[0].normal.dot(direction);
+                if (rate < 1e-6) continue;
+                const separation = Math.max(...planes.map(plane => Math.max(plane.distanceToPoint(light.position),
+                    plane.normal.dot(light.position.clone().sub(center))))) + radius;
+                const distance = Math.max(0, separation) / rate;
                 if (distance < shortest) {
                     shortest = distance;
-                    shift.copy(plane.normal).setY(0).multiplyScalar(-distance / horizontal);
+                    shift.copy(direction).multiplyScalar(-distance);
                 }
             }
-            if (!Number.isFinite(shortest)) throw new Error('Cannot place studio lights outside the reflected camera view.');
+            if (!Number.isFinite(shortest)) throw new Error('Cannot place studio lights outside the camera view.');
             light.position.add(shift);
-            light.intensity = this.softboxIntensities[index] * light.position.distanceToSquared(center) / distanceSq;
+            const distanceRatio = light.position.distanceToSquared(center) / distanceSq;
+            // At fixed height, sideways window movement also reduces the
+            // cosine of the illumination angle on the horizontal board.
+            light.intensity = this.softboxIntensities[index] * distanceRatio
+                * (windowLight ? Math.sqrt(distanceRatio) : 1);
             light.lookAt(center);
         }
         this.studio.visible = true;
@@ -545,13 +629,15 @@ export class BoardRender {
         const targetSamples = this.targetSamples;
         const background = this.background;
         const reflectivity = this.reflectivity;
+        const roughness = this.floorRoughness;
         const unit = targetSamples === 1 ? 'sample' : 'samples';
         this.samples = 0;
         this.startTimer();
         this.report('preparing', 'Preparing render and shaders…');
         try {
+            this.checkGpuErrors('Render preparation');
             const size = this.getRenderSize();
-            const { WebGLPathTracer, DenoiseMaterial, FullScreenQuad } = await import('../../../assets/vendor/pathtracer.module.js');
+            const { WebGLPathTracer, DenoiseMaterial, FullScreenQuad, PhysicalCamera } = await import('../../../assets/vendor/pathtracer.module.js');
             if (version !== this.version || this.disposed || !this.active) return;
             for (let frame = 0; frame < 2; frame++) {
                 await new Promise(resolve => this.hostWindow.requestAnimationFrame(resolve));
@@ -562,17 +648,33 @@ export class BoardRender {
             this.renderer.setSize(size.renderWidth, size.renderHeight, false);
             const gl = this.renderer.getContext();
             if (gl.drawingBufferWidth !== size.renderWidth || gl.drawingBufferHeight !== size.renderHeight) {
-                throw new Error('The GPU could not allocate the requested render size. Choose a lower output resolution or turn off 2x AA.');
+                throw new Error('The GPU could not allocate the requested render size. Choose a lower output resolution or turn off High Quality.');
             }
             this.renderSize = size;
             this.camera.aspect = size.width / size.height;
             this.camera.updateProjectionMatrix();
             this.scene.overrideMaterial = null;
-            this.applyBackground(background, reflectivity);
+            this.applyBackground(background, reflectivity, roughness);
             this.positionStudio();
             this.environment?.dispose();
             this.environment = createStudioEnvironment(this.softboxes, this.bounds.getCenter(new THREE.Vector3()));
             this.scene.environment = this.environment;
+            const renderCamera = new PhysicalCamera();
+            renderCamera.copy(this.camera);
+            const focus = this.bounds.getCenter(new THREE.Vector3());
+            const boardSize = this.bounds.getSize(new THREE.Vector3());
+            const towardCamera = this.camera.position.clone().sub(focus).setY(0).normalize();
+            focus.x += towardCamera.x * boardSize.x * 0.2;
+            focus.z += towardCamera.z * boardSize.z * 0.2;
+            focus.y = this.camera.position.y >= BOARD_THICKNESS / 2 ? BOARD_THICKNESS : 0;
+            renderCamera.focusDistance = Math.max(this.camera.near * 2,
+                focus.sub(this.camera.position).dot(this.camera.getWorldDirection(new THREE.Vector3())));
+            // The shader converts aperture mm to metres; PCB scene units are mm.
+            renderCamera.bokehSize = boardSize.length() * 0.018 * 1000;
+            renderCamera.apertureBlades = 0;
+            renderCamera.apertureRotation = 0;
+            renderCamera.anamorphicRatio = 1;
+            renderCamera.updateMatrixWorld();
             if (!this.tracer) {
                 this.tracer = new WebGLPathTracer(this.renderer);
                 this.tracer.bounces = 5;
@@ -587,22 +689,28 @@ export class BoardRender {
                 this.denoiseQuad = new FullScreenQuad(this.denoiseMaterial);
             }
             this.tracer.tiles.set(Math.ceil(size.renderWidth / RENDER_TILE_SIZE), Math.ceil(size.renderHeight / RENDER_TILE_SIZE));
-            this.tracer.setScene(this.scene, this.camera);
+            this.tracer.setScene(this.scene, renderCamera);
             this.tracer.reset();
-            const output = `${size.width} x ${size.height} px${size.renderWidth > size.width ? ' · 2x AA' : ''}`;
+            this.checkGpuErrors('Render setup');
+            const output = `${size.width} x ${size.height} px${size.renderWidth > size.width ? ' · High Quality' : ''}`;
+            let lastProgressAt = performance.now();
             this.report('rendering', `Rendering · 0/${targetSamples} ${unit} · ${output}`);
             const sample = async () => {
                 this.frame = 0;
                 if (version !== this.version || this.disposed || !this.active || !this.tracer) return;
                 try {
                     this.tracer.renderSample();
+                    if (this.tracer.samples > this.samples) lastProgressAt = performance.now();
+                    else if (performance.now() - lastProgressAt >= RENDER_PROGRESS_TIMEOUT_MS) {
+                        throw new Error(`${this.tracer.isCompiling ? 'Shader compilation' : 'Rendering'} made no progress for ${RENDER_PROGRESS_TIMEOUT_MS / 1000} seconds (at ${Math.floor(this.samples)}/${targetSamples} samples). Reload the page and try a lower output resolution or turn off High Quality.`);
+                    }
                     this.samples = this.tracer.samples;
                     const complete = this.samples >= targetSamples;
                     if (this.samples >= 1) this.present();
                     else this.renderer.render(this.scene, this.camera);
                     this.report(complete ? 'finishing' : 'rendering',
                         `${complete ? 'Finishing image…' : this.tracer.isCompiling ? 'Compiling shaders…' : 'Rendering'} · ${Math.floor(this.samples)}/${targetSamples} ${unit} · ${output}`);
-                    if (!await this.waitForGpu(version)) return;
+                    if (!await this.waitForGpu(version, 'Sampling and presentation')) return;
                     if (complete) {
                         if (await this.finishImage(version)) {
                             this.report('complete', `Render complete · ${Math.floor(this.samples)}/${targetSamples} ${unit} · ${output}`);
@@ -618,19 +726,27 @@ export class BoardRender {
         }
     }
 
-    stopRendering() {
-        if (!this.busy) return;
+    /** @param {boolean} [finish] */
+    async stopRendering(finish = true) {
+        if (!this.busy || (finish && this.state === 'finishing')) return;
         this.stop();
+        const version = this.version;
         try {
             if (!this.denoisedReady) this.clearDenoisedImage();
-            this.present();
             const size = this.renderSize;
-            const output = size ? ` · ${size.width} x ${size.height} px${size.renderWidth > size.width ? ' · 2x AA' : ''}` : '';
+            const output = size ? ` · ${size.width} x ${size.height} px${size.renderWidth > size.width ? ' · High Quality' : ''}` : '';
+            if (finish && this.samples >= 1) {
+                this.startTimer(false);
+                this.report('finishing', `Finishing up… · ${Math.floor(this.samples)} samples${output}`);
+                if (!await this.waitForGpu(version, 'Stop finishing') || !await this.finishImage(version, true)) return;
+            }
+            this.present();
+            this.checkGpuErrors('Stopped image presentation');
             this.report('complete', this.samples >= 1
                 ? `Render stopped · ${Math.floor(this.samples)} samples${output}. Image can be saved.`
                 : 'Render stopped before the first sample. Click Render to try again, or Adjust to reposition.');
         } catch (error) {
-            if (!this.disposed) this.fail(error);
+            if (version === this.version && !this.disposed) this.fail(error);
         }
     }
 
@@ -644,9 +760,9 @@ export class BoardRender {
         this.denoiseQuad.render(this.renderer);
     }
 
-    /** @param {number} version @returns {Promise<boolean>} */
-    async finishImage(version) {
-        if (this.samples < 4) return true;
+    /** @param {number} version @param {boolean} [allowLowSamples] @returns {Promise<boolean>} */
+    async finishImage(version, allowLowSamples = false) {
+        if (this.samples < 1 || (!allowLowSamples && this.samples < 4)) return true;
         if (!this.renderSize || !this.tracer || !this.denoiseMaterial || !this.denoiseQuad) {
             throw new Error('The rendered image is not ready for denoising.');
         }
@@ -663,23 +779,32 @@ export class BoardRender {
                 target.scissor.set(x, y, Math.min(RENDER_TILE_SIZE, width - x), Math.min(RENDER_TILE_SIZE, height - y));
                 this.denoiseMaterial.uniforms.map.value = this.tracer.target.texture;
                 this.denoiseMaterial.uniforms.kSigma.value = 1.5;
-                this.renderer.setRenderTarget(target);
-                try { this.denoiseQuad.render(this.renderer); }
+                try {
+                    this.renderer.setRenderTarget(target);
+                    this.checkGpuErrors('Denoise target setup', true);
+                    this.denoiseQuad.render(this.renderer);
+                }
                 finally { this.renderer.setRenderTarget(null); }
                 this.present();
-                if (!await this.waitForGpu(version)) return false;
+                if (!await this.waitForGpu(version, `Denoising tile (${x}, ${y})`)) return false;
             }
         }
         this.denoisedReady = true;
         this.present();
-        return this.waitForGpu(version);
+        return this.waitForGpu(version, 'Finished image presentation');
     }
 
     /** @param {(blob: Blob|null) => void} callback */
     captureBlob(callback) {
         if (!this.tracer || this.samples < 1 || !this.renderSize) throw new Error('Render an image before saving.');
         if (this.state !== 'complete') throw new Error('Stop the render or wait for it to finish before saving.');
-        this.present();
+        try {
+            this.present();
+            this.checkGpuErrors('PNG export');
+        } catch (error) {
+            this.fail(error);
+            throw error;
+        }
         const output = this.canvas.ownerDocument.createElement('canvas');
         output.width = this.renderSize.width;
         output.height = this.renderSize.height;

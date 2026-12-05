@@ -116,8 +116,8 @@ distribution formats when updating:
 - `three.module.js`: bundle the core export list below as minified ESM, with
   `// @ts-nocheck` and the package's full MIT license prepended. Retain dependency
   license comments with esbuild's `--legal-comments=inline`.
-- `pathtracer.module.js`: bundle an entry exporting `WebGLPathTracer` and
-  `DenoiseMaterial` from `three-gpu-pathtracer@0.0.24` and `FullScreenQuad` from
+- `pathtracer.module.js`: bundle an entry exporting `WebGLPathTracer`,
+  `DenoiseMaterial` and `PhysicalCamera` from `three-gpu-pathtracer@0.0.24` and `FullScreenQuad` from
   `three/addons/postprocessing/Pass.js`, using
   `three-mesh-bvh@0.9.2`, esbuild 0.28.2, minified browser ESM and inline legal
   comments. Resolve bare `three` imports as external `./three.module.js`, not
@@ -159,6 +159,16 @@ Its coordinate-scaled ray-origin step must remain smaller than the render
 snapshot's micron-spaced layers: the original offset skipped copper beneath
 transparent solder mask at ordinary board coordinates, producing sharp,
 coordinate-dependent missing-fill regions.
+The offset has a minimum of `1e-5` scene units (10 nm in the millimetre
+scene), preventing near-origin self-shadowing while remaining far below the
+micron-scale layer spacing. The existing coordinate scaling is otherwise unchanged.
+The BVH triangle test retains barycentric edge tolerance but rejects negative
+ray distances. Its upstream `1e-5` tolerance also admitted hits just behind the
+ray origin; near zero coordinates that exceeded the smaller ray offset and
+produced a square self-intersection artifact on otherwise blank boards.
+The denoiser skips non-finite HDR samples and reconstructs an invalid centre
+from valid neighbors, preventing one invalid pixel from contaminating the filter
+footprint. It leaves the pixel unresolved if the entire footprint is invalid.
 
 Rebuild both bundles from an isolated dependency directory (PowerShell):
 
@@ -198,7 +208,7 @@ used by the JavaScript code.
 > controls addon is bundled). If the viewer starts using new three.js features
 > (e.g. `RoomEnvironment` / `PMREMGenerator` for prefiltered environment
 > reflections), add the symbols to the entry's export list and re-vendor. Full
-> baseline viewer export list (the Render prototype additionally requires the
+> baseline viewer export list (Photo View additionally requires the
 > path-tracer imports described above): `AmbientLight, Box3, BufferGeometry, CanvasTexture,
 > Color, DirectionalLight, DoubleSide, EquirectangularReflectionMapping,
 > Float32BufferAttribute, Group, LinearFilter, LinearMipmapLinearFilter, Mesh,
