@@ -140,6 +140,16 @@ for (const excluded of [false, true]) {
     assert.equal(compact.pcb.design.epc, excluded);
     assert.equal(validateProject(compact).pcb.design.excludeSameFootprintPadClearance, excluded);
 }
+for (const enabled of [false, true]) {
+    const project = structuredClone(longProject);
+    project.pcb.design.checkAngles = enabled;
+    const compact = compactProjectAliases(project);
+    assert.equal(compact.pcb.design.ca, enabled);
+    assert.equal(validateProject(compact).pcb.design.checkAngles, enabled);
+}
+const invalidAngles = structuredClone(longProject);
+invalidAngles.pcb.design.checkAngles = 'false';
+assert.throws(() => validateProject(invalidAngles), /Expected a boolean.*[\s\S]*pcb.design.checkAngles/);
 const invalidExclusion = structuredClone(longProject);
 invalidExclusion.pcb.design.excludeSameFootprintPadClearance = 'true';
 assert.throws(() => validateProject(invalidExclusion), /Expected a boolean.*[\s\S]*pcb.design.excludeSameFootprintPadClearance/);

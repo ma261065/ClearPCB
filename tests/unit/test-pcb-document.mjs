@@ -286,7 +286,7 @@ const grid = { gridSize: 0.123456, gridStyle: 'dots', units: 'inch', gridVisible
 const expectedSnapshot = compactProjectAliases({ pcb: {
     stackup: defaultPcbStackup(), board: normalizedDimensions,
     design: { trackWidth: 0.2, clearance: 0.123, viaDiameter: 0.3, viaDrill: 0.15, units: 'inch', router: 'pathfinder',
-        excludeSameFootprintPadClearance: false },
+        excludeSameFootprintPadClearance: false, checkAngles: true },
     panelization: expectedPanel, settings: grid, ...snapshotModel.serializeEntities(),
     placements: { U1: { x: 3.123, y: -4.235, rotation: 90, side: 'bottom', refVisible: false, refDx: 0.123 } },
 } }).pcb;

@@ -30,24 +30,28 @@ export const scenarios = [{
         assert.equal(await checkbox.isChecked(), false);
         await waitForRule('clearance');
         await page.locator('#pcbDrcStatus').click();
+        await waitForRule('clearance');
         await panel.locator('.drc-item').waitFor();
         assert.equal(await page.locator('#ribbonPCB #pcbExcludeSameFootprintPadClearance').count(), 0);
         const position = await checkbox.evaluate(input => {
-            const panel = input.closest('#pcbDrcSlidePanel');
-            return { optionsBottom: panel.querySelector('.drc-panel-options').getBoundingClientRect().bottom,
-                resultsTop: panel.querySelector('.drc-slide-body').getBoundingClientRect().top };
+            const row = input.closest('li');
+            return { previousHeading: row.previousElementSibling.querySelector('.drc-group-label').textContent,
+                nextIsIssue: row.nextElementSibling.classList.contains('drc-item') };
         });
-        assert.ok(position.optionsBottom <= position.resultsTop, 'Checkbox is above the scrolling results');
+        assert.deepEqual(position, { previousHeading: 'Clearance (1)', nextIsIssue: true },
+            'Checkbox is under the Clearance heading and before its results');
         assert.equal(await notice.isVisible(), false);
         assert.match(await panel.locator('.drc-item-text').textContent(), /Clearance 0.200 mm/);
         await panel.locator('.drc-item').click();
         await waitForPage(page, () => window.bootstrap.pcbApp.getLayerGroup('drc-overlay')?.childElementCount > 0);
         await checkbox.check();
         await waitForRule(null);
+        assert.equal(await page.evaluate(() => document.activeElement?.id), 'pcbExcludeSameFootprintPadClearance',
+            'Refreshing the results preserves checkbox focus');
         assert.equal(await notice.textContent(), 'Same-footprint pad clearance excluded');
         assert.equal(await notice.isVisible(), true, 'Exclusion is disclosed even when DRC is clear');
         assert.equal(await panel.locator('.drc-item').count(), 0);
-        assert.equal(await page.locator('#pcbDrcLabel').textContent(), 'No DRC errors');
+        assert.equal(await page.locator('#pcbDrcLabel').textContent(), '0 problems');
         assert.equal(await page.evaluate(() => window.bootstrap.pcbApp.getLayerGroup('drc-overlay').childElementCount), 0);
         await page.evaluate(() => window.bootstrap.pcbApp.refreshPcbRibbon());
         assert.equal(await checkbox.isChecked(), true, 'Ribbon refresh retains the model preference');
@@ -74,5 +78,78 @@ export const scenarios = [{
         await waitForRule('short');
         assert.equal(await notice.isVisible(), true);
         assert.match(await panel.locator('.drc-item-text').textContent(), /Shorted nets: A and B/);
+    },
+}, {
+    name: 'drc-track-angle-checkbox-persists-and-controls-warnings',
+    async run(page, url) {
+        await openPcb(page, url);
+        await page.evaluate(async () => {
+            const { Track } = await import('/src/shapes/track.js');
+            const app = window.bootstrap.pcbApp;
+            app.pcbDocument.tracks.push(new Track({ id: 'angle-test', points: [
+                { x: 20, y: -20 }, { x: 30, y: -19.8 },
+            ] }));
+            app.setActiveRibbonTab('pcb-design');
+        });
+        const waitForWarnings = count => waitForPage(page, async count => {
+            const { getDrcPresentation } = await import('/src/pcb/modules/drc-state.js');
+            const drc = getDrcPresentation(window.bootstrap.pcbApp);
+            return !drc.pending && drc.violations.filter(item => item.rule === 'track-angle').length === count;
+        }, count);
+        await waitForWarnings(1);
+        await page.locator('#pcbDrcStatus').click();
+        await waitForWarnings(1);
+        const panel = page.locator('#pcbDrcSlidePanel');
+        const checkbox = panel.getByLabel('Check Angles', { exact: true });
+        assert.equal(await checkbox.isChecked(), true);
+        assert.equal(await panel.locator('.drc-group-label').filter({ hasText: 'Angles' }).textContent(), 'Angles (1)');
+        assert.match(await panel.locator('.drc-item-text').textContent(), /^Track \(Top\): /);
+        assert.equal(await checkbox.evaluate(input => input.closest('li').nextElementSibling.classList.contains('drc-item')), true,
+            'The checkbox is at the top of the Angles section, before its warnings');
+        assert.equal(await page.locator('#pcbDrcLabel').textContent(), '1 problem');
+        await panel.locator('.drc-item').click();
+        await waitForPage(page, () => window.bootstrap.pcbApp.getLayerGroup('drc-overlay')?.childElementCount === 1);
+        await waitForWarnings(1);
+        await page.evaluate(async () => {
+            const { getDrcPresentation } = await import('/src/pcb/modules/drc-state.js');
+            const app = window.bootstrap.pcbApp;
+            document.getElementById('pcbDrcCheckAngles').addEventListener('change', () => {
+                const drc = getDrcPresentation(app);
+                window.__angleDisableSnapshot = {
+                    pending: drc.pending, warnings: drc.violations.filter(item => item.rule === 'track-angle').length,
+                    selected: drc.selectedId, markers: app.getLayerGroup('drc-overlay').childElementCount,
+                    label: document.getElementById('pcbDrcLabel').textContent,
+                    focused: document.activeElement?.id,
+                };
+            }, { once: true });
+        });
+        await checkbox.uncheck();
+        assert.deepEqual(await page.evaluate(() => window.__angleDisableSnapshot), {
+            pending: false, warnings: 0, selected: null, markers: 0,
+            label: '0 problems', focused: 'pcbDrcCheckAngles',
+        }, 'Disabling clears warnings and markers synchronously without starting a check or losing focus');
+        await waitForWarnings(0);
+        assert.equal(await checkbox.isChecked(), false, 'Control remains available without warnings');
+        assert.equal(await panel.locator('.drc-group-label').filter({ hasText: 'Angles' }).textContent(), 'Angles (0)');
+        assert.equal(await page.locator('#pcbDrcLabel').textContent(), '0 problems');
+        assert.equal(await page.evaluate(() => window.bootstrap.pcbApp.getLayerGroup('drc-overlay').childElementCount), 0);
+        const persisted = await page.evaluate(async () => {
+            const { PcbDocument } = await import('/src/core/PcbDocument.js');
+            const { normalizePcbSection } = await import('/src/core/project-field-aliases.js');
+            const app = window.bootstrap.pcbApp, saved = app.pcbDocument.serialize();
+            const restored = new PcbDocument();
+            restored.load(saved);
+            app.refreshPcbRibbon();
+            return {
+                saved: normalizePcbSection(saved).design.checkAngles,
+                restored: restored.designSettings.values.checkAngles,
+                defaults: JSON.parse(localStorage.getItem('clearpcb_pcb_design_params')).checkAngles,
+            };
+        });
+        assert.deepEqual(persisted, { saved: false, restored: false, defaults: false });
+        assert.equal(await checkbox.isChecked(), false, 'Ribbon refresh retains the model setting');
+        await checkbox.check();
+        await waitForWarnings(1);
+        assert.equal(await page.locator('#pcbDrcLabel').textContent(), '1 problem');
     },
 }];

@@ -6,7 +6,7 @@ import { clearSelectionInteractionUi } from './selection-interaction.js';
 import { getPcbSelection } from './selection-registry.js';
 import { isBoardOutlineSelected } from './board-outline-resize.js';
 import { hasTrackEdit } from './track-select.js';
-import { commitSameFootprintPadClearanceExclusion } from './design-settings.js';
+import { commitCheckAngles, commitSameFootprintPadClearanceExclusion } from './design-settings.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../core/PcbDocument.js').PcbDocument} PcbDocument */
 /** @typedef {{net: string, x1: number, y1: number, x2: number, y2: number, failed?: boolean}} Ratline */
@@ -46,6 +46,8 @@ export function getDrcPresentation(app) {
             }),
             sameFootprintPadClearanceExcluded: () => app.pcbDocument.designSettings.values.excludeSameFootprintPadClearance,
             setSameFootprintPadClearanceExcluded: excluded => commitSameFootprintPadClearanceExclusion(app, excluded),
+            checkAnglesEnabled: () => app.pcbDocument.designSettings.values.checkAngles,
+            setCheckAnglesEnabled: enabled => commitCheckAngles(app, enabled),
             clearBoardSelection: () => {
                 if (!getPcbSelection(app).length && !isBoardOutlineSelected(app) && !hasTrackEdit(app)) return;
                 clearSelectionInteractionUi(app);
@@ -57,7 +59,7 @@ export function getDrcPresentation(app) {
             getViewport: () => {
                 const vp = app.viewport;
                 return vp ? {
-                    viewBox: vp.viewBox, svg: vp.svg, scale: vp.scale,
+                    viewBox: vp.viewBox, svg: vp.svg, container: vp.container, scale: vp.scale,
                     worldToScreen: vp.worldToScreen ? point => vp.worldToScreen(point) : null,
                     updateViewBox: () => vp._updateViewBox?.(),
                     notifyViewChanged: () => vp._notifyViewChanged?.(),
@@ -106,6 +108,11 @@ export function drcShouldRun(app) {
 export function scheduleDrc(app) {
     refreshSelectedDrcMarker(app);
     scheduleDrcRefresh(app);
+}
+
+/** @param {PcbEditor} app */
+export function hideDrcAngleWarnings(app) {
+    peekDrcPresentation(app)?.hideAngleWarnings();
 }
 
 /** @param {PcbEditor} app */

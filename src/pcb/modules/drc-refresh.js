@@ -34,6 +34,7 @@ const deferred = app => {
  */
 export const drcRulesFor = app => ({ ...app.getRoutingParams(), minAnnularRing: PCB_MIN_VIA_ANNULAR_RING,
     excludeSameFootprintPadClearance: app.pcbDocument.designSettings.values.excludeSameFootprintPadClearance,
+    checkAngles: app.pcbDocument.designSettings.values.checkAngles,
     ratlines: collectDrcRatlines(app) });
 /** @param {DrcRefreshState} state */
 const stopWaiting = state => { state.waiting = false; };

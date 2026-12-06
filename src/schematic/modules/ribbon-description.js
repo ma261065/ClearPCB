@@ -283,6 +283,11 @@ export function createSchematicRibbonDescription(app) {
                         ],
                     },
                     {
+                        title: 'Search',
+                        className: 'ribbon-group--component-search',
+                        items: [{ kind: 'slot', id: 'schematicComponentSearch', className: 'component-search' }],
+                    },
+                    {
                         title: 'Clipboard',
                         items: [
                             B('ribbonCut', '✂ Cut', 'Cut (Ctrl+X)', { disabled: () => app.selection?.getSelection?.().length === 0, run: () => cutSelection(app) }),

@@ -56,6 +56,7 @@ function componentDefinition(definition) {
         footprintName: definition.footprintName,
         footprintShapes: definition.footprintShapes,
         footprintBBox: definition.footprintBBox,
+        footprintOrigin: definition.footprintOrigin,
         manufacturer: definition.manufacturer,
         mpn: definition.mpn,
         supplierPartNumbers: definition.supplier_part_numbers,

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { PcbDocument } from '../../src/core/PcbDocument.js';
 import { Track } from '../../src/shapes/track.js';
+import { resolveTrackSegments } from '../../src/shapes/track-geometry.js';
 import { PCB_LAYERS } from '../../src/pcb/modules/layers.js';
 import { getNetTooltipElement, updateNetTooltip } from '../../src/pcb/modules/net-tooltip.js';
+import { runDRC } from '../../src/pcb/modules/drc.js';
 import { fakeElement, installFakeDom } from './helpers/fake-dom.mjs';
 
 const appended = [];
@@ -73,6 +75,27 @@ try {
         'Vertical segments show positive 90 degrees in either drawing direction');
     const noNet = new Track({ points: [{ x: 0, y: 0 }, { x: 10, y: -3 }] });
     assert.equal(tooltipAt(5, -1.5, noNet), '16.7\u00b0 - (no net)');
+    const slightlyDown = new Track({ net: 'N1', points: [{ x: 0, y: 0 }, { x: 10, y: 0.01745 }] });
+    assert.equal(tooltipAt(5, 0.008725, slightlyDown), '-0.1\u00b0 - N1',
+        'Negative angles do not expose floating-point subtraction noise');
+    const falling = new Track({ net: 'N1', points: [{ x: 0, y: 0 }, { x: 10, y: 10.035 }] });
+    assert.equal(tooltipAt(5, 5.0175, falling), '-45.1\u00b0 - N1');
+    const curved = new Track({ net: 'N1', points: [{ x: 0, y: 0 }, { x: 10, y: 0.2 }] });
+    curved.setEdgeAttr('e0', 'bulge', 0.5);
+    const rounded = new Track({ net: 'N1', cornerRadius: 1, points: [
+        { x: 0, y: 0 }, { x: 10, y: 0.2 }, { x: 10, y: 10 },
+    ] });
+    for (const candidate of [slightlyDown, falling, curved, rounded]) {
+        const segments = resolveTrackSegments(candidate).filter(segment => segment.edgeId === 'e0');
+        const { start, end } = segments[Math.floor(segments.length / 2)];
+        const hover = tooltipAt((start.x + end.x) / 2, (start.y + end.y) / 2, candidate);
+        const [warning] = runDRC({ tracks: [candidate], placements: new Map(), netlist: [] }).violations;
+        assert.ok(warning.message.startsWith(`Track N1 (Top): ${hover.split(' - ')[0]} (`),
+            'DRC and tooltip show the same authored-edge angle, including curves and rounded corners');
+    }
+    const almostVertical = new Track({ net: 'N1', points: [{ x: 0, y: 0 }, { x: -0.005, y: -10 }] });
+    assert.equal(tooltipAt(-0.0025, -5, almostVertical), '90\u00b0 - N1',
+        'Angles rounded to vertical retain the positive 90-degree convention');
     const mixed = new Track({ net: 'N2', points: [
         { x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: -10 },
     ] });

@@ -1,7 +1,7 @@
 import { pcbCoordinate } from '../shared/pcb/position.js';
 
 /** @typedef {'trackWidth'|'clearance'|'viaDiameter'|'viaDrill'} PcbRoutingField */
-/** @typedef {{trackWidth: number, clearance: number, viaDiameter: number, viaDrill: number, units: string, router: string, excludeSameFootprintPadClearance: boolean}} PcbDesignValues */
+/** @typedef {{trackWidth: number, clearance: number, viaDiameter: number, viaDrill: number, units: string, router: string, excludeSameFootprintPadClearance: boolean, checkAngles: boolean}} PcbDesignValues */
 
 /** @type {PcbRoutingField[]} */
 export const PCB_ROUTING_FIELDS = ['trackWidth', 'clearance', 'viaDiameter', 'viaDrill'];
@@ -44,7 +44,7 @@ export class PcbDesignSettings {
         this.hasAppliedSettings = false;
         /** @type {PcbDesignValues} */
         this._values = { trackWidth: 0.2, clearance: 0.1, viaDiameter: 0.3, viaDrill: 0.15,
-            units: 'mm', router: 'maze', excludeSameFootprintPadClearance: false };
+            units: 'mm', router: 'maze', excludeSameFootprintPadClearance: false, checkAngles: true };
     }
 
     get values() { return { ...this._values }; }
@@ -74,6 +74,7 @@ export class PcbDesignSettings {
         if (typeof next.excludeSameFootprintPadClearance !== 'boolean') {
             throw new Error('PCB same-footprint pad clearance exclusion must be a boolean.');
         }
+        if (typeof next.checkAngles !== 'boolean') throw new Error('PCB checkAngles must be a boolean.');
         const keys = /** @type {(keyof PcbDesignValues)[]} */ (Object.keys(this._values));
         const changed = keys.some(key => this._values[key] !== next[key]);
         if (changed) this._values = next;

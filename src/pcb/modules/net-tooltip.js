@@ -1,5 +1,5 @@
 import { distanceToSegment } from '../../core/geometry.js';
-import { resolveTrackSegments } from '../../shared/pcb/board-geometry.js';
+import { resolveTrackSegments, trackDisplayAngle } from '../../shared/pcb/board-geometry.js';
 import { isLayerVisible } from './layers.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 const netTooltipStates = new WeakMap();
@@ -74,15 +74,16 @@ export function updateNetTooltip(app, e, hovered) {
         if (hovered.type === 'track' && 'track' in hovered) {
             const point = app.screenToWorld(e);
             let closest = Infinity;
-            for (const { start, end, layer } of resolveTrackSegments(hovered.track)) {
+            for (const { edgeId, start, end, layer } of resolveTrackSegments(hovered.track)) {
                 if (!isLayerVisible(layer) || start.x === end.x && start.y === end.y) continue;
                 const distance = distanceToSegment(point, start, end);
                 if (distance >= closest) continue;
                 closest = distance;
-                // Board coordinates are Y-down; normalize an undirected line in Y-up.
-                const angle = (Math.atan2(start.y - end.y, end.x - start.x) * 180 / Math.PI + 180) % 180;
-                let degrees = Number(angle.toFixed(1)) % 180;
-                if (degrees > 90) degrees -= 180;
+                const edge = hovered.track.edges.get(edgeId);
+                const edgeStart = edge && hovered.track.nodes.get(edge.from);
+                const edgeEnd = edge && hovered.track.nodes.get(edge.to);
+                if (!edgeStart || !edgeEnd) throw new Error(`Missing endpoints for track edge ${edgeId}`);
+                const degrees = trackDisplayAngle(edgeStart, edgeEnd);
                 text = `${degrees}\u00b0 - ${net}`;
             }
         }

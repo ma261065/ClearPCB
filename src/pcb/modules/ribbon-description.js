@@ -206,11 +206,12 @@ export function createPcbRibbonDescription(app) {
         ],
         persistentGroups: [
             {
-                title: 'Render',
+                title: 'Views',
                 className: 'ribbon-group--persistent ribbon-group--right ribbon-group--3d',
                 items: [
                     B('pcb2dView', '🟩 2D View', 'Toggle the flat 2D board view', { active: () => boardView(app) === 'top' || boardView(app) === 'bottom', run: () => app.open2DView(app.last2DSide() || 'top') }),
                     B('pcb3dView', '🧊 3D View', 'Toggle the interactive 3D board view', { active: () => boardView(app) === '3d', run: () => app.open3DView() }),
+                    B('pcbRenderView', '📷 Photo View', 'Toggle Photo View', { active: () => boardView(app) === 'render', run: () => app.openRenderView() }),
                 ],
             },
             {
@@ -310,6 +311,9 @@ export function createPcbRibbonDescription(app) {
                     { title: 'History', items: [
                         B('pcbUndoBtn', '↶ Undo', 'Undo (Ctrl+Z)', { disabled: () => !app.canUndoPcbHistory(), run: () => runPcbHistoryAction(app, 'undo') }),
                         B('pcbRedoBtn', '↷ Redo', 'Redo (Ctrl+Y)', { disabled: () => !app.history?.canRedo?.(), run: () => runPcbHistoryAction(app, 'redo') }),
+                    ] },
+                    { title: 'Search', className: 'ribbon-group--component-search', items: [
+                        { kind: 'slot', id: 'pcbComponentSearch', className: 'component-search' },
                     ] },
                     { title: 'Clipboard', itemsClassName: 'ribbon-group-items prop-actions', items: [
                         cutButton('pcbCutHome'),

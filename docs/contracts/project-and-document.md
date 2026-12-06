@@ -214,6 +214,8 @@ the model's values without reading rounded controls back.
 The same-footprint pad clearance exclusion is an optional boolean Design field
 (`epc` in compact files). Files without it load with exclusion off instead of
 inheriting an exclusion from the previously open project.
+The optional `checkAngles` boolean (`ca` in compact files) similarly persists
+the DRC angle checkbox; files without it load with angle checking enabled.
 The first viewport restores the model's loaded grid preferences. Controls bound
 before or after viewport creation synchronize from the live viewport, selecting
 the nearest fixed grid preset. Later viewport checks do not
@@ -244,10 +246,32 @@ naturally sorted designators. Metadata comes from their schematic component
 definitions and survives project save/load. Unknown fields stay blank; part
 classes are stored snapshots. Prices are neither exported nor used for grouping.
 
-Pick-and-place CSV converts the editor's Y-down coordinates and clockwise
+Pick-and-place CSV follows EasyEDA's column order: Designator, Footprint,
+Mid X, Mid Y, Ref X, Ref Y, Pad X, Pad Y, Layer, Rotation, Comment.
+It resolves a detached layout from committed project placements, rather than
+reading transient renderer data. Mid is the centre of the board-space bounding
+box of pad-centre positions (ignoring pad sizes and non-pad artwork),
+Ref is the original footprint origin (not its reference text), and Pad is the
+pad with the lowest pad-number string, compared lexicographically as in EasyEDA
+(for example, `10` precedes `2`; source record order is not used).
+EasyEDA/LCSC header origins are retained in source units as `footprintOrigin`
+and used as the footprint-local placement and rotation origin. Placement X/Y
+therefore identify the same physical point as EasyEDA's Ref coordinates.
+Pads, artwork and 3D model offsets are expressed in that same frame. Existing
+pad-centred placement coordinates are not migrated. Older routed layouts using
+origin-aware footprints can fail physical pad-bond validation and require
+rebuilding in the source-origin frame. Older EasyEDA/LCSC footprints without
+source origin data must be refreshed before exporting; missing geometry
+or pads also fail explicitly instead of producing invented coordinates.
+Coordinates are rounded to two decimal places, as in EasyEDA, and include an
+`mm` suffix. Layer uses `T`/`B`, and Comment uses the
+component value. The file remains comma-separated UTF-8 with a BOM, rather
+than EasyEDA's UTF-16 tab-separated encoding.
+The exporter converts the editor's Y-down coordinates and clockwise
 rotation to Y-up coordinates and counter-clockwise rotation on both board sides.
 Angles are rounded to two decimals and normalized to [0, 360). Bottom placement
-is identified by the Layer column; user-mirrored parts are rejected. Assembly
+is identified by the Layer column without additionally mirroring board coordinates;
+user-mirrored parts are rejected. Assembly
 suppliers may still require part-specific rotation corrections when their
 library's zero orientation differs from the footprint's.
 

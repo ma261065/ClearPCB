@@ -489,6 +489,7 @@ export async function fetchAndPlace(/** @type {ComponentPicker} */ picker, resul
                 definition.footprintName = definition.footprintName || detail.footprintName || detail.package || '';
                 definition.footprintShapes = definition.footprintShapes || detail.footprintShapes || null;
                 definition.footprintBBox = definition.footprintBBox || detail.footprintBBox || null;
+                definition.footprintOrigin = definition.footprintOrigin || detail.footprintOrigin || null;
                 definition.model3dName = definition.model3dName || detail.model3dName || '';
                 definition.hasFootprint = definition.hasFootprint || !!detail.hasFootprint || !!(detail.footprintShapes && detail.footprintShapes.length > 0);
                 definition.has3d = definition.has3d || !!detail.has3d || !!detail.model3dName;
@@ -541,6 +542,7 @@ export async function placePrefetchedLCSC(/** @type {ComponentPicker} */ picker,
                 definition.footprintName = definition.footprintName || detail.footprintName || detail.package || '';
                 definition.footprintShapes = definition.footprintShapes || detail.footprintShapes || null;
                 definition.footprintBBox = definition.footprintBBox || detail.footprintBBox || null;
+                definition.footprintOrigin = definition.footprintOrigin || detail.footprintOrigin || null;
                 definition.model3dName = definition.model3dName || detail.model3dName || '';
                 definition.hasFootprint = definition.hasFootprint || !!detail.hasFootprint || !!(detail.footprintShapes && detail.footprintShapes.length > 0);
                 definition.has3d = definition.has3d || !!detail.has3d || !!detail.model3dName;

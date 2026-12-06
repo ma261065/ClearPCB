@@ -1,7 +1,7 @@
 import { refreshBoardView } from './refresh-state.js';
 import { PCB_DESIGN_MAX_MM, clampDesignDimensions, viaDimensionError } from '../../core/PcbDesignSettings.js';
 import { areClearancesVisible } from './clearance-overlay.js';
-import { scheduleDrc } from './drc-state.js';
+import { hideDrcAngleWarnings, scheduleDrc } from './drc-state.js';
 import { pcbCoordinate } from '../../shared/pcb/position.js';
 /** @typedef {import('./pcb-editor-api.js').PcbEditor} PcbEditor */
 /** @typedef {import('../../core/PcbDesignSettings.js').PcbRoutingField} PcbRoutingField */
@@ -49,7 +49,8 @@ export function bindDesignSettings(app) {
         if (stored) {
             /** @type {Record<string, any>} */
             const restored = { units: stored.units || 'mm', router: stored.router || 'maze',
-                excludeSameFootprintPadClearance: stored.excludeSameFootprintPadClearance ?? false };
+                excludeSameFootprintPadClearance: stored.excludeSameFootprintPadClearance ?? false,
+                checkAngles: stored.checkAngles ?? true };
             const factor = restored.units === 'inch' ? 25.4 : 1;
             for (const [key, id] of Object.entries(INPUTS)) {
                 if (stored[key] !== undefined) restored[key] = stored[key];
@@ -145,4 +146,13 @@ export function commitSameFootprintPadClearanceExclusion(app, excluded) {
     saveDefaults(app);
     app.markDirty();
     scheduleDrc(app);
+}
+
+/** @param {PcbEditor} app @param {boolean} enabled */
+export function commitCheckAngles(app, enabled) {
+    if (!app.designSettings.update({ checkAngles: enabled })) return;
+    saveDefaults(app);
+    app.markDirty({ refreshDrc: false });
+    if (enabled) scheduleDrc(app);
+    else hideDrcAngleWarnings(app);
 }
