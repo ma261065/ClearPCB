@@ -16,10 +16,13 @@ package stamps the app version from its tag. Project format `1.0` and ZIP contai
 version `1` are separate from app release versions.
 
 Release packages also contain the release's UTC publication time in
-`assets/version.json` and stamp their own version into `index.html`. At startup,
-packaged apps check the latest version once, bypassing the local HTTP cache. A
+`assets/version.json` and stamp their own version into `index.html`. At startup
+and every five minutes while open, packaged apps check the latest version,
+bypassing the local HTTP cache. A
 banner appears for a newer release published more than 20 minutes ago, or
 immediately if its timestamp is in the future relative to the device clock.
+Dismissing the banner suppresses it for that version until the app is reloaded;
+a newer release can still show a new banner.
 Update now reloads only after the user saves changes and finishes any active
 edit or file operation. Development builds do not check for updates. The
 20-minute delay reduces stale-cache risk but does not guarantee that deployment

@@ -15,7 +15,7 @@ import { flushSettledChanges } from '../shared/ui/settled-input.js';
 import { McpBridge } from '../core/McpBridge.js';
 import { createMcpSessionUi } from './mcp-session.js';
 import { createMcpDesignTools } from './mcp-design-tools.js';
-import { checkForReleaseUpdate } from './release-update.js';
+import { startReleaseUpdateChecks } from './release-update.js';
 import { createComponentSearch } from './component-search.js';
 
 /** @typedef {import('../core/ProjectDocument.js').ProjectData} ProjectData */
@@ -105,7 +105,7 @@ export class AppBootstrap {
 
         this._setupLaunchQueue();
         this._schedulePcbPreload();
-        void checkForReleaseUpdate(this.project, this.schematicApp);
+        startReleaseUpdateChecks(this.project, this.schematicApp);
     }
 
     _isProjectBlank() {

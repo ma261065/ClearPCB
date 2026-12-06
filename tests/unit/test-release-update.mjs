@@ -3,7 +3,7 @@ import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { availableRelease, checkForReleaseUpdate } from '../../src/ui/release-update.js';
+import { availableRelease, startReleaseUpdateChecks } from '../../src/ui/release-update.js';
 import { installFakeDom } from './helpers/fake-dom.mjs';
 
 const now = Date.parse('2026-12-03T10:00:00.000Z');
@@ -22,7 +22,7 @@ const previousFetch = globalThis.fetch;
 try {
     installFakeDom();
     globalThis.fetch = () => { throw new Error('Development must not fetch release metadata'); };
-    await checkForReleaseUpdate({}, {});
+    startReleaseUpdateChecks({}, {});
 } finally {
     globalThis.fetch = previousFetch;
 }
