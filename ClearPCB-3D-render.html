@@ -28,7 +28,7 @@ input[type=range]{width:110px;accent-color:var(--accent)}
 <header><h1>ClearPCB render</h1><p id="sub">drop a .cpcb file here · stop moving and it refines to soft shadows, AO and depth of field</p></header>
 <div id="stage"><canvas id="gl"></canvas><div id="status">Starting…</div><div id="prog"></div></div>
 <div class="bar">
- <div class="grp"><span>View</span><button data-view="hero" aria-pressed="true">Hero</button><button data-view="macro" aria-pressed="false">Macro</button><button data-view="low" aria-pressed="false">Low</button><button data-view="top" aria-pressed="false">Top</button></div>
+ <div class="grp"><span>View</span><button data-view="hero" aria-pressed="true">Hero</button><button data-view="macro" aria-pressed="false">Macro</button><button data-view="low" aria-pressed="false">Low</button><button data-view="top" aria-pressed="false">Top</button><button data-view="bottom" aria-pressed="false">Bottom</button></div>
  <div class="grp"><span>Mask</span>
   <button class="sw" style="--c:#17612b" data-theme-btn="green" aria-label="Green" aria-pressed="true"></button>
   <button class="sw" style="--c:#1b1d20" data-theme-btn="black" aria-label="Black" aria-pressed="false"></button>
@@ -729,6 +729,38 @@ function layoutFromProject({ pcb, schematic, manifest, models }) {
     } else warnings.push(`${comp.ref}: no 3D model; drawn without a body`);
     L.parts.push(part);
   }
+
+  /* ---- underside, as seen when the board is turned over like a page (x mirrored). Same pipeline, different layers. */
+  const mir = q => [BW - q[0], q[1]], B = { design: L.design, BW, BH, outline: L.outline.map(mir), holes: L.holes.map(h => Object.assign({}, h, { x: BW - h.x })), pads: [], traces: [], fills: [], bare: [], maskOpen: [], silk: [], foots: [], parts: [] };
+  for (const t of pcb.tracks || []) for (const e in t.ed) {
+    const [a, b] = t.ed[e], pa = t.nd[a], pb = t.nd[b]; if (!pa || !pb) continue;
+    if (((t.el && t.el[e]) || t.l) !== 'bottom-copper') continue;
+    const w = (t.ew && t.ew[e]) || t.w || 0.2, bg = t.bg && typeof t.bg === 'object' ? t.bg[e] : 0, A = { x: pa[0], y: pa[1] }, Bp = { x: pb[0], y: pb[1] };
+    B.traces.push({ pts: [A, ...arcSteps(A, Bp, bg || 0, 24)].map(q => mir(P(q.x, q.y))), w, net: t.n || '' });
+  }
+  for (const p of L.pads) if (p.drill > 0) B.pads.push(Object.assign({}, p, { x: BW - p.x, rot: -(p.rot || 0) }));      // plated holes and vias are copper on both sides
+  for (const s of pcb.pads || []) if (s.ls === 'bottom-copper' && !(s.dr > 0)) { const q = mir(P(s.x, s.y)), size = s.s || 1, ratio = ['stadium', 'rectangle', 'oval'].includes(s.sh) ? (s.ra || 2) : 1; B.pads.push({ x: q[0], y: q[1], w: size * ratio, h: size, shape: s.sh === 'round' ? 'round' : s.sh === 'oval' ? 'round' : s.sh === 'stadium' ? 'oval' : 'rect', rot: (s.rot || 0), drill: 0, net: s.n || '' }); }
+  for (const s of shapes) {
+    if (s.type === 'fill' && s.l === 'bottom-copper' && s.pts) B.fills.push({ pts: s.pts.map(q => mir(P(q[0], q[1]))), net: s.n || '' });
+    else if (s.l === 'bottom-copper' && s.k === 'circle' && s.cm && s.cm !== 'add') {
+      const q = mir(P(s.x, s.y)), o = { x: q[0], y: q[1], r: s.r };
+      if (s.cm === 'remove-copper-mask') B.bare.push(o); else if (s.cm === 'remove-solder-mask') B.maskOpen.push(o); else B.bare.push(Object.assign(o, { copperOnly: true }));
+    } else if (s.l === 'bottom-silk' && s.k === 'circle') { const q = mir(P(s.x, s.y)), r = s.r, f = s.f !== false; B.silk.push(cx => { cx.beginPath(); cx.arc(q[0], q[1], r, 0, TWO_PI_); if (f) cx.fill(); else { cx.lineWidth = s.lw || 0.15; cx.stroke(); } }); }
+    else if (s.l === 'bottom-silk' && s.k === 'image' && s.awd) {      // traced logo: contours in pixel space, centred on the shape
+      const [iw, ih, kind, flags, geo] = s.awd, pitch = s.w / iw, q = mir(P(s.x, s.y)), flipH = ((flags >> 2) & 3) === 3 || ((flags >> 2) & 3) === 1 && false;
+      if (kind === 1) B.silk.push(cx => {
+        cx.beginPath();
+        for (const ring of geo) { for (let i = 0; i + 1 < ring.length; i += 2) { const px = (flipH ? iw - ring[i] : ring[i]), X = q[0] + (px - iw / 2) * pitch, Y = q[1] + (ring[i + 1] - ih / 2) * pitch; i ? cx.lineTo(X, Y) : cx.moveTo(X, Y); } cx.closePath(); }
+        cx.fill('evenodd');
+      });
+    }
+  }
+  for (const t of pcb.texts || []) {
+    if (t.l !== 'bottom-silk') continue;
+    const q = mir(P(t.x, t.y)), lines = stringToPolylines(t.t, 0, 0, t.s || 1, false), lw = t.lw || 0.15, rot = (t.rot || 0) * DEG;
+    B.silk.push(cx => { cx.save(); cx.translate(q[0], q[1]); cx.rotate(rot); cx.lineWidth = lw; for (const pl of lines) { if (pl.length < 2) continue; cx.beginPath(); cx.moveTo(pl[0].x, pl[0].y); for (let i = 1; i < pl.length; i++) cx.lineTo(pl[i].x, pl[i].y); cx.stroke(); } cx.restore(); });
+  }
+  L.bottom = B;
   return L;
 }
 
@@ -877,6 +909,7 @@ function buildBoardMaps(theme, renderer) {
   const hs = boxBlur(f32(sk), CW, CH, 1);
   const vb = boxBlur(f32(vd), CW, CH, 2);
   const flux = boxBlur(boxBlur(f32(pd), CW, CH, 10), CW, CH, 10);     // reflow flux haze around soldered pads
+  const wide = boxBlur(boxBlur(f32(cu), CW, CH, 4), CW, CH, 4);          // broad copper density: resist pools thicker (darker) in the valleys beside traces
   const ao = footprintAO();
   const nz = new Float32Array(65536), R = rng(11); for (let i = 0; i < nz.length; i++) nz[i] = R() - 0.5;
   const mkNoise = (cell, seed) => {
@@ -902,7 +935,7 @@ function buildBoardMaps(theme, renderer) {
       let sw = c01((s - 0.5 + 0.45 * nD(x, y)) * 2.2 + 0.5);
       sw *= 1 - 0.7 * c01((nE(x, y) - 0.40) * 14);
       swA[i] = sw;
-      Hh[i] = tw * mmH + sw * mmS - vb[i] * 0.05 + nB(x, y) * 0.05 + nA(x, y) * 0.004 + hp[i] * (0.02 + 0.05 * (nL(x, y) + 0.5) + 0.02 * nM(x, y));   // pads: crowned, lumpy solder
+      Hh[i] = tw * mmH * 1.15 + sw * mmS - vb[i] * 0.05 + nB(x, y) * 0.05 + nA(x, y) * 0.004 + hp[i] * (0.02 + 0.05 * (nL(x, y) + 0.5) + 0.02 * nM(x, y));   // pads: crowned, lumpy solder
     }
   }
   const col = new Uint8ClampedArray(N * 4), orm = new Uint8ClampedArray(N * 4), nrm = new Uint8ClampedArray(N * 4), coat = new Uint8ClampedArray(N * 4);
@@ -915,10 +948,13 @@ function buildBoardMaps(theme, renderer) {
       const slope = Math.sqrt(gx * gx + gy * gy), rim = Math.min(1, slope * 0.9);
       const pf = pd[i] / 255, sf = swA[i], hf = hl[i] / 255, t = hb[i], vm = Math.min(1, vb[i] * 1.6), dm = dust[i] / 255, sm = smu[i] / 255;
       const fx = Math.min(1, flux[i] * 5) * (1 - pf), la = nA(x, y), lb = nB(x, y);
-      const br = (1 + 0.20 * lb + 0.07 * la) * (1 - 0.45 * vm);
+      const WP = MM * 0.52, wvA = Math.cos(TAU * (x + 6 * nA(x, y)) / WP), wvB = Math.cos(TAU * (y + 6 * nM(x, y)) / (WP * 1.07)), weave = 0.5 * (wvA + wvB) + 0.25 * wvA * wvB;
+      const valley = Math.max(0, wide[i] - t) * 1.4;
+      const br = (1 + 0.20 * lb + 0.07 * la) * (1 - 0.45 * vm) * (1 - 0.07 * Math.min(1, valley)) * (1 + 0.045 * weave * (1 - t) + 0.05 * t * nD(x, y));   // weave shows faintly through the mask over bare laminate; etched copper grain over traces
       let r = lerp(dk[0], lt[0], t) * br, g = lerp(dk[1], lt[1], t) * br, b = lerp(dk[2], lt[2], t) * br;
       // mask is thin where it climbs a copper edge, so the copper tone shows through as a lighter, yellower rim
-      r = lerp(r, r * 1.5 + 14, rim * 0.55); g = lerp(g, g * 1.45 + 10, rim * 0.55); b = lerp(b, b * 1.1, rim * 0.3);
+      r = lerp(r, r * 1.5 + 14, rim * 0.7); g = lerp(g, g * 1.45 + 10, rim * 0.7); b = lerp(b, b * 1.1, rim * 0.35);
+      r += 7 * t; g += 2 * t; b -= 3 * t;                       // copper warms the resist above it
       r = lerp(r, 150, 0.17 * fx); g = lerp(g, 112, 0.17 * fx); b = lerp(b, 52, 0.17 * fx);
       const bf = bareA[i] / 255; if (bf > 0.01) { r = lerp(r, 163, bf); g = lerp(g, 155, bf); b = lerp(b, 100, bf); }
       r = lerp(r, silkC[0], sf * 0.92); g = lerp(g, silkC[1], sf * 0.92); b = lerp(b, silkC[2], sf * 0.92);
@@ -944,6 +980,11 @@ function buildBoardMaps(theme, renderer) {
     t.anisotropy = renderer.capabilities.getMaxAnisotropy(); t.needsUpdate = true; return t;
   };
   return { map: mk(col, true), orm: mk(orm, false), normal: mk(nrm, false), coat: mk(coat, false) };
+}
+
+function buildBottomMaps(theme, renderer) {
+  const top = LAYOUT; setLayout(top.bottom, MM);
+  try { return buildBoardMaps(theme, renderer); } finally { setLayout(top, MM); }
 }
 
 /* ------------------------------------------------------------------ small procedural textures */
@@ -993,11 +1034,51 @@ function canTopTextures() {
   const bump = new THREE.CanvasTexture(b);
   return { map: m, bump };
 }
-function fr4Texture() {
-  const S = 512, c = mkc(S, S), g = c.getContext('2d'), R = rng(21);
-  g.fillStyle = '#9b9460'; g.fillRect(0, 0, S, S);
-  for (let i = 0; i < 2600; i++) { const v = R(); g.fillStyle = v > 0.5 ? 'rgba(214,208,150,0.30)' : 'rgba(90,84,44,0.30)'; g.fillRect(R() * S, R() * S, 1 + R() * 14, 1 + R() * 1.5); }
-  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.repeat.set(0.35, 0.35); return t;
+function fr4Texture(bump) {
+  const S = 512, c = mkc(S, S), g = c.getContext('2d'), R = rng(21), P = S / 8;   // 8 glass-cloth bundles per tile
+  g.fillStyle = bump ? '#808080' : '#8f8854'; g.fillRect(0, 0, S, S);
+  // woven glass cloth cut through the edge: bundles of warp and weft, brighter where fibres sit proud
+  for (let j = 0; j < 8; j++) for (let i = 0; i < 8; i++) {
+    const over = (i + j) & 1, x = i * P, y = j * P, jit = (R() - 0.5) * 0.12;
+    const gr = over ? g.createLinearGradient(x, 0, x + P, 0) : g.createLinearGradient(0, y, 0, y + P);
+    const a = bump ? (over ? 0.55 : 0.35) : (over ? 0.22 : 0.18), e = bump ? 'rgba(255,255,255,' : 'rgba(228,220,160,', d = bump ? 'rgba(0,0,0,' : 'rgba(86,78,38,';
+    gr.addColorStop(0, d + (a + jit) + ')'); gr.addColorStop(0.5, e + (a + jit) + ')'); gr.addColorStop(1, d + (a + jit) + ')');
+    g.fillStyle = gr; g.fillRect(x + 1, y + 1, P - 2, P - 2);
+  }
+  for (let i = 0; i < 3200; i++) { const v = R(); g.fillStyle = bump ? (v > 0.5 ? 'rgba(255,255,255,0.18)' : 'rgba(0,0,0,0.18)') : (v > 0.5 ? 'rgba(214,208,150,0.26)' : 'rgba(80,74,40,0.28)'); const horiz = R() > 0.5; g.fillRect(R() * S, R() * S, horiz ? 1 + R() * 10 : 1, horiz ? 1 : 1 + R() * 10); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; if (!bump) t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.repeat.set(0.35, 0.35); return t;
+}
+
+/* polished-metal wear: fingerprints, scratches, dust. rough: green channel scales the base roughness; tint: faint darkening */
+function wearTextures(seed) {
+  const S = 1024, R = rng(seed), rc = mkc(S, S), g = rc.getContext('2d'), tc = mkc(S, S), h = tc.getContext('2d');
+  g.fillStyle = 'rgb(255,62,255)'; g.fillRect(0, 0, S, S); h.fillStyle = '#fff'; h.fillRect(0, 0, S, S);
+  // wipe smears: broad soft streaks, mostly one direction
+  g.save(); g.filter = 'blur(9px)';
+  for (let k = 0; k < 16; k++) {
+    const x = R() * S, y = R() * S, l = 160 + R() * 280, a = 0.5 + (R() - 0.5) * 0.7;
+    g.strokeStyle = 'rgba(255,175,255,' + (0.07 + R() * 0.09) + ')'; g.lineWidth = 22 + R() * 40; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(a) * l * 0.5 + (R() - 0.5) * 60, y + Math.sin(a) * l * 0.5 + (R() - 0.5) * 60, x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+  }
+  g.restore();
+  // two faint fingerprints: soft ridge whorls with no hard outline
+  for (let k = 0; k < 2; k++) {
+    const x = 200 + R() * 620, y = 200 + R() * 620, rx = 90 + R() * 40, ry = rx * 1.3, a = R() * Math.PI;
+    g.save(); g.translate(x, y); g.rotate(a); g.scale(1, ry / rx);
+    const fade = g.createRadialGradient(0, 0, 0, 0, 0, rx); fade.addColorStop(0, 'rgba(255,200,255,0.11)'); fade.addColorStop(1, 'rgba(255,200,255,0)'); g.fillStyle = fade; g.fillRect(-rx, -rx, 2 * rx, 2 * rx);
+    for (let q = 4; q < rx; q += 5.5) { g.strokeStyle = 'rgba(255,215,255,' + (0.10 * (1 - q / rx)).toFixed(3) + ')'; g.lineWidth = 2.2; g.beginPath(); g.arc(0, 0, q, 0, 7); g.stroke(); }
+    g.restore();
+  }
+  // fine scratches, mostly one direction (handling / polishing) with a few strays
+  for (let k = 0; k < 70; k++) {
+    const x = R() * S, y = R() * S, l = 12 + R() * 80, a = (R() < 0.8 ? 0.35 : R() * Math.PI) + (R() - 0.5) * 0.25;
+    g.strokeStyle = `rgba(255,${200 + R() * 55 | 0},255,${0.15 + R() * 0.3})`; g.lineWidth = 0.7 + R() * 0.9; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+    h.strokeStyle = 'rgba(40,40,40,0.10)'; h.lineWidth = 1; h.beginPath(); h.moveTo(x, y); h.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); h.stroke();
+  }
+  // dust specks
+  for (let k = 0; k < 600; k++) { const x = R() * S, y = R() * S, r = 0.6 + R() * R() * 2.6; g.fillStyle = 'rgba(255,255,255,0.7)'; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); h.fillStyle = 'rgba(70,66,60,0.35)'; h.beginPath(); h.arc(x, y, r, 0, 7); h.fill(); }
+  const mk = (c, srgb) => { const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(0.06, 0.06); t.anisotropy = 8; if (srgb) t.colorSpace = THREE.SRGBColorSpace; return t; };
+  return { rough: mk(rc, false), tint: mk(tc, true) };
 }
 
 /* ------------------------------------------------------------------ geometry helpers */
@@ -1071,7 +1152,7 @@ function makeMaterials(renderer) {
     qfp: P({ map: icTopTexture([['NOVA', 1.15], ['NV4F407ZG', 0.9], ['A2  2611', 0.8], ['PHL  KOR', 0.8]], 1024, 1024, { logo: true, dimple: [0.14, 0.86, 0.045] }), roughness: 0.5 }),
     soic: P({ map: icTopTexture([['25Q128', 1.0], ['JVSIQ', 0.9], ['2611', 0.8]], 640, 800, { dimple: [0.15, 0.88, 0.04], font: 0.12 }), roughness: 0.5 }),
     sot: P({ map: icTopTexture([['NV1117', 0.9], ['3V3  A', 0.9]], 640, 1024, { font: 0.07 }), roughness: 0.5 }),
-    fr4: P({ map: fr4Texture(), roughness: 0.62 }),
+    fr4: P({ map: fr4Texture(), bumpMap: fr4Texture(true), bumpScale: 2.2, roughness: 0.7 }),
     bottom: P({ color: 0x0a3a20, roughness: 0.4, clearcoat: 0.5, clearcoatRoughness: 0.2 }),
     bench: (() => { const t = noiseTile(512, 17, 0.7); t.repeat.set(40, 40); return P({ color: 0x1b1d20, roughness: 0.72, roughnessMap: t, bumpMap: t, bumpScale: 1.6 }); })(),
   };
@@ -1083,15 +1164,15 @@ function makeMaterials(renderer) {
 function buildParts(mats, group) {
   const bank = new InstanceBank(group), PI = Math.PI, rj = rng(4242);
   const P = o => new THREE.MeshPhysicalMaterial(o), matCache = {}, geoCache = {}, topCache = {};
-  const shinyMats = LAYOUT.shinyMats = [];
+  const shinyMats = LAYOUT.shinyMats = [], wear = wearTextures(77);
   const objMat = (g, shiny) => {
     const [r, gg, b] = g.kd, ks = (g.ks[0] + g.ks[1] + g.ks[2]) / 3, lum = 0.299 * r + 0.587 * gg + 0.114 * b, key = [r, gg, b, ks, shiny ? 1 : 0].map(v => +v.toFixed(3)).join();
     if (matCache[key]) return matCache[key];
     const col = new THREE.Color().setRGB(r, gg, b, THREE.SRGBColorSpace);
     let mt;
     if (shiny && lum > 0.4) {          // polished shell / shield: near-mirror steel, picks up the softboxes
-      const sc = new THREE.Color().setRGB(lerp(r, 1, 0.3), lerp(gg, 1, 0.3), lerp(b, 1, 0.3), THREE.SRGBColorSpace);
-      mt = P({ color: sc, metalness: 1, roughness: 0.16, bumpMap: mats.grainFine, bumpScale: 0.06 }); shinyMats.push(mt);
+      const sc = new THREE.Color().setRGB(lerp(r, 1, 0.12), lerp(gg, 1, 0.12), lerp(b, 1, 0.12), THREE.SRGBColorSpace);
+      mt = P({ color: sc, metalness: 1, roughness: 1.05, roughnessMap: wear.rough, map: wear.tint, bumpMap: wear.tint, bumpScale: 0.2 }); shinyMats.push(mt);   // clean satin steel ~0.25 roughness, smears up to ~0.35
     } else if (ks > 0.45 && lum > 0.4) mt = P({ color: col, metalness: 1, roughness: lerp(0.5, 0.3, clamp01((ks - 0.45) / 0.5)), roughnessMap: mats.grain, bumpMap: mats.grainFine, bumpScale: 0.25 });   // tin / gold / steel
     else if (lum < 0.36) mt = P({ color: col.multiplyScalar(0.85), roughness: 0.58, roughnessMap: mats.grain, bumpMap: mats.grainFine, bumpScale: 0.9 });                                       // moulding compound, plastic
     else mt = P({ color: col, roughness: 0.52, roughnessMap: mats.grain, bumpMap: mats.grainFine, bumpScale: 0.4 });                                                                         // ceramic, resin, etc.
@@ -1126,12 +1207,22 @@ function buildParts(mats, group) {
     g.restore(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16; return t;
   };
   const fil = filletGeo(1, 1, 1);
+  const menis = (() => {   // wicked-up solder meniscus where a pin leaves a plated hole: irregular concave ring
+    const pts = [[1, 0], [0.86, 0.05], [0.68, 0.14], [0.52, 0.30], [0.40, 0.55], [0.34, 0.82], [0.31, 1]].map(([r, y]) => new THREE.Vector2(r, y));
+    const g = new THREE.LatheGeometry(pts, 24), pos = g.attributes.position, R2 = rng(5), ph = [R2() * 6, R2() * 6, R2() * 6];
+    for (let i = 0; i < pos.count; i++) { const x = pos.getX(i), z = pos.getZ(i), a = Math.atan2(z, x), k = 1 + 0.07 * Math.sin(3 * a + ph[0]) + 0.05 * Math.sin(5 * a + ph[1]) + 0.03 * Math.sin(9 * a + ph[2]); pos.setX(i, x * k); pos.setZ(i, z * k); }
+    g.computeVertexNormals(); return g;
+  })();
+  const menisDown = (() => { const g = menis.clone(), pos = g.attributes.position, idx = g.index; for (let i = 0; i < pos.count; i++) pos.setY(i, -pos.getY(i));
+    if (idx) for (let i = 0; i < idx.count; i += 3) { const t = idx.getX(i + 1); idx.setX(i + 1, idx.getX(i + 2)); idx.setX(i + 2, t); } g.computeVertexNormals(); return g; })();
+  let thtCount = 0, maxH = 0;
   LAYOUT.parts.forEach(p => {
     const mp = p.model3d, rot = rad(p.rot || 0);
     if (!mp) return;
     // ---- body: ClearPCB's seating (XY bbox centre, lifted so the lowest vertex sits on the board, then dx/dy/z and spin)
     if (p.model && LAYOUT.models[p.model]) {
-      const M = LAYOUT.models[p.model], spin = -rad(mp.rotation || 0), a = Math.cos(spin), b = Math.sin(spin), c = Math.cos(rot), d = Math.sin(rot);
+      const M = LAYOUT.models[p.model]; maxH = Math.max(maxH, Y_TOP + mp.z + M.maxZ - M.minZ);
+      const spin = -rad(mp.rotation || 0), a = Math.cos(spin), b = Math.sin(spin), c = Math.cos(rot), d = Math.sin(rot);
       const f = (vx, vy) => { const mx = vx - M.ocx, my = -(vy - M.ocy), fx = mp.dx + mx * a - my * b, fy = mp.dy + mx * b + my * a; return [p.x + fx * c - fy * d - BW / 2, p.y + fx * d + fy * c - BH / 2]; };
       const o = f(0, 0), ex = f(1, 0), ey = f(0, 1);
       const MW = new THREE.Matrix4().set(ex[0] - o[0], ey[0] - o[0], 0, o[0], 0, 0, 1, Y_TOP + mp.z - M.minZ, ex[1] - o[1], ey[1] - o[1], 0, o[1], 0, 0, 0, 1);
@@ -1152,6 +1243,13 @@ function buildParts(mats, group) {
       const sp = ((((mp.rotation || 0) % 180) + 180) % 180), swp = Math.abs(sp - 90) < 1, hx = swp ? M.hy : M.hx, hy = swp ? M.hx : M.hy;
       const PM = new THREE.Matrix4().compose(new THREE.Vector3(p.x - BW / 2, Y_TOP, p.y - BH / 2), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -rot), new THREE.Vector3(1, 1, 1));
       for (const q of p.fpPads) {
+        if (q.layer !== 'bottom' && q.drill > 0.3 && q.shape !== 'rect' || (q.drill > 0.3 && q.layer !== 'bottom')) {
+          const Rr = Math.min(q.w, q.h) / 2 * 0.92, Hm = Math.min(0.9, 0.38 + 0.42 * Rr) * (0.8 + 0.4 * rj());   // plastic bodies hide any that sit underneath them
+          bank.add('menis', menis, mats.solder, new THREE.Matrix4().multiplyMatrices(PM, M4(q.x, 0.01, q.y, rj() * 6.28, Rr, Hm, Rr))); thtCount++;
+          // underside: the real joint, a lumpy cone of solder flowing out over the pad and up the pin
+          const Hb = Math.min(1.0, 0.45 + 0.4 * Rr) * (0.75 + 0.5 * rj());
+          bank.add('menisDown', menisDown, mats.solder, new THREE.Matrix4().multiplyMatrices(PM, M4(q.x, -TH - 0.01, q.y, rj() * 6.28, Rr * 1.05, Hb, Rr * 1.05)));
+        }
         if (q.layer === 'bottom' || q.drill > 0) continue;
         const dx = q.x - mp.dx, dy = q.y - mp.dy;
         if (q.w * q.h > 7 || (Math.abs(dx) < 0.35 * hx && Math.abs(dy) < 0.35 * hy)) continue;
@@ -1168,15 +1266,16 @@ function buildParts(mats, group) {
       }
     }
   });
+  LAYOUT.maxH = maxH; console.warn('[tht] joints ' + thtCount + ' maxH ' + maxH.toFixed(1));
   bank.build();
 }
 
 /* ------------------------------------------------------------------ board body, hardware, bench */
-function buildBoardAndHardware(mats, maps, group, renderer) {
+function buildBoardAndHardware(mats, maps, group, renderer, maps2) {
   const w = BW / 2, h = BH / 2, sh = new THREE.Shape();
   LAYOUT.outline.forEach(([X, Y], i) => i ? sh.lineTo(X - w, h - Y) : sh.moveTo(X - w, h - Y)); sh.closePath();
   HOLES.forEach(p => { const hp = new THREE.Path(); hp.absarc(p.x - w, h - p.y, p.r, 0, TAU, true); sh.holes.push(hp); });
-  const body = new THREE.ExtrudeGeometry(sh, { depth: TH - 0.12, bevelEnabled: true, bevelSize: 0.06, bevelThickness: 0.06, bevelSegments: 2, curveSegments: 24 });
+  const body = new THREE.ExtrudeGeometry(sh, { depth: TH - 0.12, bevelEnabled: true, bevelSize: 0.07, bevelThickness: 0.07, bevelSegments: 2, curveSegments: 24 });
   body.rotateX(-Math.PI / 2); body.translate(0, 0.06, 0);
   const bodyMesh = new THREE.Mesh(body, [mats.bottom, mats.fr4]);
   bodyMesh.castShadow = bodyMesh.receiveShadow = true; group.add(bodyMesh);
@@ -1192,12 +1291,24 @@ function buildBoardAndHardware(mats, maps, group, renderer) {
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   });
   const topMesh = new THREE.Mesh(top, topMat); topMesh.receiveShadow = true; group.add(topMesh);
-  // brass spacers under the mounting holes so the board sits clear of the bench
-  HOLES.forEach(p => {
-    if (p.fromPart || p.r < 1) return;
-    const so = new THREE.Mesh(new THREE.CylinderGeometry(p.r * 1.75, p.r * 1.75, 6, 6), mats.brass); so.position.set(p.x - w, -3, p.y - h); so.rotation.y = 0.26; so.castShadow = so.receiveShadow = true; group.add(so);
-  });
-  const bench = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), mats.bench); bench.rotation.x = -Math.PI / 2; bench.position.y = -6; bench.receiveShadow = true; group.add(bench);
+  // underside skin: mirrored artwork, normals facing down
+  if (maps2) {
+    const bot = new THREE.ShapeGeometry(sh, 24), bp = bot.attributes.position, bu = bot.attributes.uv;
+    for (let i = 0; i < bp.count; i++) bu.setXY(i, 1 - (bp.getX(i) + w) / BW, (bp.getY(i) + h) / BH);
+    bot.rotateX(-Math.PI / 2); bot.translate(0, -0.002, 0);
+    const botMat = topMat.clone(); Object.assign(botMat, { map: maps2.map, aoMap: maps2.orm, roughnessMap: maps2.orm, metalnessMap: maps2.orm, normalMap: maps2.normal, clearcoatMap: maps2.coat, clearcoatRoughnessMap: maps2.coat, clearcoatNormalMap: maps2.normal, side: THREE.BackSide });
+    const botMesh = new THREE.Mesh(bot, botMat); botMesh.receiveShadow = true; group.add(botMesh);
+  }
+  // no standoffs: the board rests on the bench on its underside solder joints and pin tails
+  const bench = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), mats.bench); bench.rotation.x = -Math.PI / 2; bench.position.y = -1.1; bench.receiveShadow = true; (group.parent || group).add(bench); LAYOUT.bench = bench;
+  // soft contact shadow / occlusion under the board: a tight dark core plus a wide penumbra, baked from the outline
+  { const pad = 36, S = 1400, k = S / Math.max(BW + pad, BH + pad), c = mkc(S, S), g = c.getContext('2d');
+    const draw = (blur, alpha, grow) => { g.save(); g.filter = `blur(${blur}px)`; g.fillStyle = `rgba(0,0,0,${alpha})`; g.translate(S / 2, S / 2); g.scale(k, k); g.translate(-BW / 2, -BH / 2);
+      g.beginPath(); LAYOUT.outline.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); g.lineWidth = grow; g.strokeStyle = g.fillStyle; g.fill(); if (grow) g.stroke(); g.restore(); };
+    draw(70, 0.55, 6); draw(26, 0.5, 1.5); draw(7, 0.55, 0);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const sh = new THREE.Mesh(new THREE.PlaneGeometry(S / k, S / k), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }));
+    sh.rotation.x = -Math.PI / 2; sh.position.y = bench.position.y + 0.04; (group.parent || group).add(sh); }
 }
 
 /* ------------------------------------------------------------------ studio environment (PMREM) */
@@ -1211,20 +1322,22 @@ function softboxTexture() {
 }
 function buildStudio(renderer, fill) {
   const s = new THREE.Scene(), tex = softboxTexture();
-  s.add(new THREE.Mesh(new THREE.BoxGeometry(1400, 700, 1400), (() => { const mk = c => new THREE.MeshBasicMaterial({ color: c, side: THREE.BackSide }), wall = mk(WHITE_ROOM ? (fill ? 0xd4d6d8 : 0xb4b7ba) : fill ? 0x3a3f48 : 0x1c1f25); return [wall, wall, wall, mk(0x14161a), wall, wall]; })()));
+  s.add(new THREE.Mesh(new THREE.BoxGeometry(1400, 700, 1400), (() => { const mk = c => new THREE.MeshBasicMaterial({ color: c, side: THREE.BackSide }), wall = mk(fill ? 0x696e76 : WHITE_ROOM ? 0xb4b7ba : 0x1c1f25); return [wall, wall, wall, mk(0x14161a), wall, wall]; })()));
   const box = (w, h, pos, k, tint = [1, 1, 1]) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: tex, color: new THREE.Color(k * tint[0], k * tint[1], k * tint[2]), side: THREE.DoubleSide, toneMapped: false }));
     m.position.set(...pos); m.lookAt(0, 0, 0); s.add(m);
   };
-  box(420, 300, [-330, 430, 260], 9.0, [1.0, 0.95, 0.88]);   // key softbox
-  box(300, 130, [270, 330, -400], +new URLSearchParams(location.search).get('bk') || 6.5, [0.93, 0.96, 1.0]);   // back softbox: its reflection slides across the glossy mask
-  box(90, 380, [470, 150, -50], 3.2, [0.8, 0.88, 1.0]);      // narrow strip
+  const ks = fill ? 0.8 : 1;   // the metal environment has softer, lower-contrast-to-white boxes so polished steel shows a gradient rather than a blown white sheet
+  box(420, 300, [-330, 430, 260], 9.0 * ks, [1.0, 0.95, 0.88]);   // key softbox
+  box(300, 130, [270, 330, -400], (+new URLSearchParams(location.search).get('bk') || 6.5) * ks, [0.93, 0.96, 1.0]);   // back softbox: its reflection slides across the glossy mask
+  box(90, 380, [470, 150, -50], 3.2 * ks, [0.8, 0.88, 1.0]);      // narrow strip
   box(700, 700, [0, 640, 0], 1.0);                           // dim overhead
   if (fill) {                                                // extra fill for polished metal only: broad low cards so mirrors never reflect pure black
-    box(900, 260, [0, 120, 620], 1.6, [1.0, 0.97, 0.92]);
-    box(900, 260, [-650, 120, 0], 1.3, [0.92, 0.95, 1.0]);
-    box(900, 260, [650, 120, 200], 1.1, [1.0, 0.97, 0.92]);
-    box(900, 260, [0, 120, -650], 1.0, [0.95, 0.97, 1.0]);
+    box(900, 260, [0, 120, 620], 1.5, [1.0, 0.97, 0.92]);
+    box(900, 260, [-650, 120, 0], 1.2, [0.92, 0.95, 1.0]);
+    box(900, 260, [650, 120, 200], 1.0, [1.0, 0.97, 0.92]);
+    box(900, 260, [0, 120, -650], 0.9, [0.95, 0.97, 1.0]);
+    box(1200, 1200, [0, 560, 0], 2.2, [1, 1, 1]);   // broad overhead so top faces never mirror black
   }
   const pm = new THREE.PMREMGenerator(renderer);
   const rt = pm.fromScene(s, 0.02, 1, 2000); pm.dispose();
@@ -1239,7 +1352,7 @@ function buildStudio(renderer, fill) {
    using only ordinary three.js render passes.
    ====================================================================================== */
 const THEMES = {
-  green: { dark: '#06331a', light: '#17612b', silk: '#ecebe0' },
+  green: { dark: '#0b4524', light: '#17612b', silk: '#ecebe0' },
   black: { dark: '#08090a', light: '#1b1d20', silk: '#e8e6da' },
   blue: { dark: '#05204f', light: '#1a50b8', silk: '#e8e4d4' },
   red: { dark: '#520a0c', light: '#a82320', silk: '#e8e4d4' },
@@ -1249,6 +1362,8 @@ function makeViews(L) {
   const diag = Math.hypot(L.BW, L.BH), f = diag / 122;
   // macro target: the part with the most pads that is not a pin header, falling back to the board centre
   let mt = [0, 1.6, 0];
+  let maxH = 6; for (const p of L.parts) { const M = p.model && L.models[p.model]; if (M && p.model3d) maxH = Math.max(maxH, 1.6 + p.model3d.z + M.maxZ - M.minZ); }
+  L.flipLift = maxH - 1.1;   // turned over, the tallest part rests on the bench
   const cand = L.parts.filter(p => p.model && !/HDR|USB|AUDIO/i.test(p.fn || '') && p.fpPads.length >= 8).sort((x, y) => y.fpPads.length - x.fpPads.length)[0];
   const want = params.get('focus') && L.parts.find(p => p.ref === params.get('focus'));
   const tp = want || cand; if (tp) mt = [tp.x - L.BW / 2, 1.6, tp.y - L.BH / 2];
@@ -1258,6 +1373,7 @@ function makeViews(L) {
     top: { az: 0, el: 80, d: 330 * f, target: ctr, focus: fc(ctr) },
     macro: { az: -24, el: 26, d: 150 * f * 0.8, target: mt, focus: fc(mt) },
     low: { az: -50, el: 14, d: 250 * f, target: [0, 2, 0], focus: fc(ctr) },
+    bottom: { az: -33, el: 34, d: 335 * f, target: [0, 0, 0], focus: [0, 0.8, 0], flip: true },
   };
 }
 const params = new URLSearchParams(location.search);
@@ -1317,6 +1433,7 @@ function setupComposer() {
   composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType }));
   texPass = new TexturePass(null); composer.addPass(texPass);
   bloomPass = new UnrealBloomPass(new THREE.Vector2(W, H), 0.16, 0.7, 0.92); composer.addPass(bloomPass);
+  composer.addPass(new UnrealBloomPass(new THREE.Vector2(W, H), 0.10, 1.0, 0.78));   // wide veiling glare from the softboxes
   composer.addPass(new OutputPass());
   vigPass = new ShaderPass({
     uniforms: { tDiffuse: { value: null }, res: { value: new THREE.Vector2(1, 1) } }, vertexShader: VERT.replace('position.xy', 'position.xy'),
@@ -1329,6 +1446,12 @@ function setupComposer() {
         vec3 c = vec3(texture2D(tDiffuse, vUv + off).r, texture2D(tDiffuse, vUv).g, texture2D(tDiffuse, vUv - off).b); c *= 1. - .22 * dot(d, d) * 2.2;
         vec2 px = 1. / res; vec3 bl = (texture2D(tDiffuse, vUv + vec2(px.x, 0.)).rgb + texture2D(tDiffuse, vUv - vec2(px.x, 0.)).rgb + texture2D(tDiffuse, vUv + vec2(0., px.y)).rgb + texture2D(tDiffuse, vUv - vec2(0., px.y)).rgb) * .25;
         c += (c - bl) * .35;                                   // mild capture sharpening
+        { vec2 q = vUv * vec2(1600., 1000.), cell = floor(q / 120.), f = fract(q / 120.) - .5;        // lens dust: faint specks that catch glare from bright areas
+          float rr = h(cell + 3.7), dm = 0.;
+          if (rr < .3) { vec2 o = (vec2(h(cell + 1.3), h(cell + 9.1)) - .5) * .6; float rad = .05 + .10 * h(cell + 5.5); dm = smoothstep(rad, rad * .35, length(f - o)) * (.3 + .7 * h(cell + 2.2)); }
+          vec3 gl = vec3(0.); for (int k = 0; k < 8; k++) { float an = 6.2832 * float(k) / 8.; gl += max(texture2D(tDiffuse, vUv + vec2(cos(an), sin(an)) * .04).rgb - .7, 0.); }
+          c += gl * .125 * dm * 1.4; }
+        c = mix(c, vec3(.8) + .2 * (1. - exp(-(max(c, .8) - .8) / .2)), step(.8, c));            // soft highlight shoulder
         c *= vec3(1.012, 1.0, .975);                           // slightly warm white balance
         float L = dot(c, vec3(.299, .587, .114)), amp = (.036 - .022 * smoothstep(0., .7, L));
         float nl = vn(gl_FragCoord.xy, 1.35) + .6 * vn(gl_FragCoord.xy + 37., 2.6);
@@ -1354,8 +1477,15 @@ function resize() {
 
 /* ---- camera presets */
 let focusPoint = new THREE.Vector3();
+function setFlip(on) {
+  if (!boardGrp) return;
+  boardGrp.rotation.z = on ? Math.PI : 0; boardGrp.position.y = on ? LAYOUT.flipLift : 0;
+  (LAYOUT.spacers || []).forEach(s => { s.visible = !on; });
+  if (VIEWS.bottom) { VIEWS.bottom.target = [0, LAYOUT.flipLift, 0]; VIEWS.bottom.focus = [0, LAYOUT.flipLift + 0.8, 0]; }
+}
 function applyView(name) {
-  const v = VIEWS[name]; state.view = name;
+  const v = Object.assign({}, VIEWS[name]); state.view = name; setFlip(!!v.flip);
+  for (const k of ['az', 'el', 'd']) if (params.has(k)) v[k] = +params.get(k);
   const az = THREE.MathUtils.degToRad(v.az), el = THREE.MathUtils.degToRad(v.el), t = new THREE.Vector3(...v.target);
   camera.position.set(t.x + v.d * Math.cos(el) * Math.sin(az), t.y + v.d * Math.sin(el), t.z + v.d * Math.cos(el) * Math.cos(az));
   controls.target.copy(t); focusPoint.set(...v.focus); controls.update(); restart();
@@ -1367,6 +1497,11 @@ let n = 0, lastKey = '', frameId = 0, camBase = new THREE.Vector3(), camQuat = n
 function restart() { n = 0; converged = false; }
 function camKey() { const e = camera.matrixWorld.elements; return e.map(x => x.toFixed(3)).join(',') + camera.aspect + state.aperture; }
 
+function samplePoly(u, v, nb = 7, rot = 0.3) {   // 7-blade iris: uniform sample of a regular polygon
+  const k = Math.min(nb - 1, Math.floor(u * nb)), s = Math.sqrt(u * nb - k), a0 = TAU * k / nb + rot, a1 = TAU * (k + 1) / nb + rot;
+  const px = Math.cos(a0), py = Math.sin(a0), qx = Math.cos(a1), qy = Math.sin(a1);
+  return [s * ((1 - v) * px + v * qx), s * ((1 - v) * py + v * qy)];
+}
 function sampleDisk(u, v) { const a = TAU * u, r = Math.sqrt(v); return [r * Math.cos(a), r * Math.sin(a)]; }
 function jitterSample(i) {
   // key light: random point on a 230 mm softbox seen from 800 mm
@@ -1383,7 +1518,7 @@ function jitterSample(i) {
   let vx = 0, vy = 0;
   if (state.aperture > 0) {
     // thin-lens DOF: slide the camera over the aperture and shear the frustum so the focal plane stays registered
-    const [lu, lv] = sampleDisk(halton(i + 1, 11), halton(i + 1, 13));
+    const [lu, lv] = samplePoly(halton(i + 1, 11), halton(i + 1, 13));
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camQuat), upv = new THREE.Vector3(0, 1, 0).applyQuaternion(camQuat);
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(camQuat);
     const Df = Math.max(1, focusPoint.clone().sub(camBase).dot(fwd));
@@ -1420,7 +1555,7 @@ function tick() {
 }
 
 /* ---- scene build */
-let root = null, bootMaps = null;
+let root = null, bootMaps = null, bootMaps2 = null, boardGrp = null;
 function fitLights() {
   const e = Math.hypot(BW, BH) * 0.62;
   for (const [l, k] of [[key, 1], [sky, 2.1]]) { Object.assign(l.shadow.camera, { left: -e * k, right: e * k, top: e * k, bottom: -e * k }); l.shadow.camera.updateProjectionMatrix(); if (l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; } }
@@ -1431,24 +1566,26 @@ async function build() {
   await setStatus('Drawing copper, mask and silkscreen…');
   const mats = makeMaterials(renderer);
   await setStatus('Baking board maps (normal, roughness, clearcoat)…');
-  bootMaps = buildBoardMaps(THEMES[state.theme], renderer);
+  bootMaps = buildBoardMaps(THEMES[state.theme], renderer); window.__bootMaps = bootMaps;
+  await setStatus('Baking underside maps…');
+  bootMaps2 = LAYOUT.bottom ? buildBottomMaps(THEMES[state.theme], renderer) : null;
   await setStatus('Building components…');
-  root = new THREE.Group(); scene.add(root);
-  buildBoardAndHardware(mats, bootMaps, root, renderer);
-  buildParts(mats, root);
+  root = new THREE.Group(); scene.add(root); boardGrp = new THREE.Group(); root.add(boardGrp);
+  buildBoardAndHardware(mats, bootMaps, boardGrp, renderer, bootMaps2);
+  buildParts(mats, boardGrp);
   await setStatus('Building studio lighting…');
   if (!scene.environment) scene.environment = buildStudio(renderer); scene.environmentIntensity = +params.get('env') || (params.get('room') === 'black' ? 0.3 : 0.5);
   const fillEnv = (LAYOUT.shinyMats || []).length ? buildStudio(renderer, true) : null;
-  (LAYOUT.shinyMats || []).forEach(mt => { mt.envMap = fillEnv; mt.envMapIntensity = 1.0; mt.needsUpdate = true; });
+  (LAYOUT.shinyMats || []).forEach(mt => { mt.envMap = fillEnv; mt.envMapIntensity = 1.5; mt.needsUpdate = true; });
   await setStatus('');
   restart();
 }
 async function swapTheme(name) {
   state.theme = name; document.querySelectorAll('[data-theme-btn]').forEach(b => b.setAttribute('aria-pressed', b.dataset.themeBtn === name));
   await setStatus('Re-colouring soldermask…');
-  const old = bootMaps; bootMaps = buildBoardMaps(THEMES[name], renderer);
-  root.traverse(o => { if (o.material && o.material.map === old.map) { Object.assign(o.material, { map: bootMaps.map, aoMap: bootMaps.orm, roughnessMap: bootMaps.orm, metalnessMap: bootMaps.orm, normalMap: bootMaps.normal, clearcoatMap: bootMaps.coat, clearcoatRoughnessMap: bootMaps.coat, clearcoatNormalMap: bootMaps.normal }); o.material.needsUpdate = true; } });
-  Object.values(old).forEach(t => t.dispose());
+  const swap = (old, nu) => { root.traverse(o => { if (o.material && o.material.map === old.map) { Object.assign(o.material, { map: nu.map, aoMap: nu.orm, roughnessMap: nu.orm, metalnessMap: nu.orm, normalMap: nu.normal, clearcoatMap: nu.coat, clearcoatRoughnessMap: nu.coat, clearcoatNormalMap: nu.normal }); o.material.needsUpdate = true; } }); Object.values(old).forEach(t => t.dispose()); };
+  const old = bootMaps; bootMaps = buildBoardMaps(THEMES[name], renderer); swap(old, bootMaps);
+  if (bootMaps2) { const old2 = bootMaps2; bootMaps2 = buildBottomMaps(THEMES[name], renderer); swap(old2, bootMaps2); }
   await setStatus(''); restart();
 }
 
@@ -1464,7 +1601,13 @@ window.addEventListener('resize', resize);
 /* ---- loading a .cpcb (a zip: manifest.json, pcb.json, schematic.json, models/*.obj) */
 async function loadCpcb(bytes) {
   const zip = await JSZip.loadAsync(bytes), txt = n => zip.file(n).async('string');
+  const decodeAw = async aw => {   // ClearPCB stores traced pictures as deflate-compressed JSON tuples
+    if (aw.e === 'tuples-v1') return aw.d;
+    const bin = Uint8Array.from(atob(aw.d), c => c.charCodeAt(0)), ds = new Blob([bin]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return JSON.parse(await new Response(ds).text());
+  };
   const pcb = JSON.parse(await txt('pcb.json')), schematic = JSON.parse(await txt('schematic.json')), manifest = JSON.parse(await txt('manifest.json'));
+  for (const s of pcb.boardShapes || []) if (s.k === 'image' && s.aw) { try { s.awd = await decodeAw(s.aw); } catch (e) { console.warn('image decode failed', e); } }
   const models = {}; for (const p of new Set(Object.values(manifest.models || {}))) if (zip.file(p)) models[p] = await txt(p);
   return layoutFromProject({ pcb, schematic, manifest, models });
 }
