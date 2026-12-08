@@ -3,8 +3,9 @@ import { ArcballController } from '../../shared/3d/ArcballController.js';
 import { BOARD_THICKNESS, RENDER_SAMPLES_MIN, RENDER_SAMPLES_MAX, RENDER_SAMPLES_DEFAULT,
     RENDER_RESOLUTIONS, RENDER_RESOLUTION_DEFAULT, RENDER_TILE_SIZE,
     RENDER_GPU_TIMEOUT_MS, RENDER_PROGRESS_TIMEOUT_MS,
-    RENDER_BACKGROUNDS, RENDER_BACKGROUND_DEFAULT, RENDER_REFLECTIVITY_DEFAULT } from './board3d-params.js';
-import { createSurfaceTextures, groupBoardEdges, addSurfaceUVs, addVertexColorAlpha, makeRenderMaterial, createStudioEnvironment } from './board-render-materials.js';
+    RENDER_BACKGROUNDS, RENDER_BACKGROUND_DEFAULT, RENDER_REFLECTIVITY_DEFAULT,
+    RENDER_SOLDERMASK_GLOSS_DEFAULT } from './board3d-params.js';
+import { createSurfaceTextures, groupBoardEdges, addSurfaceUVs, addVertexColorAlpha, softenMaskVertexColors, makeRenderMaterial, createStudioEnvironment } from './board-render-materials.js';
 
 /** @typedef {import('./board3d-scene.js').ThreeScene} ThreeScene */
 /** @typedef {'preview'|'preparing'|'rendering'|'finishing'|'complete'|'error'} RenderState */
@@ -97,6 +98,7 @@ export class BoardRender {
         this.version = 0;
         this.samples = 0;
         this.targetSamples = RENDER_SAMPLES_DEFAULT;
+        this.solderMaskGloss = RENDER_SOLDERMASK_GLOSS_DEFAULT;
         this.outputResolution = RENDER_RESOLUTION_DEFAULT;
         this.supersampling = false;
         /** @type {{width: number, height: number, renderWidth: number, renderHeight: number}|null} */
@@ -322,6 +324,17 @@ export class BoardRender {
         if (this.mode === 'adjust') this.preview();
     }
 
+    /** @param {number} gloss */
+    setSolderMaskGloss(gloss) {
+        if (!Number.isInteger(gloss) || gloss < 0 || gloss > 100) {
+            throw new RangeError('Soldermask gloss must be an integer from 0 to 100.');
+        }
+        if (gloss === this.solderMaskGloss) return;
+        this.solderMaskGloss = gloss;
+        this.dirty = true;
+        if (this.mode === 'adjust') this.preview();
+    }
+
     /** @param {keyof typeof RENDER_BACKGROUNDS} background @param {number} [reflectivity] @param {number} [roughness] */
     applyBackground(background, reflectivity = this.reflectivity, roughness = this.floorRoughness) {
         const preset = RENDER_BACKGROUNDS[background];
@@ -471,6 +484,7 @@ export class BoardRender {
             /** @type {Pick<THREE.MeshStandardMaterial, 'color'|'vertexColors'|'opacity'|'transparent'>} */
             const substrateMaterial = source.boardMaterial;
             const boardEdges = original.material === substrateMaterial && groupBoardEdges(geometry);
+            let vertexMask = false;
             /**
              * @param {Pick<THREE.MeshStandardMaterial, 'color'|'vertexColors'|'opacity'|'transparent'>} material
              * @param {number} index
@@ -483,17 +497,21 @@ export class BoardRender {
                     : material === source.padMaterial || material === source.viaMaterial ? 'pad'
                     : material === source.copperMaterial ? 'copper'
                     : material === source.silkMaterial || material === source.textMaterial ? 'silk' : 'component';
+                if (surface === 'mask' && material.vertexColors) vertexMask = true;
                 const group = geometry.groups.find((/** @type {{materialIndex: number, start: number}} */ group) => group.materialIndex === index);
                 const start = group?.start || 0;
                 const vertex = geometry.index ? geometry.index.getX(start) : start;
                 const color = new THREE.Color(1, 1, 1);
                 const colors = geometry.getAttribute('color');
                 if (material.vertexColors && colors) color.fromBufferAttribute(colors, vertex);
-                return makeRenderMaterial(material, surface, color, this.textures, componentId);
+                return makeRenderMaterial(material, surface, color, this.textures, componentId, this.solderMaskGloss);
             };
             const materials = Array.isArray(original.material)
                 ? original.material.map(convert) : boardEdges
                     ? [convert(original.material, 0), convert(original.material, 1)] : convert(original.material, 0);
+            if (vertexMask) {
+                softenMaskVertexColors(geometry, source.maskCoatMaterial.color);
+            }
             const mesh = new THREE.Mesh(geometry, materials);
             mesh.applyMatrix4(original.matrixWorld);
             this.boardRoot.add(mesh);

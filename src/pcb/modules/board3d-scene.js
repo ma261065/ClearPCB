@@ -9,7 +9,7 @@ import { meshToGeometry, makeMaterial, makeComponentGroupMaterials } from '../..
 import { createViewerBackgroundTexture } from './viewer-background.js';
 import { BOARD_THICKNESS, LAYER_STYLE, RENDER_SAMPLES_MIN, RENDER_SAMPLES_MAX, RENDER_SAMPLES_DEFAULT,
     RENDER_RESOLUTIONS, RENDER_RESOLUTION_DEFAULT, RENDER_BACKGROUNDS, RENDER_BACKGROUND_DEFAULT,
-    RENDER_REFLECTIVITY_DEFAULT, RENDER_FLOOR_ROUGHNESS_DEFAULT } from './board3d-params.js';
+    RENDER_REFLECTIVITY_DEFAULT, RENDER_FLOOR_ROUGHNESS_DEFAULT, RENDER_SOLDERMASK_GLOSS_DEFAULT } from './board3d-params.js';
 import { makeDecalMaterial, makeBoardMaterial } from './board3d-layers.js';
 /** @typedef {import('../../shared/3d/model-rendering.js').ModelMesh} ModelMesh */
 /** @typedef {{groupVertCounts?: number[]}} GroupedGeometryUserData */
@@ -56,31 +56,34 @@ const CPCB3D_CSS = `
   .cpcb3d-host.cpcb3d-moderender [data-act="render"],
   .cpcb3d-host.cpcb3d-moderender [data-act="renderadjust"],
   .cpcb3d-host.cpcb3d-moderender [data-act="rendersave"]{display:inline-block}
-  .cpcb3d-render-samples,.cpcb3d-render-output,.cpcb3d-render-reflectivity,.cpcb3d-render-roughness{display:none;position:absolute;top:38px;left:0;right:0;
+  .cpcb3d-render-samples,.cpcb3d-render-output,.cpcb3d-render-reflectivity,.cpcb3d-render-roughness,.cpcb3d-render-maskgloss{display:none;position:absolute;top:38px;left:0;right:0;
     height:34px;box-sizing:border-box;padding:0 10px;align-items:center;gap:8px;
     background:rgba(20,23,27,.85);border-bottom:1px solid #2c3138;z-index:2;
     white-space:nowrap;font-size:12px}
   .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-samples,
   .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-output,
   .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-reflectivity,
-  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-roughness{display:flex}
-  .cpcb3d-render-samples input,.cpcb3d-render-reflectivity input,.cpcb3d-render-roughness input{flex:1;min-width:0;margin:0}
-  .cpcb3d-render-samples input:disabled,.cpcb3d-render-reflectivity input:disabled,.cpcb3d-render-roughness input:disabled{filter:grayscale(1);opacity:.45;cursor:default}
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-roughness,
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-maskgloss{display:flex}
+  .cpcb3d-render-samples input,.cpcb3d-render-reflectivity input,.cpcb3d-render-roughness input,.cpcb3d-render-maskgloss input{flex:1;min-width:0;margin:0}
+  .cpcb3d-render-samples input:disabled,.cpcb3d-render-reflectivity input:disabled,.cpcb3d-render-roughness input:disabled,.cpcb3d-render-maskgloss input:disabled{filter:grayscale(1);opacity:.45;cursor:default}
   .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-samples,
   .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-reflectivity,
-  .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-roughness{color:#828a94}
-  .cpcb3d-render-samples output,.cpcb3d-render-reflectivity output,.cpcb3d-render-roughness output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
-  .cpcb3d-render-reflectivity{top:72px}
-  .cpcb3d-render-roughness{top:106px}
-  .cpcb3d-render-output{top:140px;overflow-x:auto;overflow-y:hidden}
+  .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-roughness,
+  .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-maskgloss{color:#828a94}
+  .cpcb3d-render-samples output,.cpcb3d-render-reflectivity output,.cpcb3d-render-roughness output,.cpcb3d-render-maskgloss output{min-width:4ch;text-align:right;font-variant-numeric:tabular-nums}
+  .cpcb3d-render-maskgloss{top:72px}
+  .cpcb3d-render-reflectivity{top:106px}
+  .cpcb3d-render-roughness{top:140px}
+  .cpcb3d-render-output{top:174px;overflow-x:auto;overflow-y:hidden}
   .cpcb3d-render-output>*{flex-shrink:0}
   .cpcb3d-render-output label{display:flex;align-items:center;gap:4px}
   .cpcb3d-render-output select{min-width:0;background:#2c3138;color:#e6e6e6;
     border:1px solid #3a414a;border-radius:4px;font:inherit}
-  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-canvas{top:174px;height:calc(100% - 174px)}
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-render-canvas{top:208px;height:calc(100% - 208px)}
   .cpcb3d-host[data-render-mode="render"] .cpcb3d-render-canvas,
   .cpcb3d-host[data-render-mode="view"] .cpcb3d-render-canvas{cursor:default;object-fit:contain}
-  .cpcb3d-host.cpcb3d-moderender .cpcb3d-spinner{top:174px}
+  .cpcb3d-host.cpcb3d-moderender .cpcb3d-spinner{top:208px}
   .cpcb3d-host.cpcb3d-moderender [data-act="top"],
   .cpcb3d-host.cpcb3d-moderender [data-act="iso"],
   .cpcb3d-host.cpcb3d-moderender [data-act="parts"],
@@ -172,6 +175,7 @@ export function ensure3DStyles(doc) {
  *   renderResolution:HTMLSelectElement, renderSupersampling:HTMLInputElement, renderBackground:HTMLSelectElement,
  *   renderReflectivity:HTMLInputElement, renderReflectivityValue:HTMLOutputElement,
  *   renderFloorRoughness:HTMLInputElement, renderFloorRoughnessValue:HTMLOutputElement,
+ *   renderMaskGloss:HTMLInputElement, renderMaskGlossValue:HTMLOutputElement,
  *   btnPop:HTMLElement, btnClose:HTMLElement, hint:HTMLElement}}
  */
 export function build3DHost(doc) {
@@ -200,6 +204,12 @@ export function build3DHost(doc) {
     <input data-act="rendersamples" type="range" aria-label="Samples"
       min="${RENDER_SAMPLES_MIN}" max="${RENDER_SAMPLES_MAX}" step="1" value="${RENDER_SAMPLES_DEFAULT}">
     <output data-act="rendersamplevalue">${RENDER_SAMPLES_DEFAULT}</output>
+  </label>
+  <label class="cpcb3d-render-maskgloss" title="Soldermask finish for the next render: lower is matte, higher is glossier">
+    Soldermask gloss
+    <input data-act="rendermaskgloss" type="range" aria-label="Soldermask gloss"
+      min="0" max="100" step="1" value="${RENDER_SOLDERMASK_GLOSS_DEFAULT}">
+    <output data-act="rendermaskglossvalue">${RENDER_SOLDERMASK_GLOSS_DEFAULT}%</output>
   </label>
   <label class="cpcb3d-render-reflectivity" title="Reflection strength of the studio floor for the next render">
     Floor reflectivity
@@ -255,6 +265,8 @@ export function build3DHost(doc) {
         renderReflectivityValue: q('[data-act="renderreflectivityvalue"]'),
         renderFloorRoughness: q('[data-act="renderfloorroughness"]'),
         renderFloorRoughnessValue: q('[data-act="renderfloorroughnessvalue"]'),
+        renderMaskGloss: q('[data-act="rendermaskgloss"]'),
+        renderMaskGlossValue: q('[data-act="rendermaskglossvalue"]'),
         status: q('.cpcb3d-status'),
         spinner3d: q('.cpcb3d-spinner3d'),
         spinner2d: q('.cpcb3d-spinner2d'),

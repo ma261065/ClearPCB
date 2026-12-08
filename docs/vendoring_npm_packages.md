@@ -154,6 +154,9 @@ into the flattened material list, including unused material slots. The upstream
 one-group-per-mesh merge assigned incorrect finishes to multi-material
 components and subsequent meshes depending on their UUID sort order. Groups
 are rebuilt on each preparation rather than accumulated across updates.
+Transparent opacity skips apply the material's attenuation colour to camera and
+shadow rays, allowing the Photo View solder mask to filter the copper beneath it.
+The default white attenuation leaves other transparent surfaces unchanged.
 The physical path-tracing shader uses `RAY_OFFSET 1e-6` rather than `1e-4`.
 Its coordinate-scaled ray-origin step must remain smaller than the render
 snapshot's micron-spaced layers: the original offset skipped copper beneath

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import * as THREE from '../../assets/vendor/three.module.js';
-import { createSurfaceTextures, groupBoardEdges, addSurfaceUVs, addVertexColorAlpha, makeRenderMaterial, createStudioEnvironment } from '../../src/pcb/modules/board-render-materials.js';
+import { createSurfaceTextures, groupBoardEdges, addSurfaceUVs, addVertexColorAlpha, softenMaskVertexColors, makeRenderMaterial, createStudioEnvironment } from '../../src/pcb/modules/board-render-materials.js';
 
 const textures = createSurfaceTextures();
 const original = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.6 });
@@ -39,11 +39,56 @@ assert.equal(original.normalMap, null, 'Microtexture is confined to the render s
 
 const greenOriginal = new THREE.MeshStandardMaterial({ color: 0x16752b, transparent: true, opacity: 0.6 });
 const greenMask = makeRenderMaterial(greenOriginal, 'mask', white, textures);
-assert.ok(greenMask.color.g < greenOriginal.color.g * 0.53,
-    'The photographic green mask is distinctly darker than its authored albedo');
-assert.ok(Math.abs(greenMask.color.r / greenMask.color.g - greenOriginal.color.r / greenOriginal.color.g) < 1e-12
-    && Math.abs(greenMask.color.b / greenMask.color.g - greenOriginal.color.b / greenOriginal.color.g) < 1e-12,
-    'Darkening preserves the authored mask hue');
+const glossMasks = [0, 25, 50, 75, 100].map(gloss =>
+    makeRenderMaterial(greenOriginal, 'mask', white, textures, undefined, gloss));
+for (let i = 0; i < glossMasks.length; i++) {
+    const material = glossMasks[i];
+    assert.deepEqual(material.color.toArray(), greenMask.color.toArray(), 'Gloss does not change the mask hue');
+    assert.deepEqual(material.attenuationColor.toArray(), greenMask.attenuationColor.toArray(),
+        'Gloss does not change the transmitted colour');
+    assert.equal(material.opacity, greenMask.opacity, 'Gloss does not change copper visibility');
+    assert.equal(material.normalMap, greenMask.normalMap, 'Gloss keeps the mask grain');
+    if (i > 0) {
+        assert.ok(material.roughness < glossMasks[i - 1].roughness);
+        assert.ok(material.clearcoat > glossMasks[i - 1].clearcoat);
+        assert.ok(material.clearcoatRoughness < glossMasks[i - 1].clearcoatRoughness);
+    }
+}
+assert.ok(glossMasks[2].roughness === 0.72
+    && glossMasks[2].clearcoat === 0.24
+    && glossMasks[2].clearcoatRoughness === 0.42,
+    'Default gloss preserves the existing mask finish');
+const glossyPad = makeRenderMaterial(original, 'pad', white, textures, undefined, 100);
+const mattePad = makeRenderMaterial(original, 'pad', white, textures, undefined, 0);
+assert.equal(glossyPad.roughness, mattePad.roughness, 'Gloss does not change exposed metal');
+assert.equal(glossyPad.clearcoat, mattePad.clearcoat);
+glossyPad.dispose();
+mattePad.dispose();
+for (const material of glossMasks) material.dispose();
+assert.ok(greenMask.color.g > greenMask.color.r && greenMask.color.g > greenMask.color.b,
+    'The photographic finish retains the authored green hue');
+assert.ok(greenMask.attenuationColor.g > greenMask.attenuationColor.r
+    && greenMask.attenuationColor.g > greenMask.attenuationColor.b,
+    'Light passing through the mask is filtered by its authored colour');
+const vertexMask = makeRenderMaterial(original, 'mask', greenOriginal.color, textures);
+assert.ok(vertexMask.attenuationColor.g > vertexMask.attenuationColor.r,
+    'Vertex-coloured masks filter light using the face colour, not the white material');
+const maskGeometry = new THREE.BufferGeometry();
+maskGeometry.setAttribute('color', new THREE.Float32BufferAttribute([...greenOriginal.color.toArray(), 0.4], 4));
+softenMaskVertexColors(maskGeometry, original.color);
+const adjusted = maskGeometry.getAttribute('color');
+assert.ok(Math.abs(adjusted.getX(0) - greenMask.color.r) < 1e-7
+    && Math.abs(adjusted.getY(0) - greenMask.color.g) < 1e-7
+    && Math.abs(adjusted.getZ(0) - greenMask.color.b) < 1e-7,
+    'Vertex-coloured and material-coloured masks receive the same finish');
+assert.ok(Math.abs(adjusted.getW(0) - 0.4) < 1e-7, 'Mask finish preserves vertex alpha');
+maskGeometry.dispose();
+vertexMask.dispose();
+const clearOriginal = new THREE.MeshStandardMaterial({ color: 0x16752b, transparent: true, opacity: 0 });
+const clearMask = makeRenderMaterial(clearOriginal, 'mask', white, textures);
+assert.deepEqual(clearMask.attenuationColor.toArray(), [1, 1, 1], 'A fully transparent mask does not filter light');
+clearMask.dispose();
+clearOriginal.dispose();
 assert.equal(greenOriginal.color.getHex(), 0x16752b, 'The editor mask colour is unchanged');
 assert.ok(Math.abs((1 - greenMask.opacity) ** 2 - (1 - greenOriginal.opacity)) < 1e-12,
     'The darker finish preserves copper visibility rather than increasing mask opacity');

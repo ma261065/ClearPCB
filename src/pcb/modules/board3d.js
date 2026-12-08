@@ -303,10 +303,12 @@ export async function openBoard3DViewer(app, opts = {}) {
                     dom.renderBackground.disabled = busy;
                     dom.renderReflectivity.disabled = busy;
                     dom.renderFloorRoughness.disabled = busy;
+                    dom.renderMaskGloss.disabled = busy;
                     dom.btnRenderAdjust.disabled = mode !== 'view';
                     dom.btnFit.disabled = panel.view === 'render' && mode !== 'adjust';
                     dom.btnRenderSave.disabled = samples < 1 || state !== 'complete';
                 });
+                renderView.setSolderMaskGloss(dom.renderMaskGloss.valueAsNumber);
                 renderView.setSource(scene);
             } catch (error) {
                 console.error('Cannot initialize board render:', error);
@@ -318,6 +320,7 @@ export async function openBoard3DViewer(app, opts = {}) {
                 dom.renderBackground.disabled = true;
                 dom.renderReflectivity.disabled = true;
                 dom.renderFloorRoughness.disabled = true;
+                dom.renderMaskGloss.disabled = true;
             }
         }
         renderView?.setActive(true);
@@ -700,6 +703,10 @@ export async function openBoard3DViewer(app, opts = {}) {
     dom.renderFloorRoughness.addEventListener('input', () => {
         dom.renderFloorRoughnessValue.value = `${dom.renderFloorRoughness.value}%`;
         renderView?.setFloorRoughness(dom.renderFloorRoughness.valueAsNumber);
+    });
+    dom.renderMaskGloss.addEventListener('input', () => {
+        dom.renderMaskGlossValue.value = `${dom.renderMaskGloss.value}%`;
+        renderView?.setSolderMaskGloss(dom.renderMaskGloss.valueAsNumber);
     });
     dom.btnRenderAdjust.addEventListener('click', () => { renderView?.preview(); });
     dom.btnRenderSave.addEventListener('click', async () => {

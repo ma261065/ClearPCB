@@ -128,13 +128,34 @@ const patches = {
             `\tSurfaceRecord initSurfaceRecord() {\n\t\treturn SurfaceRecord( ${values.join(', ')} );\n\t}\n\n\tstruct ScatterRecord {`);
     },
     'materials/pathtracing/glsl/get_surface_record_function.glsl.js'(source) {
-        return replaceOnce(source, 'SurfaceRecord fogSurface;', 'SurfaceRecord fogSurface = initSurfaceRecord();');
+        source = replaceOnce(source, 'SurfaceRecord fogSurface;', 'SurfaceRecord fogSurface = initSurfaceRecord();');
+        return replaceOnce(source, '\t\t\treturn SKIP_SURFACE;',
+            '\t\t\tsurf.color = vec3( 1.0 );\n' +
+            '\t\t\tif ( material.transparent && ! useAlphaTest && albedo.a < rand( 3 ) &&\n' +
+            '\t\t\t\t! ( material.side != 0.0 && surfaceHit.side != material.side ) ) {\n' +
+            '\t\t\t\tsurf.color = material.attenuationColor;\n' +
+            '\t\t\t}\n\n\t\t\treturn SKIP_SURFACE;');
+    },
+    'materials/pathtracing/glsl/attenuate_hit_function.glsl.js'(source) {
+        source = replaceOnce(source, '\t\t\t\tfloat transmissionFactor = ( 1.0 - metalness ) * transmission;',
+            '\t\t\t\tfloat transmissionFactor = ( 1.0 - metalness ) * transmission;\n' +
+            '\t\t\t\tbool opacitySkip = material.transparent && ! useAlphaTest && albedo.a < rand( 10 );');
+        source = replaceOnce(source, '|| material.transparent && ! useAlphaTest && albedo.a < rand( 10 )',
+            '|| opacitySkip');
+        return replaceOnce(source, '\t\t\t\tif ( surfaceHit.side == 1.0 && isEntering ) {',
+            '\t\t\t\tif ( opacitySkip && transmissionFactor == 0.0 &&\n' +
+            '\t\t\t\t\t! ( material.side != 0.0 && surfaceHit.side == material.side ) ) {\n' +
+            '\t\t\t\t\tcolor *= material.attenuationColor;\n' +
+            '\t\t\t\t}\n\n\t\t\t\tif ( surfaceHit.side == 1.0 && isEntering ) {');
     },
     'materials/pathtracing/PhysicalPathTracingMaterial.js'(source) {
         // The default coordinate-scaled step can jump over micron-spaced PCB
         // layers after transparent mask hits. Keep a float-error margin, not a gap.
         source = replaceOnce(source, '#define RAY_OFFSET 1e-4', '#define RAY_OFFSET 1e-6');
-        return replaceOnce(source, 'SurfaceRecord surf;', 'SurfaceRecord surf = initSurfaceRecord();');
+        source = replaceOnce(source, 'SurfaceRecord surf;', 'SurfaceRecord surf = initSurfaceRecord();');
+        return replaceOnce(source, '\t\t\t\t\t\t\t// only allow a limited number of transparency discards',
+            '\t\t\t\t\t\t\tstate.throughputColor *= surf.color;\n\n' +
+            '\t\t\t\t\t\t\t// only allow a limited number of transparency discards');
     },
     'shader/common/util_functions.glsl.js'(source) {
         // Near the origin the scaled step can be too small to clear the

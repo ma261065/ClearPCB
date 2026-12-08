@@ -25,6 +25,7 @@ export const RENDER_BACKGROUNDS = Object.freeze({
 export const RENDER_BACKGROUND_DEFAULT = 'dark';
 export const RENDER_REFLECTIVITY_DEFAULT = 50;
 export const RENDER_FLOOR_ROUGHNESS_DEFAULT = Math.round(RENDER_BACKGROUNDS[RENDER_BACKGROUND_DEFAULT].roughness * 100);
+export const RENDER_SOLDERMASK_GLOSS_DEFAULT = 50;
 export const FILLED_CIRCLE_SEGMENTS = 48;
 
 /** Default body height (mm) for fallback component boxes with no STEP model. */

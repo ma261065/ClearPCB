@@ -1,4 +1,5 @@
 import * as THREE from '../../../assets/vendor/three.module.js';
+import { RENDER_SOLDERMASK_GLOSS_DEFAULT } from './board3d-params.js';
 
 /** @typedef {'board'|'board-edge'|'mask'|'copper'|'pad'|'silk'|'component'} RenderSurface */
 
@@ -178,14 +179,33 @@ export function addSurfaceUVs(geometry) {
     geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
 }
 
+/** @param {THREE.Color} color */
+function softenMaskColor(color) {
+    const lift = Math.min(0.1, Math.max(color.r, color.g, color.b) * 0.6);
+    return color.multiplyScalar(0.45).addScalar(lift);
+}
+
+/** @param {THREE.BufferGeometry} geometry @param {THREE.Color} materialColor */
+export function softenMaskVertexColors(geometry, materialColor) {
+    const colors = geometry.getAttribute('color');
+    if (!colors) throw new Error('Vertex-coloured solder mask must have a colour attribute.');
+    const color = new THREE.Color();
+    for (let i = 0; i < colors.count; i++) {
+        color.fromBufferAttribute(colors, i).multiply(materialColor);
+        softenMaskColor(color);
+        colors.setXYZ(i, color.r, color.g, color.b);
+    }
+}
+
 /**
  * @param {Pick<THREE.MeshStandardMaterial, 'color'|'vertexColors'|'opacity'|'transparent'>} original
  * @param {RenderSurface} surface
  * @param {THREE.Color} faceColor linear vertex colour, or white when vertex colours are disabled
  * @param {ReturnType<typeof createSurfaceTextures>} textures
  * @param {string} [componentId] stable placement identity, if this is a component body
+ * @param {number} [maskGloss] solder-mask gloss from 0 to 100
  */
-export function makeRenderMaterial(original, surface, faceColor, textures, componentId) {
+export function makeRenderMaterial(original, surface, faceColor, textures, componentId, maskGloss = RENDER_SOLDERMASK_GLOSS_DEFAULT) {
     const material = new THREE.MeshPhysicalMaterial({
         color: original.color, vertexColors: original.vertexColors,
         opacity: original.opacity, transparent: original.transparent,
@@ -198,14 +218,23 @@ export function makeRenderMaterial(original, surface, faceColor, textures, compo
         // Editor opacity describes one composite. Copper lighting traverses
         // the coat in and out, so preserve that visibility over both passes.
         if (original.transparent) material.opacity = 1 - Math.sqrt(1 - original.opacity);
+        const pigment = faceColor.clone().multiply(original.color);
+        const strongest = Math.max(pigment.r, pigment.g, pigment.b);
+        if (original.transparent) {
+            if (strongest > 0) material.attenuationColor.copy(pigment).multiplyScalar(1 / strongest);
+            else material.attenuationColor.setRGB(0, 0, 0);
+            material.attenuationColor.lerp(new THREE.Color(1, 1, 1), 1 - original.opacity * 0.49);
+        }
         material.map = textures.maskColor;
         material.normalMap = textures.maskNormal;
         material.normalScale.set(0.35, 0.35);
-        material.color.multiplyScalar(0.5);
-        material.roughness = 0.72;
+        if (original.vertexColors) material.color.setRGB(1, 1, 1);
+        else softenMaskColor(material.color);
+        const gloss = maskGloss / 100;
+        material.roughness = 0.96 - 0.36 * gloss - 0.24 * gloss * gloss;
         material.roughnessMap = textures.maskRoughness;
-        material.clearcoat = 0.16;
-        material.clearcoatRoughness = 0.42;
+        material.clearcoat = 0.16 * gloss + 0.64 * gloss * gloss;
+        material.clearcoatRoughness = 0.42 + 0.52 * (0.5 - gloss);
         material.clearcoatRoughnessMap = textures.maskRoughness;
         material.clearcoatNormalMap = textures.maskNormal;
         material.clearcoatNormalScale.set(0.22, 0.22);

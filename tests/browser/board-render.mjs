@@ -9,6 +9,12 @@ export const scenarios = [{
             const { Track } = await import('/src/shapes/track.js');
             const { Pad } = await import('/src/shapes/pad.js');
             const { getBuiltInModel3D } = await import('/src/components/BuiltInModels3D.js');
+            const { BoardRender } = await import('/src/pcb/modules/board-render.js');
+            const setSource = BoardRender.prototype.setSource;
+            BoardRender.prototype.setSource = function (source) {
+                window.__solderGlossView = this;
+                return setSource.call(this, source);
+            };
             const app = window.bootstrap.pcbApp;
             app.tracks.push(new Track({ points: [{ x: 20, y: -20 }, { x: 45, y: -20 }, { x: 50, y: -25 }],
                 width: 0.5 }));
@@ -42,8 +48,10 @@ export const scenarios = [{
         const reflectivityValue = host.locator('[data-act="renderreflectivityvalue"]');
         const roughness = host.getByRole('slider', { name: 'Floor roughness', exact: true });
         const roughnessValue = host.locator('[data-act="renderfloorroughnessvalue"]');
+        const maskGloss = host.getByRole('slider', { name: 'Soldermask gloss', exact: true });
+        const maskGlossValue = host.locator('[data-act="rendermaskglossvalue"]');
         const controlLayout = await host.evaluate(element => {
-            const rows = ['.cpcb3d-render-samples', '.cpcb3d-render-reflectivity', '.cpcb3d-render-roughness', '.cpcb3d-render-output']
+            const rows = ['.cpcb3d-render-samples', '.cpcb3d-render-maskgloss', '.cpcb3d-render-reflectivity', '.cpcb3d-render-roughness', '.cpcb3d-render-output', '.cpcb3d-render-canvas']
                 .map(selector => element.querySelector(selector).getBoundingClientRect());
             return { stacked: rows.slice(1).every((row, i) => rows[i].bottom <= row.top),
                 order: element.querySelector('.cpcb3d-render-roughness').nextElementSibling.className,
@@ -65,6 +73,10 @@ export const scenarios = [{
         assert.equal(await reflectivityValue.textContent(), '50%');
         assert.equal(await roughness.inputValue(), '69');
         assert.equal(await roughnessValue.textContent(), '69%');
+        assert.equal(await maskGloss.getAttribute('min'), '0');
+        assert.equal(await maskGloss.getAttribute('max'), '100');
+        assert.equal(await maskGloss.inputValue(), '50');
+        assert.equal(await maskGlossValue.textContent(), '50%');
         // A small panel must not reduce the selected PNG resolution.
         await host.locator('.cpcb3d-render-canvas').evaluate(canvas => {
             canvas.style.width = '128px';
@@ -87,7 +99,7 @@ export const scenarios = [{
         assert.equal(await reflectivityValue.textContent(), '100%', 'Reflectivity has a live percentage readout');
         const lockedDuringPreparation = await page.evaluate(() => {
             document.querySelector('[data-act="render"]').click();
-            const locked = ['rendersamples', 'renderresolution', 'rendersupersampling', 'renderbackground', 'renderreflectivity', 'renderfloorroughness']
+            const locked = ['rendersamples', 'renderresolution', 'rendersupersampling', 'renderbackground', 'renderreflectivity', 'renderfloorroughness', 'rendermaskgloss']
                 .every(action => document.querySelector(`[data-act="${action}"]`).disabled);
             document.querySelector('[data-act="render"]').click();
             return locked;
@@ -104,6 +116,7 @@ export const scenarios = [{
         assert.equal(await background.isDisabled(), false);
         assert.equal(await reflectivity.isDisabled(), false);
         assert.equal(await roughness.isDisabled(), false);
+        assert.equal(await maskGloss.isDisabled(), false);
         const before = await page.evaluate(async () => {
             const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
             return getBoardViewPanel(window.bootstrap.pcbApp).scene.root.children
@@ -118,6 +131,8 @@ export const scenarios = [{
         assert.equal(await background.isDisabled(), true, 'Studio selection is locked during rendering too');
         assert.equal(await reflectivity.isDisabled(), true);
         assert.equal(await roughness.isDisabled(), true);
+        assert.equal(await maskGloss.isDisabled(), true);
+        assert.equal(await maskGloss.evaluate(input => getComputedStyle(input).filter), 'grayscale(1)');
         assert.equal(await roughness.evaluate(input => getComputedStyle(input).filter), 'grayscale(1)');
         assert.equal(await reflectivity.evaluate(input => getComputedStyle(input).filter), 'grayscale(1)');
         await waitForPage(page, () => {
@@ -205,6 +220,23 @@ export const scenarios = [{
             [canvas.width, canvas.height]), [1024, 1024], 'High Quality doubles both rendering dimensions');
         assert.match(await progress.textContent(), /High Quality/, 'Status uses the same name as the quality checkbox');
         const previousOutput = await progress.textContent();
+        await page.evaluate(() => {
+            const view = window.__solderGlossView;
+            const sources = view.source.root.children.filter(child => child.isMesh && child.visible);
+            const index = sources.findIndex(child => child.material === view.source.maskCoatMaterial);
+            if (index < 0) throw new Error('The board fixture has no soldermask mesh');
+            window.__solderGlossMaskIndex = index;
+            window.__solderGlossPreviousMaterial = view.boardRoot.children[index].material;
+            window.__solderGlossPreviousImage = view.denoisedTarget;
+        });
+        await maskGloss.focus();
+        await maskGloss.press('End');
+        assert.equal(await maskGlossValue.textContent(), '100%', 'Gloss has a live percentage readout');
+        assert.equal(await page.evaluate(() => {
+            const view = window.__solderGlossView;
+            return view.dirty && view.boardRoot.children[window.__solderGlossMaskIndex].material === window.__solderGlossPreviousMaterial
+                && view.denoisedReady && view.denoisedTarget === window.__solderGlossPreviousImage;
+        }), true, 'Changing gloss in View leaves the current snapshot and denoised image intact');
         await roughness.focus();
         await roughness.press('Home');
         for (let i = 0; i < 20; i++) await roughness.press('ArrowRight');
@@ -250,6 +282,33 @@ export const scenarios = [{
             'The PNG uses the captured output size, not panel size, supersampled size or next-render settings');
         assert.ok(image.greenPixels > image.width * image.height * 0.02,
             `The solder mask remains outside the substrate regardless of face winding: ${JSON.stringify({ image, previousOutput, shaderErrors })}`);
+        await canvas.evaluate(canvas => { canvas.style.width = '32px'; canvas.style.height = '32px'; });
+        // Bound the next renders without changing production presets or bypassing UI events.
+        await resolution.evaluate(select => select.add(new Option('32 px (test)', '32')));
+        await resolution.selectOption('32');
+        await samples.focus();
+        await samples.press('Home');
+        await render.click();
+        await waitForPage(page, () => document.querySelector('.cpcb3d-render-progress').textContent.startsWith('Render complete'),
+            null, { timeout: 120000 });
+        const glossApplied = await page.evaluate(() => {
+            const view = window.__solderGlossView;
+            const material = view.boardRoot.children[window.__solderGlossMaskIndex].material;
+            const previous = window.__solderGlossPreviousMaterial;
+            return { changed: material !== previous, rougherBefore: material.roughness < previous.roughness,
+                strongerCoat: material.clearcoat > previous.clearcoat, opacity: material.opacity === previous.opacity,
+                color: material.color.equals(previous.color), attenuation: material.attenuationColor.equals(previous.attenuationColor) };
+        });
+        assert.deepEqual(glossApplied, { changed: true, rougherBefore: true, strongerCoat: true,
+            opacity: true, color: true, attenuation: true }, 'Rendering again from View applies gloss without changing mask colour or opacity');
+        const invalidGlossRejected = await page.evaluate(() => {
+            const view = window.__solderGlossView;
+            return [-1, 101, 2.5, NaN].every(value => {
+                try { view.setSolderMaskGloss(value); return false; } catch (error) { return error instanceof RangeError; }
+            }) && view.solderMaskGloss === 100;
+        });
+        assert.equal(invalidGlossRejected, true, 'Invalid gloss cannot corrupt the selected finish');
+        await canvas.evaluate(canvas => { canvas.style.width = '128px'; canvas.style.height = '128px'; });
         await adjust.click();
         assert.equal(await host.getAttribute('data-render-mode'), 'adjust');
         assert.equal(await progress.evaluate(element => element.style.getPropertyValue('--render-progress')), '0%',
@@ -271,10 +330,6 @@ export const scenarios = [{
         });
         assert.deepEqual(after, before, 'Ray tracing never changes the interactive viewer geometry');
         await canvas.evaluate(canvas => { canvas.style.width = '32px'; canvas.style.height = '32px'; });
-        // The renderer accepts custom integer resolutions too. Bound the 256-sample
-        // endpoint check without changing the production presets or bypassing UI events.
-        await resolution.evaluate(select => select.add(new Option('32 px (test)', '32')));
-        await resolution.selectOption('32');
         for (const target of [1, 256]) {
             const previousProgress = await progress.textContent();
             await samples.focus();
@@ -520,10 +575,12 @@ export const scenarios = [{
         assert.equal(await background.isVisible(), false);
         assert.equal(await reflectivity.isVisible(), false);
         assert.equal(await roughness.isVisible(), false);
+        assert.equal(await maskGloss.isVisible(), false);
         await page.locator('#pcbRenderView').click();
         assert.equal(await background.inputValue(), 'dark', 'The next-render studio choice survives view switches');
         assert.equal(await reflectivity.inputValue(), '0', 'The next-render reflectivity survives view switches');
         assert.equal(await roughness.inputValue(), '20', 'Custom roughness survives studio and view switches');
+        assert.equal(await maskGloss.inputValue(), '100', 'Soldermask gloss survives view switches');
         await page.evaluate(async () => {
             const { getBoardViewPanel } = await import('/src/pcb/modules/refresh-state.js');
             getBoardViewPanel(window.bootstrap.pcbApp).close();
@@ -550,6 +607,7 @@ export const scenarios = [{
         const host = page.locator('.cpcb3d-host');
         const progress = host.locator('.cpcb3d-render-progress');
         const save = host.locator('[data-act="rendersave"]');
+        await host.getByRole('slider', { name: 'Soldermask gloss', exact: true }).fill('73');
         assert.equal(await photo.evaluate(button => button.classList.contains('active')), true);
         const photoColour = await photo.evaluate(button => getComputedStyle(button).backgroundColor);
         await page.locator('#pcb3dView').click();
@@ -614,6 +672,8 @@ export const scenarios = [{
         assert.equal(await page.evaluate(() => window.__photoView.elapsedTimer), 0);
         await photo.click();
         assert.equal(await save.isDisabled(), false, 'Reopening preserves the finished partial image');
+        assert.equal(await host.getByRole('slider', { name: 'Soldermask gloss', exact: true }).inputValue(), '73',
+            'Soldermask gloss survives hiding and reopening');
         assert.match(await progress.textContent(), /Render stopped/);
         await waitForPage(page, () => !document.querySelector('.cpcb3d-host').classList.contains('cpcb3d-sliding'));
         assert.equal(await host.isVisible(), true, 'An interrupted hide cannot hide the reopened panel');
@@ -622,6 +682,8 @@ export const scenarios = [{
         await host.locator('[data-act="pop"]').click();
         const popup = await popupPromise;
         assert.equal(await popup.title(), 'ClearPCB — Photo View');
+        assert.equal(await popup.getByRole('slider', { name: 'Soldermask gloss', exact: true }).inputValue(), '73',
+            'Soldermask gloss survives popping out');
         await page.locator('#pcb3dView').click();
         assert.equal(await popup.title(), 'ClearPCB — 3D View');
         await photo.click();
@@ -1936,15 +1998,23 @@ export const scenarios = [{
             const boardMaterial = new THREE.MeshStandardMaterial({ color: `rgb(${COLOR_RAW_BOARD.join(',')})` });
             const copperMaterial = new THREE.MeshStandardMaterial({ color: `rgb(${COLOR_COPPER_TOP.join(',')})` });
             const maskCoatMaterial = new THREE.MeshStandardMaterial({
-                color: `rgb(${COLOR_SOLDERMASK.join(',')})`, opacity: LAYER_STYLE.soldermask.o, transparent: true,
+                vertexColors: true, opacity: LAYER_STYLE.soldermask.o, transparent: true,
             });
             for (const [y, x] of [[1.6, -4], [0, 4]]) {
-                for (const [material, order, width, depth, offset] of [
-                    [boardMaterial, 0, 24, 24, 0], [copperMaterial, 2, 1.2, 18, x], [maskCoatMaterial, 5, 24, 24, 0],
+                for (const [material, order, width, depth, offset, z] of [
+                    [boardMaterial, 0, 24, 24, 0], [copperMaterial, 2, 1.2, 18, x],
+                    [copperMaterial, 2, 1.2, 4, 9], [maskCoatMaterial, 5, 20.2, 24, -1.9],
+                    [maskCoatMaterial, 5, 2.2, 24, 10.9],
+                    [maskCoatMaterial, 5, 1.6, 10, 9, -7], [maskCoatMaterial, 5, 1.6, 10, 9, 7],
                 ]) {
                     const geometry = new THREE.PlaneGeometry(width, depth);
                     geometry.rotateX(-Math.PI / 2);
-                    geometry.translate(offset, y, 0);
+                    geometry.translate(offset, y, z || 0);
+                    if (material === maskCoatMaterial) {
+                        const color = new THREE.Color(`rgb(${COLOR_SOLDERMASK.join(',')})`);
+                        geometry.setAttribute('color', new THREE.Float32BufferAttribute(
+                            Array.from({ length: geometry.getAttribute('position').count }, () => color.toArray()).flat(), 3));
+                    }
                     geometries.push(geometry);
                     const mesh = new THREE.Mesh(geometry, material);
                     mesh.renderOrder = order;
@@ -1952,6 +2022,8 @@ export const scenarios = [{
                 }
             }
             const originalUVs = geometries.map(geometry => Array.from(geometry.getAttribute('uv').array));
+            const originalColors = geometries.map(geometry => geometry.getAttribute('color')
+                ? Array.from(geometry.getAttribute('color').array) : null);
             const camera = new THREE.PerspectiveCamera(45, 1, 0.01, 1000);
             const source = { root, camera, controls: { target: new THREE.Vector3() },
                 boardMaterial, copperMaterial, maskCoatMaterial };
@@ -1995,14 +2067,17 @@ export const scenarios = [{
                         return { track: sample(x, z), gap: left.map((value, i) => (value + right[i]) / 2) };
                     });
                     const renderCamera = view.tracer.camera;
-                    images.push({ side, tracks, windowSide: sample(-9, -9)[1], oppositeSide: sample(9, 9)[1],
+                    images.push({ side, tracks, exposed: sample(9, 0),
+                        windowSide: sample(-9, -9)[1], oppositeSide: sample(9, 9)[1],
                         aperture: renderCamera.bokehSize * 0.001,
                         sameFraming: renderCamera !== view.camera
                             && renderCamera.matrixWorld.equals(view.camera.matrixWorld)
                             && renderCamera.projectionMatrix.equals(view.camera.projectionMatrix) });
                 }
                 const sourceUnchanged = geometries.every((geometry, i) =>
-                    Array.from(geometry.getAttribute('uv').array).every((value, j) => value === originalUVs[i][j]));
+                    Array.from(geometry.getAttribute('uv').array).every((value, j) => value === originalUVs[i][j])
+                    && (!originalColors[i] || Array.from(geometry.getAttribute('color').array)
+                        .every((value, j) => value === originalColors[i][j])));
                 view.dispose();
                 return { images, sourceUnchanged };
             } finally {
@@ -2013,7 +2088,7 @@ export const scenarios = [{
             }
         });
         console.log(`Masked copper and key lighting: ${JSON.stringify(result)}`);
-        assert.ok(result.sourceUnchanged, 'Original geometry and UVs remain unchanged');
+        assert.ok(result.sourceUnchanged, 'Original geometry, UVs and vertex colours remain unchanged');
         for (const image of result.images) {
             assert.ok(image.aperture > 0.2 && image.aperture < 0.8,
                 'Depth-of-field aperture must be scaled to PCB millimetres, not a thousand times too small or large');
@@ -2022,6 +2097,10 @@ export const scenarios = [{
                 ...point.track.map((value, i) => value - point.gap[i])), 0) / image.tracks.length;
             assert.ok(contrast > 8,
                 `Actual copper visibly contrasts with adjacent mask on side ${image.side}: ${JSON.stringify(image)}`);
+            assert.ok(image.tracks.every(point => point.track[1] > point.track[0] * 1.1),
+                `Covered copper remains green rather than bare yellow metal on side ${image.side}: ${JSON.stringify(image)}`);
+            assert.ok(image.exposed[0] > image.exposed[1] * 1.05,
+                `Copper in a mask opening retains its exposed-metal colour on side ${image.side}: ${JSON.stringify(image)}`);
             assert.ok(image.windowSide > image.oppositeSide * 1.1,
                 `The rear-left window key produces a visible light falloff on side ${image.side}: ${JSON.stringify(image)}`);
         }

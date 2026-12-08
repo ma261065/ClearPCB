@@ -200,6 +200,12 @@ switches and pop-out. At 0%, all floor grain maps are disabled for a flat,
 mirror-smooth surface. Above zero, grain maps return and normal-map strength
 fades with roughness up to the preset's normal strength. The control is locked while busy,
 and changes only the next render when adjusted in View. Board finishes are unchanged.
+Soldermask gloss selects 0–100%, from matte to glossier, with a live readout.
+The default 50% retains the existing mask finish. This is an artistic control,
+not measured reflectance; it adjusts only the Photo View mask finish, without
+changing its colour, opacity, copper visibility, or editor materials. It is
+locked while busy, persists within the panel, and affects only the next render
+when changed in View.
 Unsupported GPU dimensions are reported rather than silently reduced.
 There is no fixed internal pixel-count cap. Output 2048
 with High Quality can therefore trace up to 4096 by 4096 pixels if the GPU's
@@ -215,7 +221,7 @@ across chunks, with tone mapping applied only when presenting the result.
 The rendering canvas does not allocate MSAA buffers: path-traced edge quality
 comes from sampling and supersampling, not raster MSAA.
 All quality controls are disabled during preparation, sampling and finishing.
-Samples, Floor reflectivity and Floor roughness occupy successive slider rows, with Output,
+Samples, Soldermask gloss, Floor reflectivity and Floor roughness occupy successive slider rows, with Output,
 High Quality and Background below them. No separate mode label is displayed.
 The samples slider is visibly greyscale/dimmed, including its numeric label. Changing
 them after a render affects the next render without discarding the current
@@ -345,14 +351,16 @@ distinguish satin solder mask with a subtle rough clear coat, exposed metal,
 substrate, ink and component surfaces, with subtle procedural normal/roughness
 textures at millimetre scale. Solder mask has its own correlated grain in colour,
 normal and roughness maps, rather than relying solely on fine normal noise. Its
-existing roughness map also includes a subtle, broader 3 mm-scale variation;
-mask colour, normal detail and opacity are unchanged.
+existing roughness map also includes a subtle, broader 3 mm-scale variation
+without changing mask normal detail or opacity.
 Each component body's Photo View roughness varies by at most 12% according to
 its stable placement ID, consistently across its material groups and repeated
 renders. This does not alter editor/3D materials, placement or board finishes.
-Render-only neutral albedo darkening gives the green mask a darker, deeper tone while
-preserving authored hue, mask opacity and editor/fabrication colours.
-Its restrained, rough clear coat supports a broad localized highlight without
+Render-only mask albedo softening gives green solder mask a muted photographic finish
+while retaining the selected hue and editor/fabrication colours. Light passing through
+translucent mask is filtered by its colour, so covered copper reads green rather than
+bare gold; exposed copper remains unchanged.
+Its slightly more reflective, rough clear coat supports a broad localized highlight without
 washing out the green mask or changing metal/component textures.
 Under-mask track detail comes from the existing copper geometry and the selected
 mask opacity, not a rasterized copper-detail bake. Neither wireframe loading nor
